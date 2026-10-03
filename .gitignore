@@ -1,0 +1,21 @@
+.venv/
+__pycache__/
+*.pyc
+.DS_Store
+node_modules/
+frontend/dist/
+.env
+
+# Datos del cliente: nunca al repositorio
+samples/*/capturas/*
+samples/*/pdf/*
+samples/*/matrices/*
+samples/*/ppt-puntos/*
+data/*
+!data/.gitkeep
+!**/.gitkeep
+docs/presentacion-plan/img/*
+
+# Material de la empresa (fuentes y logos de Ogilvy): no sale de este equipo
+docs/presentacion-plan/assets/
+docs/styles-ogilvy-respaldo.css

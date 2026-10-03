@@ -1,0 +1,22 @@
+# Columnas del Excel de TARJETA CENCOSUD para METRO: lo de Jumbo, más gramajes y unidades por promoción.
+# Definido por Jaime el 2026-10-02: solo lo de TMC (tarjeta), sin omp_dto ni puntos_dto.
+# La descripción va después de las columnas de producto (producto, gramaje y und_prom).
+columnas:
+  - captura              # plataforma: la imagen de la dinámica, para ubicarla de un vistazo
+  - pagina
+  - nomenclatura
+  - producto
+  - gramaje
+  - gramaje_2
+  - gramaje_3
+  - und_prom
+  - und_prom_2
+  - und_prom_3
+  - descripcion_folleto  # plataforma: la dinámica completa, como debe verse. Ej.: "40% Tarjeta Cencosud En pollo fresco y congelado"
+  - tmc_dto
+  - pague_tmc
+  - lleve_tmc
+  - legales
+  - pvp_tmc
+  - pum
+  - nota_diferencia

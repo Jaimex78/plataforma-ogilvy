@@ -1,0 +1,672 @@
+"""Plataforma Tarjeta Cencosud · servidor FastAPI."""
+from __future__ import annotations
+import json
+import time
+from pathlib import Path
+
+import pymupdf
+import uvicorn
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, Response, UploadFile
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+from . import ajustes, config
+from .auth import seguridad as seg
+from .core import biblioteca as bib
+from .core import servicio
+from .core.texto import norm
+from .db.conexion import db, iniciar
+
+app = FastAPI(title="Plataforma Tarjeta Cencosud", docs_url=None, redoc_url=None, openapi_url=None)
+
+
+def _ciclo_retencion():
+    import threading
+
+    def _tarea():
+        while True:
+            try:
+                r = servicio.purgar(int(ajustes.obtener("retencion_dias")))
+                if r["generaciones"] or r["excels"]:
+                    seg.auditar(None, "retencion_automatica", "", json.dumps(r))
+            except Exception:
+                pass
+            time.sleep(6 * 3600)
+    threading.Thread(target=_tarea, daemon=True).start()
+
+
+@app.on_event("startup")
+def _arranque():
+    iniciar()
+    _ciclo_retencion()
+    f = seg.bootstrap_admin()
+    if f:
+        print(f"\n  Primer arranque: usuario 'admin'. La contraseña temporal quedó en:\n  {f}\n")
+
+
+@app.middleware("http")
+async def _cabeceras(request: Request, call_next):
+    seg.ip_actual.set(request.client.host if request.client else None)
+    resp = await call_next(request)
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    resp.headers["X-Frame-Options"] = "DENY"
+    resp.headers["Referrer-Policy"] = "same-origin"
+    if request.url.path.startswith("/api/"):
+        resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+# ---------------------------------------------------------------- sesión
+class Login(BaseModel):
+    usuario: str
+    clave: str
+
+
+class CambioClave(BaseModel):
+    actual: str
+    nueva: str
+
+
+@app.post("/api/login", dependencies=[Depends(seg.anti_csrf)])
+def login(d: Login, resp: Response):
+    u = seg.intentar_login(d.usuario, d.clave)
+    seg.poner_cookie(resp, u["id"])
+    return u
+
+
+@app.post("/api/logout", dependencies=[Depends(seg.anti_csrf)])
+def logout(resp: Response):
+    seg.quitar_cookie(resp)
+    return {"ok": True}
+
+
+@app.get("/api/yo")
+def yo(u: dict = Depends(seg.usuario_actual)):
+    return u
+
+
+@app.post("/api/cambiar-clave", dependencies=[Depends(seg.anti_csrf)])
+def cambiar_clave(d: CambioClave, resp: Response, u: dict = Depends(seg.usuario_actual)):
+    with db() as c:
+        r = c.execute("SELECT clave_hash FROM usuario WHERE id=?", (u["id"],)).fetchone()
+        if not seg.verificar(d.actual, r["clave_hash"]):
+            raise HTTPException(401, "La contraseña actual no es correcta.")
+        seg.validar_clave_nueva(d.nueva)
+        if d.nueva == d.actual:
+            raise HTTPException(422, "La nueva contraseña debe ser distinta.")
+        c.execute("UPDATE usuario SET clave_hash=?, debe_cambiar=0 WHERE id=?", (seg.hashear(d.nueva), u["id"]))
+    seg.auditar(u, "cambio_clave")
+    seg.poner_cookie(resp, u["id"])
+    return {"ok": True}
+
+
+# -------------------------------------------------------------- usuarios
+class NuevoUsuario(BaseModel):
+    usuario: str
+    nombre: str
+    rol: str
+    clave: str
+
+
+@app.get("/api/usuarios")
+def usuarios(u: dict = Depends(seg.requiere_rol())):
+    with db() as c:
+        return [dict(r) for r in c.execute(
+            "SELECT id,usuario,nombre,rol,activo,debe_cambiar,ultimo_ingreso FROM usuario ORDER BY id")]
+
+
+@app.post("/api/usuarios", dependencies=[Depends(seg.anti_csrf)])
+def crear_usuario(d: NuevoUsuario, u: dict = Depends(seg.requiere_rol())):
+    if d.rol not in ("admin", "tarjeta", "catalogos"):
+        raise HTTPException(422, "Rol no válido.")
+    if not d.usuario.strip() or not d.nombre.strip():
+        raise HTTPException(422, "Falta el usuario o el nombre.")
+    seg.validar_clave_nueva(d.clave)
+    try:
+        nid = seg.crear_usuario(d.usuario, d.nombre, d.rol, d.clave)
+    except Exception:
+        raise HTTPException(409, "Ese usuario ya existe.")
+    seg.auditar(u, "crear_usuario", d.usuario, d.rol)
+    return {"id": nid}
+
+
+class Restablecer(BaseModel):
+    clave: str
+
+
+@app.post("/api/usuarios/{uid}/restablecer", dependencies=[Depends(seg.anti_csrf)])
+def restablecer(uid: int, d: Restablecer, u: dict = Depends(seg.requiere_rol())):
+    seg.validar_clave_nueva(d.clave)
+    with db() as c:
+        c.execute("UPDATE usuario SET clave_hash=?, debe_cambiar=1, intentos=0, bloqueado_hasta=NULL WHERE id=?",
+                  (seg.hashear(d.clave), uid))
+    seg.auditar(u, "restablecer_clave", str(uid))
+    return {"ok": True}
+
+
+@app.post("/api/usuarios/{uid}/activo", dependencies=[Depends(seg.anti_csrf)])
+def activo(uid: int, d: dict, u: dict = Depends(seg.requiere_rol())):
+    if uid == u["id"]:
+        raise HTTPException(422, "No puedes desactivar tu propia cuenta.")
+    with db() as c:
+        c.execute("UPDATE usuario SET activo=? WHERE id=?", (1 if d.get("activo") else 0, uid))
+    seg.auditar(u, "activar_usuario" if d.get("activo") else "desactivar_usuario", str(uid))
+    return {"ok": True}
+
+
+def _consulta_auditoria(usuario: str = "", accion: str = "", limite: int = 300):
+    q, args = "SELECT * FROM auditoria WHERE 1=1", []
+    if usuario:
+        q += " AND usuario=?"
+        args.append(usuario)
+    if accion:
+        q += " AND accion LIKE ?"
+        args.append(accion + "%")
+    q += " ORDER BY id DESC LIMIT ?"
+    args.append(min(limite, 5000))
+    with db() as c:
+        return [dict(r) for r in c.execute(q, args)]
+
+
+@app.get("/api/auditoria")
+def auditoria(usuario: str = "", accion: str = "", u: dict = Depends(seg.requiere_rol())):
+    return _consulta_auditoria(usuario, accion)
+
+
+@app.get("/api/auditoria.csv")
+def auditoria_csv(usuario: str = "", accion: str = "", u: dict = Depends(seg.requiere_rol())):
+    import csv
+    import io
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(["fecha", "usuario", "accion", "objeto", "detalle", "ip"])
+    for a in _consulta_auditoria(usuario, accion, 5000):
+        w.writerow([time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(a["ts"])), a["usuario"], a["accion"], a["objeto"], a["detalle"], a["ip"]])
+    seg.auditar(u, "exportar_actividad")
+    return Response(buf.getvalue(), media_type="text/csv; charset=utf-8",
+                    headers={"Content-Disposition": "attachment; filename=actividad.csv"})
+
+
+# ------------------------------------------------------------ biblioteca
+CATALOGOS = seg.requiere_rol("catalogos")
+
+
+@app.get("/api/biblioteca")
+def biblioteca(cadena: str = "", u: dict = Depends(seg.operador)):
+    return bib.listar(cadena or None)
+
+
+@app.post("/api/biblioteca/analizar", dependencies=[Depends(seg.anti_csrf)])
+async def biblioteca_analizar(archivo: UploadFile = File(...), u: dict = Depends(CATALOGOS)):
+    try:
+        return bib.analizar(await archivo.read(), archivo.filename)
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    except Exception:
+        raise HTTPException(422, "No pude leer ese archivo. ¿Es un .xlsx con la matriz?")
+
+
+@app.post("/api/biblioteca", dependencies=[Depends(seg.anti_csrf)])
+async def biblioteca_subir(archivo: UploadFile = File(...), cadena: str = Form(...), mes: int = Form(...),
+                           anio: int = Form(...), aprobada: str = Form("0"), u: dict = Depends(CATALOGOS)):
+    if cadena not in servicio.CADENAS:
+        raise HTTPException(422, "Elige Jumbo o Metro.")
+    if not 1 <= mes <= 12 or not 2020 <= anio <= 2100:
+        raise HTTPException(422, "Mes o año no válidos.")
+    if aprobada != "1":
+        raise HTTPException(422, "Confirma que es la matriz aprobada.")
+    if not archivo.filename.lower().endswith(".xlsx"):
+        raise HTTPException(422, "La matriz debe ser un .xlsx.")
+    try:
+        bid = bib.guardar(await archivo.read(), archivo.filename, cadena, mes, anio, u["id"])
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    seg.auditar(u, "biblioteca_subir", str(bid), f"{archivo.filename} · {cadena} · {mes}/{anio}")
+    return {"id": bid}
+
+
+def _mia(bid: int, u: dict) -> dict:
+    """Catalogos edita lo que subió. El administrador edita todo."""
+    m = bib.obtener(bid)
+    if not m:
+        raise HTTPException(404, "Esa matriz ya no está en la biblioteca.")
+    if u["rol"] != "admin" and m["subido_por"] != u["id"]:
+        raise HTTPException(403, "Solo puedes editar las matrices que subiste tú.")
+    return m
+
+
+class EdicionMatriz(BaseModel):
+    nombre: str
+    mes: int
+    anio: int
+
+
+@app.put("/api/biblioteca/{bid}", dependencies=[Depends(seg.anti_csrf)])
+def biblioteca_editar(bid: int, d: EdicionMatriz, u: dict = Depends(CATALOGOS)):
+    m = _mia(bid, u)
+    if not 1 <= d.mes <= 12 or not 2020 <= d.anio <= 2100:
+        raise HTTPException(422, "Mes o año no válidos.")
+    try:
+        bib.actualizar(bid, d.nombre, d.mes, d.anio)
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    seg.auditar(u, "biblioteca_editar", str(bid), f"{m['nombre']} -> {d.nombre} · {d.mes}/{d.anio}")
+    return {"ok": True}
+
+
+@app.post("/api/biblioteca/{bid}/reemplazar", dependencies=[Depends(seg.anti_csrf)])
+async def biblioteca_reemplazar(bid: int, archivo: UploadFile = File(...), u: dict = Depends(CATALOGOS)):
+    _mia(bid, u)
+    if not archivo.filename.lower().endswith(".xlsx"):
+        raise HTTPException(422, "La matriz debe ser un .xlsx.")
+    try:
+        bib.reemplazar(bid, await archivo.read(), archivo.filename)
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    seg.auditar(u, "biblioteca_reemplazar", str(bid), archivo.filename)
+    return {"ok": True}
+
+
+@app.delete("/api/biblioteca/{bid}", dependencies=[Depends(seg.anti_csrf)])
+def biblioteca_quitar(bid: int, u: dict = Depends(CATALOGOS)):
+    m = _mia(bid, u)
+    with db() as c:
+        c.execute("UPDATE biblioteca SET activa=0 WHERE id=?", (bid,))
+    seg.auditar(u, "biblioteca_quitar", str(bid), m["archivo"])
+    return {"ok": True}
+
+
+# ----------------------------------------------------------- generaciones
+TARJETA = seg.requiere_rol("tarjeta")
+
+
+class NuevoTrabajo(BaseModel):
+    cadena: str
+
+
+def _trabajo(c, tid: int):
+    r = c.execute("SELECT * FROM campana WHERE id=?", (tid,)).fetchone()
+    if not r:
+        raise HTTPException(404, "No encontré esa generación.")
+    return r
+
+
+@app.get("/api/trabajos")
+def trabajos(u: dict = Depends(TARJETA)):
+    with db() as c:
+        rows = c.execute("""SELECT c.id,c.nombre,c.cadena,c.estado,c.creada_en,c.archivo_export,c.matriz_id,u.nombre AS autor,
+            (SELECT COUNT(*) FROM captura WHERE campana_id=c.id AND duplicada_de IS NULL) AS capturas
+            FROM campana c JOIN usuario u ON u.id=c.creada_por ORDER BY c.id DESC LIMIT 25""").fetchall()
+    return [dict(r) for r in rows]
+
+
+@app.post("/api/trabajos", dependencies=[Depends(seg.anti_csrf)])
+def crear_trabajo(d: NuevoTrabajo, u: dict = Depends(TARJETA)):
+    if d.cadena not in servicio.CADENAS:
+        raise HTTPException(422, "Elige Jumbo o Metro.")
+    nombre = f"{d.cadena.capitalize()} · {time.strftime('%d/%m/%Y %H:%M')}"
+    with db() as c:
+        cur = c.execute("INSERT INTO campana(nombre,tipo,cadena,creada_por,creada_en) VALUES(?,?,?,?,?)",
+                        (nombre, "general", d.cadena, u["id"], time.time()))
+    seg.auditar(u, "iniciar_generacion", str(cur.lastrowid), d.cadena)
+    return {"id": cur.lastrowid}
+
+
+@app.get("/api/trabajos/{tid}")
+def trabajo(tid: int, u: dict = Depends(TARJETA)):
+    with db() as c:
+        r = dict(_trabajo(c, tid))
+        caps = [dict(x) for x in c.execute("SELECT id,nombre,duplicada_de,estado,confianza FROM captura WHERE campana_id=? ORDER BY id", (tid,))]
+        pdf = sum(json.loads(a["meta"] or "{}").get("paginas", 0)
+                  for a in c.execute("SELECT meta FROM archivo WHERE campana_id=? AND tipo='pdf'", (tid,)))
+        mat = None
+        if r["matriz_id"]:
+            m = c.execute("SELECT nombre,anio,mes FROM biblioteca WHERE id=?", (r["matriz_id"],)).fetchone()
+            mat = dict(m) if m else None
+    reales = [x for x in caps if not x["duplicada_de"]]
+    r.update({"paginas_pdf": pdf, "matriz": mat, "capturas": caps,
+              "pendientes": sum(1 for x in reales if x["estado"] == "pendiente")})
+    return r
+
+
+@app.post("/api/trabajos/{tid}/capturas", dependencies=[Depends(seg.anti_csrf)])
+async def subir_capturas(tid: int, archivos: list[UploadFile] = File(...), u: dict = Depends(TARJETA)):
+    with db() as c:
+        cad = _trabajo(c, tid)["cadena"]
+    creadas, errores = [], []
+    for f in archivos:
+        try:
+            creadas += servicio.guardar_capturas(tid, f.filename, await f.read(), u["id"], cad)
+        except Exception as e:
+            errores.append({"archivo": f.filename, "error": str(e)})
+    seg.auditar(u, "subir_capturas", str(tid), f"{len(creadas)} imágenes: " + ", ".join(c["nombre"] for c in creadas[:8]))
+    return {"creadas": creadas, "errores": errores}
+
+
+@app.post("/api/trabajos/{tid}/pdf", dependencies=[Depends(seg.anti_csrf)])
+async def subir_pdf(tid: int, archivos: list[UploadFile] = File(...), u: dict = Depends(TARJETA)):
+    with db() as c:
+        cad = _trabajo(c, tid)["cadena"]
+    res, errores = [], []
+    for f in archivos:
+        try:
+            res.append(servicio.guardar_pdf(tid, f.filename, await f.read(), cad, u["id"]))
+        except Exception as e:
+            errores.append({"archivo": f.filename, "error": str(e)})
+    seg.auditar(u, "subir_zip", str(tid), ", ".join(r["archivo"] for r in res))
+    return {"cargados": res, "errores": errores}
+
+
+class EligeMatriz(BaseModel):
+    matriz_id: int
+
+
+@app.put("/api/trabajos/{tid}/matriz", dependencies=[Depends(seg.anti_csrf)])
+def elegir_matriz(tid: int, d: EligeMatriz, u: dict = Depends(TARJETA)):
+    with db() as c:
+        t = _trabajo(c, tid)
+    m = bib.obtener(d.matriz_id)
+    if not m:
+        raise HTTPException(404, "Esa matriz ya no está en la biblioteca.")
+    if m["cadena"] != t["cadena"]:
+        raise HTTPException(422, f"Esa matriz es de {m['cadena'].capitalize()}.")
+    nombre = f"{t['cadena'].capitalize()} · {m['nombre']}"
+    with db() as c:
+        c.execute("INSERT OR REPLACE INTO matriz(campana_id,cadena,archivo_id,filas,meta,aprobada_confirmada) VALUES(?,?,NULL,?,?,1)",
+                  (tid, t["cadena"], m["filas"], m["meta"]))
+        c.execute("UPDATE campana SET matriz_id=?, nombre=? WHERE id=?", (d.matriz_id, nombre, tid))
+    seg.auditar(u, "elegir_matriz", str(tid), m["nombre"])
+    return {"ok": True}
+
+
+@app.post("/api/trabajos/{tid}/generar", dependencies=[Depends(seg.anti_csrf)])
+def generar(tid: int, u: dict = Depends(TARJETA)):
+    with db() as c:
+        r = _trabajo(c, tid)
+        if r["estado"] == "cruzando":
+            raise HTTPException(409, "Ya se está generando.")
+        n = c.execute("SELECT COUNT(*) FROM captura WHERE campana_id=?", (tid,)).fetchone()[0]
+        z = c.execute("SELECT COUNT(*) FROM archivo WHERE campana_id=? AND tipo='pdf'", (tid,)).fetchone()[0]
+    if not n:
+        raise HTTPException(422, "Sube primero las capturas.")
+    if not z:
+        raise HTTPException(422, "Sube el .zip con los PDF de las páginas.")
+    if not r["matriz_id"]:
+        raise HTTPException(422, "Elige la matriz.")
+    seg.auditar(u, "generar", str(tid), f"{r['cadena']} · {n} capturas")
+    servicio.lanzar_cruce(tid)
+    return {"ok": True}
+
+
+@app.get("/api/trabajos/{tid}/estado")
+def estado(tid: int, u: dict = Depends(TARJETA)):
+    with db() as c:
+        r = _trabajo(c, tid)
+    return {"estado": r["estado"], "progreso": r["progreso"], "mensaje": r["mensaje"]}
+
+
+def _cap_json(r, filas):
+    d = dict(r)
+    for k in ("ubicacion", "lectura", "candidatas", "diferencias", "decision"):
+        d[k] = json.loads(d[k]) if d.get(k) else None
+    for c_ in d["candidatas"] or []:
+        c_["fila"] = filas.get(c_["nomenclatura"])
+    if d["decision"]:
+        d["decision"]["filas_datos"] = [filas.get(n) for n in d["decision"].get("filas", [])]
+    return d
+
+
+@app.get("/api/trabajos/{tid}/capturas")
+def capturas(tid: int, u: dict = Depends(TARJETA)):
+    with db() as c:
+        t = _trabajo(c, tid)
+        rows = c.execute("SELECT * FROM captura WHERE campana_id=? ORDER BY id", (tid,)).fetchall()
+    filas = {f["nomenclatura"]: f for f in servicio.filas_matriz(tid, t["cadena"])}
+    return [_cap_json(r, filas) for r in rows]
+
+
+@app.get("/api/trabajos/{tid}/capturas/{xid}/imagen")
+def imagen_captura(tid: int, xid: int, u: dict = Depends(TARJETA)):
+    with db() as c:
+        r = c.execute("""SELECT a.ruta FROM captura x JOIN archivo a ON a.id=x.archivo_id
+                         WHERE x.id=? AND x.campana_id=?""", (xid, tid)).fetchone()
+    if not r:
+        raise HTTPException(404)
+    return FileResponse(r["ruta"], headers={"Cache-Control": "private, max-age=3600"})
+
+
+@app.get("/api/trabajos/{tid}/capturas/{xid}/recorte")
+def recorte(tid: int, xid: int, u: dict = Depends(TARJETA)):
+    p = config.UPLOADS / str(tid) / "recortes" / f"{xid}.png"
+    if not p.exists():
+        raise HTTPException(404)
+    return FileResponse(p, headers={"Cache-Control": "private, max-age=3600"})
+
+
+class Decision(BaseModel):
+    filas: list[str] = []
+    ajustes: dict = {}
+    nota: str = ""
+    estado: str = "confirmada"  # confirmada | sin_cruce | pendiente
+
+
+@app.put("/api/trabajos/{tid}/capturas/{xid}/decision", dependencies=[Depends(seg.anti_csrf)])
+def decidir(tid: int, xid: int, d: Decision, u: dict = Depends(TARJETA)):
+    if d.estado not in ("confirmada", "sin_cruce", "pendiente"):
+        raise HTTPException(422, "Estado no válido.")
+    if d.estado == "confirmada" and not d.filas:
+        raise HTTPException(422, "Elige al menos una fila.")
+    with db() as c:
+        t = _trabajo(c, tid)
+        x = c.execute("SELECT id FROM captura WHERE id=? AND campana_id=?", (xid, tid)).fetchone()
+        if not x:
+            raise HTTPException(404)
+        validas = {f["nomenclatura"] for f in servicio.filas_matriz(tid, t["cadena"])}
+        mal = [n for n in d.filas if n not in validas]
+        if mal:
+            raise HTTPException(422, f"Filas que no existen en la matriz: {', '.join(mal)}")
+        dec = json.dumps(d.model_dump()) if d.estado != "pendiente" else None
+        c.execute("UPDATE captura SET estado=?, decision=?, decidido_por=?, decidido_en=? WHERE id=? OR (campana_id=? AND duplicada_de=?)",
+                  (d.estado, dec, u["id"], time.time(), xid, tid, xid))
+    seg.auditar(u, "verificar_dinamica", f"{tid}/{xid}", f"{d.estado} {','.join(d.filas)}")
+    return {"ok": True}
+
+
+@app.get("/api/trabajos/{tid}/filas")
+def buscar_filas(tid: int, q: str = "", u: dict = Depends(TARJETA)):
+    with db() as c:
+        t = _trabajo(c, tid)
+    filas = servicio.filas_matriz(tid, t["cadena"])
+    k = norm(q)
+    if k:
+        filas = [f for f in filas if k in norm(f"{f.get('nomenclatura')} {f.get('producto')} {f.get('producto_2') or ''}")]
+    return filas[:40]
+
+
+@app.post("/api/trabajos/{tid}/exportar", dependencies=[Depends(seg.anti_csrf)])
+def exportar(tid: int, u: dict = Depends(TARJETA)):
+    out = servicio.exportar(tid)
+    with db() as c:
+        c.execute("UPDATE campana SET estado='exportada', exportada_en=?, archivo_export=? WHERE id=?", (time.time(), out.name, tid))
+    seg.auditar(u, "generar_excel", str(tid), out.name)
+    return {"archivo": out.name}
+
+
+@app.get("/api/descargas/{nombre}")
+def descargar(nombre: str, u: dict = Depends(TARJETA)):
+    p = (config.EXPORTS / Path(nombre).name)
+    if not p.exists():
+        raise HTTPException(404)
+    seg.auditar(u, "descargar", p.name)
+    return FileResponse(p, filename=p.name,
+                        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+
+# ------------------------------------------------- historial y reportes
+def _desde(rango: str) -> float:
+    ahora = time.localtime()
+    if rango == "mes":
+        return time.mktime((ahora.tm_year, ahora.tm_mon, 1, 0, 0, 0, 0, 0, -1))
+    if rango == "90":
+        return time.time() - 90 * 86400
+    if rango == "anio":
+        return time.mktime((ahora.tm_year, 1, 1, 0, 0, 0, 0, 0, -1))
+    return 0.0
+
+
+_CONTEO = """(SELECT COUNT(*) FROM captura x WHERE x.campana_id=c.id AND x.duplicada_de IS NULL{w})"""
+
+
+@app.get("/api/historial")
+def historial(q: str = "", cadena: str = "", estado: str = "", usuario: str = "", rango: str = "todo",
+              limite: int = 100, offset: int = 0, u: dict = Depends(TARJETA)):
+    where, args = ["c.creada_en>=?"], [_desde(rango)]
+    if cadena in servicio.CADENAS:
+        where.append("c.cadena=?"); args.append(cadena)
+    if estado:
+        where.append("c.estado=?"); args.append(estado)
+    if usuario:
+        where.append("u.usuario=?"); args.append(usuario)
+    if q.strip():
+        where.append("c.nombre LIKE ?"); args.append(f"%{q.strip()}%")
+    cond = " AND ".join(where)
+    with db() as c:
+        total = c.execute(f"SELECT COUNT(*) FROM campana c JOIN usuario u ON u.id=c.creada_por WHERE {cond}", args).fetchone()[0]
+        rows = c.execute(f"""SELECT c.id,c.nombre,c.cadena,c.estado,c.creada_en,c.archivo_export,c.matriz_id,c.iniciada_en,c.terminada_en,
+            u.nombre AS autor,u.usuario AS usuario,
+            {_CONTEO.format(w="")} AS capturas,
+            {_CONTEO.format(w=" AND x.estado='confirmada' AND json_extract(x.decision,'$.auto')=1")} AS auto,
+            {_CONTEO.format(w=" AND x.estado='confirmada' AND COALESCE(json_extract(x.decision,'$.auto'),0)!=1")} AS verificadas,
+            {_CONTEO.format(w=" AND x.estado='sin_cruce'")} AS sin_cruce
+            FROM campana c JOIN usuario u ON u.id=c.creada_por WHERE {cond}
+            ORDER BY c.id DESC LIMIT ? OFFSET ?""", args + [min(limite, 500), max(offset, 0)]).fetchall()
+        usuarios = [r["usuario"] for r in c.execute("SELECT DISTINCT u.usuario FROM campana c JOIN usuario u ON u.id=c.creada_por ORDER BY 1")]
+    items = []
+    for r in rows:
+        d = dict(r)
+        d["duracion"] = round(d["terminada_en"] - d["iniciada_en"]) if d["terminada_en"] and d["iniciada_en"] else None
+        items.append(d)
+    return {"items": items, "total": total, "usuarios": usuarios}
+
+
+@app.get("/api/reportes")
+def reportes(rango: str = "mes", cadena: str = "", u: dict = Depends(TARJETA)):
+    desde = _desde(rango)
+    filtro, args = "c.creada_en>=? AND c.estado IN ('revision','exportada')", [desde]
+    if cadena in servicio.CADENAS:
+        filtro += " AND c.cadena=?"; args.append(cadena)
+    with db() as c:
+        jobs = [dict(r) for r in c.execute(f"""SELECT c.id,c.cadena,c.creada_en,c.creada_por,c.iniciada_en,c.terminada_en,u.nombre AS autor
+            FROM campana c JOIN usuario u ON u.id=c.creada_por WHERE {filtro}""", args)]
+        caps = [dict(r) for r in c.execute(f"""SELECT x.campana_id AS j, x.estado, json_extract(x.decision,'$.auto') AS auto
+            FROM captura x JOIN campana c ON c.id=x.campana_id WHERE x.duplicada_de IS NULL AND {filtro}""", args)]
+        qd = "SELECT usuario_id, objeto FROM auditoria WHERE accion='descargar' AND ts>=?"
+        descargas = [dict(r) for r in c.execute(qd, [desde])]
+    por_job = {j["id"]: j for j in jobs}
+    est = {"auto": 0, "verificadas": 0, "sin_cruce": 0, "pendientes": 0}
+    din_job, auto_job = {}, {}
+    for x in caps:
+        din_job[x["j"]] = din_job.get(x["j"], 0) + 1
+        if x["estado"] == "confirmada" and x["auto"] == 1:
+            est["auto"] += 1; auto_job[x["j"]] = auto_job.get(x["j"], 0) + 1
+        elif x["estado"] == "confirmada":
+            est["verificadas"] += 1
+        elif x["estado"] == "sin_cruce":
+            est["sin_cruce"] += 1
+        else:
+            est["pendientes"] += 1
+    if cadena:
+        descargas = [d for d in descargas if f"Tarjeta_{cadena.capitalize()}_" in (d["objeto"] or "")]
+    tiempos = [j["terminada_en"] - j["iniciada_en"] for j in jobs if j["terminada_en"] and j["iniciada_en"]]
+    # por mes (últimos 6 si el rango es largo)
+    meses = {}
+    for j in jobs:
+        k = time.strftime("%Y-%m", time.localtime(j["creada_en"]))
+        m = meses.setdefault(k, {"mes": k, "jumbo": 0, "metro": 0, "dinamicas": 0})
+        m[j["cadena"]] += 1
+        m["dinamicas"] += din_job.get(j["id"], 0)
+    serie = sorted(meses.values(), key=lambda m: m["mes"])[-6:]
+    por_cadena = {}
+    for ch in servicio.CADENAS:
+        js = [j for j in jobs if j["cadena"] == ch]
+        d = sum(din_job.get(j["id"], 0) for j in js)
+        a = sum(auto_job.get(j["id"], 0) for j in js)
+        por_cadena[ch] = {"generaciones": len(js), "dinamicas": d, "auto": a}
+    por_usuario = []
+    if u["rol"] == "admin":
+        us = {}
+        for j in jobs:
+            r = us.setdefault(j["autor"], {"usuario": j["autor"], "generaciones": 0, "dinamicas": 0, "descargas": 0, "_id": j["creada_por"]})
+            r["generaciones"] += 1; r["dinamicas"] += din_job.get(j["id"], 0)
+        for d in descargas:
+            for r in us.values():
+                if r["_id"] == d["usuario_id"]:
+                    r["descargas"] += 1
+        por_usuario = sorted(({k: v for k, v in r.items() if k != "_id"} for r in us.values()), key=lambda r: -r["generaciones"])
+    total_din = sum(est.values())
+    return {"kpis": {"generaciones": len(jobs), "dinamicas": total_din, "auto": est["auto"], "descargas": len(descargas),
+                     "pct_auto": round(100 * est["auto"] / total_din) if total_din else None,
+                     "tiempo_prom": round(sum(tiempos) / len(tiempos)) if tiempos else None},
+            "estados": est, "por_mes": serie, "por_cadena": por_cadena, "por_usuario": por_usuario}
+
+
+# ---------------------------------------------------------- configuración
+ADMIN = seg.requiere_rol()
+
+
+@app.get("/api/configuracion")
+def configuracion(u: dict = Depends(ADMIN)):
+    a = ajustes.todo()
+    a["columnas_jumbo"] = ajustes.columnas("jumbo")
+    a["columnas_metro"] = ajustes.columnas("metro")
+    return {"ajustes": a, "limites": ajustes.LIMITES, "columnas_disponibles": ajustes.COLUMNAS_DISPONIBLES,
+            "defecto": {"jumbo": __import__("yaml").safe_load((config.CONFIG / "plantilla_jumbo.yaml").read_text())["columnas"],
+                        "metro": __import__("yaml").safe_load((config.CONFIG / "plantilla_metro.yaml").read_text())["columnas"]}}
+
+
+@app.put("/api/configuracion", dependencies=[Depends(seg.anti_csrf)])
+def guardar_configuracion(d: dict, u: dict = Depends(ADMIN)):
+    try:
+        res = ajustes.guardar(d)
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    seg.auditar(u, "configuracion", "", ", ".join(d.keys()))
+    return res
+
+
+@app.post("/api/configuracion/purgar", dependencies=[Depends(seg.anti_csrf)])
+def purgar_ahora(u: dict = Depends(ADMIN)):
+    dias = int(ajustes.obtener("retencion_dias"))
+    if not dias:
+        raise HTTPException(422, "La retención está en 0 (no borrar). Define los días primero.")
+    r = servicio.purgar(dias)
+    seg.auditar(u, "retencion_manual", "", json.dumps(r))
+    return r
+
+
+@app.get("/api/sistema")
+def sistema(u: dict = Depends(ADMIN)):
+    import shutil as sh
+    def peso(p):
+        return sum(f.stat().st_size for f in p.rglob("*") if f.is_file()) if p.exists() else 0
+    with db() as c:
+        n = {t: c.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in ("usuario", "campana", "captura", "biblioteca")}
+    return {"conteos": n, "uploads_mb": round(peso(config.UPLOADS) / 1e6, 1), "exports_mb": round(peso(config.EXPORTS) / 1e6, 1),
+            "biblioteca_mb": round(peso(config.BIBLIOTECA) / 1e6, 1), "disco_libre_gb": round(sh.disk_usage(config.DATA).free / 1e9, 1),
+            "ocr": __import__("backend.core.ocr", fromlist=["DISPONIBLE"]).DISPONIBLE, "https": config.COOKIE_SEGURA}
+
+
+# -------------------------------------------------------------- interfaz
+app.mount("/assets", StaticFiles(directory=config.FRONTEND / "assets"), name="assets")
+
+
+@app.get("/{ruta:path}")
+def spa(ruta: str):
+    if ruta.startswith("api/"):
+        raise HTTPException(404)
+    return FileResponse(config.FRONTEND / "index.html", headers={"Cache-Control": "no-cache"})
+
+
+if __name__ == "__main__":
+    uvicorn.run("backend.main:app", host="127.0.0.1", port=config.PUERTO, reload=False)

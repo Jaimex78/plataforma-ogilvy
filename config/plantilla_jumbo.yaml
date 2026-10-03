@@ -1,0 +1,16 @@
+# Columnas del Excel de TARJETA CENCOSUD para JUMBO. Orden de salida = orden de esta lista.
+# Definido por Jaime el 2026-10-02: solo lo de TMC (tarjeta), sin omp_dto ni puntos_dto.
+# Las marcadas "plataforma" no existen tal cual en la matriz: las arma la plataforma.
+columnas:
+  - captura              # plataforma: la imagen de la dinámica, para ubicarla de un vistazo
+  - pagina
+  - nomenclatura
+  - producto
+  - descripcion_folleto  # plataforma: la dinámica completa, como debe verse. Ej.: "40% Tarjeta Cencosud En pollo fresco y congelado"
+  - tmc_dto
+  - pague_tmc
+  - lleve_tmc
+  - legales
+  - pvp_tmc
+  - pum
+  - nota_diferencia      # plataforma: solo se llena si la captura difiere de la matriz y la persona lo ajustó

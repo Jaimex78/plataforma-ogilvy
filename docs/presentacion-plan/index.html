@@ -1,0 +1,459 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Plataforma Puntos Cencosud · Plan</title>
+<style>
+@font-face{font-family:"Ogilvy Serif";src:url("assets/fonts/OgilvySerif-Light.otf") format("opentype");font-weight:300}
+@font-face{font-family:"Ogilvy Serif";src:url("assets/fonts/OgilvySerif-Regular.otf") format("opentype");font-weight:400}
+@font-face{font-family:"Ogilvy Serif";src:url("assets/fonts/OgilvySerif-Bold.otf") format("opentype");font-weight:700}
+@font-face{font-family:"Ogilvy Sans";src:url("assets/fonts/OgilvySans-Light.otf") format("opentype");font-weight:300}
+@font-face{font-family:"Ogilvy Sans";src:url("assets/fonts/OgilvySans-Regular.otf") format("opentype");font-weight:400}
+@font-face{font-family:"Ogilvy Sans";src:url("assets/fonts/OgilvySans-Bold.otf") format("opentype");font-weight:700}
+
+:root{
+  --red:#EF3B3A; --red-ink:#D42E2D; --black:#0A0A0A; --white:#fff;
+  --g700:#4D4D4D; --g500:#8C8C8C; --g300:#C7C7C7; --g150:#E4E4E4; --g050:#F4F4F4;
+  --serif:"Ogilvy Serif",Georgia,serif; --sans:"Ogilvy Sans","Helvetica Neue",Arial,sans-serif;
+  --ease:cubic-bezier(.2,.6,.2,1);
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%;background:#000;overflow:hidden;font-family:var(--sans);color:var(--black);-webkit-font-smoothing:antialiased}
+#stage{position:absolute;left:50%;top:50%;width:1280px;height:720px;transform-origin:center center}
+.slide{position:absolute;inset:0;background:#fff;overflow:hidden;opacity:0;visibility:hidden;transition:opacity .42s var(--ease),visibility 0s .42s}
+.slide.on{opacity:1;visibility:visible;transition:opacity .42s var(--ease),visibility 0s}
+.slide.dark{background:var(--black);color:#fff}
+
+/* chrome de contenido */
+.strip-top{position:absolute;left:0;top:0;width:100%;display:block}
+.strip-bot{position:absolute;left:0;bottom:0;width:100%;display:block}
+.mark{position:absolute;left:30px;top:50%;transform:translateY(-50%) rotate(180deg);writing-mode:vertical-rl;font-size:10px;font-weight:700;letter-spacing:.18em;color:var(--g500)}
+.hdr{position:absolute;left:100px;right:64px;top:36px;display:flex;justify-content:space-between;align-items:center;font-size:11px;color:var(--g500);letter-spacing:.04em}
+.hdr img{height:22px;display:block}
+.pg{position:absolute;right:64px;bottom:48px;font-size:12px;font-weight:700;color:var(--g500);letter-spacing:.08em}
+.body{position:absolute;left:100px;right:64px;top:92px;bottom:76px}
+
+/* tipografía */
+.kick{font-size:13px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:var(--red);margin-bottom:14px}
+.kick i{font-style:normal;color:var(--g500);margin:0 6px}
+h2{font-weight:300;text-transform:uppercase;font-size:44px;line-height:1.06;letter-spacing:-.01em}
+h2 b{font-weight:700}
+h2 em{font-style:normal;font-weight:700;color:var(--red)}
+.lead{font-size:18px;line-height:1.5;color:var(--g700);max-width:62ch;margin-top:16px}
+.sm{font-size:14px;line-height:1.5;color:var(--g700)}
+.cap{font-size:11px;letter-spacing:.12em;text-transform:uppercase;font-weight:700;color:var(--g500)}
+.red{color:var(--red)} .b{font-weight:700}
+
+/* elementos */
+.box{border:1px solid var(--black);background:#fff;padding:18px 20px}
+.box.fill{background:var(--red);border-color:var(--red);color:#fff}
+.box.ink{background:var(--black);color:#fff}
+.box.grey{background:var(--g050);border-color:var(--g300)}
+.hatch{background:repeating-linear-gradient(135deg,#fff 0 7px,var(--g150) 7px 8px);border-color:var(--g300);color:var(--g700)}
+.chip{display:inline-block;border:1px solid var(--black);padding:3px 9px;font-size:12px;margin:0 6px 6px 0;background:#fff}
+.chip.r{background:var(--red);border-color:var(--red);color:#fff}
+.chip.k{background:var(--black);color:#fff}
+.chip.g{border-color:var(--g300);color:var(--g500);text-decoration:line-through}
+.arrow{width:34px;flex:none;display:flex;align-items:center;justify-content:center}
+.arrow:before{content:"";width:12px;height:12px;border-top:2px solid var(--black);border-right:2px solid var(--black);transform:rotate(45deg)}
+.row{display:flex}
+.num{font-weight:700;color:var(--red);font-size:13px;letter-spacing:.1em}
+
+/* mocks (pantallas ilustrativas) */
+.win{border:1px solid var(--black);background:#fff;box-shadow:0 2px 0 0 var(--black)}
+.win .bar{height:34px;border-bottom:1px solid var(--black);display:flex;align-items:center;justify-content:space-between;padding:0 14px;background:#fff}
+.win .bar img{height:15px}
+.win .bar span{font-size:10px;color:var(--g500);letter-spacing:.08em}
+.steps{display:flex;gap:0;border-bottom:1px solid var(--g300)}
+.steps div{flex:1;padding:8px 12px;font-size:10px;letter-spacing:.06em;text-transform:uppercase;color:var(--g500);border-right:1px solid var(--g300)}
+.steps div b{color:var(--red);margin-right:6px}
+.steps div.on{background:var(--black);color:#fff}
+.steps div.on b{color:var(--red)}
+.btn{display:inline-block;font-size:12px;font-weight:700;padding:9px 16px;border:1px solid var(--black);background:#fff}
+.btn.p{background:var(--red);border-color:var(--red);color:#fff}
+.tag{display:inline-flex;align-items:center;gap:6px;font-size:10px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;padding:3px 8px;border:1px solid var(--black)}
+.tag.ok{background:var(--black);color:#fff}
+.tag.rev{background:repeating-linear-gradient(135deg,#fff 0 4px,var(--g300) 4px 5px)}
+.tag.no{background:var(--red);border-color:var(--red);color:#fff}
+svg.ic{width:12px;height:12px;stroke:currentColor;fill:none;stroke-width:2.4;stroke-linecap:square}
+table.t{border-collapse:collapse;width:100%;font-size:11px}
+table.t th{background:var(--black);color:#fff;text-align:left;padding:7px 8px;font-size:9.5px;letter-spacing:.08em;text-transform:uppercase;white-space:nowrap}
+table.t td{border-bottom:1px solid var(--g300);padding:8px;vertical-align:top}
+table.t td.e{color:var(--g300)}
+
+/* capturas reales de la plataforma */
+.shot{border:1px solid var(--black);box-shadow:0 4px 0 0 var(--black);overflow:hidden;background:#fff}
+.shot img{display:block;width:100%;height:100%;object-fit:cover;object-position:top left}
+.shot.sm{box-shadow:0 3px 0 0 var(--black)}
+.leg{font-size:11px;color:var(--g500);margin-top:10px;letter-spacing:.02em}
+ul.pts{list-style:none;margin-top:18px}
+ul.pts li{padding:9px 0;border-top:1px solid var(--g300);font-size:14px;line-height:1.45;color:var(--g700)}
+ul.pts li b{color:var(--black)}
+/* animaciones de entrada */
+.slide.on .rise{animation:rise .6s var(--ease) both}
+.slide.on .rise:nth-child(2){animation-delay:.06s}.slide.on .rise:nth-child(3){animation-delay:.12s}
+.slide.on .rise:nth-child(4){animation-delay:.18s}.slide.on .rise:nth-child(5){animation-delay:.24s}
+.slide.on .rise:nth-child(6){animation-delay:.30s}.slide.on .rise:nth-child(7){animation-delay:.36s}
+@keyframes rise{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
+
+/* navegación */
+#nav{position:fixed;left:0;right:0;bottom:0;height:3px;background:rgba(255,255,255,.15);z-index:9}
+#nav i{display:block;height:100%;background:var(--red);width:0;transition:width .42s var(--ease)}
+#hint{position:fixed;left:50%;top:10px;transform:translateX(-50%);font:11px var(--sans);color:#aaa;background:rgba(0,0,0,.7);padding:6px 12px;letter-spacing:.06em;z-index:9;transition:opacity .6s}
+@media print{
+  html,body{overflow:visible;height:auto;background:#fff}
+  #stage{position:static;transform:none!important;width:1280px;height:auto}
+  .slide{position:relative;opacity:1;visibility:visible;width:1280px;height:720px;page-break-after:always}
+  #nav,#hint{display:none}
+  .rise{animation:none!important}
+  @page{size:1280px 720px;margin:0}
+}
+</style>
+</head>
+<body>
+<div id="stage">
+
+<section class="slide on" data-t="Portada">
+  <img src="assets/graphics/cover-checker-red.png" style="position:absolute;inset:0;width:100%;height:100%">
+  <div style="position:absolute;left:84px;top:150px;width:430px;color:#fff">
+    <div class="rise" style="font-size:12px;font-weight:700;letter-spacing:.2em;text-transform:uppercase;margin-bottom:22px">Plan de producto · Puntos</div>
+    <div class="rise" style="font-family:var(--serif);font-weight:300;font-size:60px;line-height:1.02;letter-spacing:-.02em">Plataforma<br>Puntos<br>Cencosud</div>
+    <div class="rise" style="font-size:19px;line-height:1.45;margin-top:26px;max-width:340px;font-weight:300">De la captura a la matriz lista, sin transcribir.</div>
+  </div>
+  <div style="position:absolute;left:84px;bottom:26px;color:#fff;font-size:11px;letter-spacing:.06em;opacity:.9">2 de octubre de 2026 · Uso interno</div>
+</section>
+
+<section class="slide" data-t="2">
+  <img class="strip-top" src="assets/graphics/border-strip-diagonal.png"><div class="mark">OGILVY</div>
+  <div class="hdr"><img src="assets/logo-ogilvy-black.png"><span>Plataforma Puntos Cencosud · Uso interno</span></div>
+  <div class="body">
+    <div class="kick rise">01<i>/</i>El problema hoy</div>
+    <h2 class="rise">Puntos <b>transcribe</b><br>lo que ya <em>existe</em></h2>
+    <div class="row rise" style="margin-top:44px;align-items:stretch">
+      <div class="box" style="flex:1"><div class="num">A</div><div class="b" style="font-size:17px;margin:8px 0 6px">Catalogos genera y ajusta la matriz</div><div class="sm">Con la Plataforma de Matrices, a partir de la biblia del cliente.</div></div><div class="arrow"></div>
+      <div class="box" style="flex:1"><div class="num">B</div><div class="b" style="font-size:17px;margin:8px 0 6px">Cencosud aprueba y va a imprenta</div><div class="sm">La matriz queda final en Catalogos.</div></div><div class="arrow"></div>
+      <div class="box" style="flex:1"><div class="num">C</div><div class="b" style="font-size:17px;margin:8px 0 6px">El cliente escribe a Puntos</div><div class="sm">Con capturas de las dinámicas a destacar y los PDF de cada cadena.</div></div><div class="arrow"></div>
+      <div class="box fill" style="flex:1.1;border-color:var(--red)"><div class="num" style="color:#fff">D</div><div class="b" style="font-size:17px;margin:8px 0 6px">Puntos arma la PPT a mano</div><div class="sm" style="color:#fff">Transcribe cada descripción, descuento, legal y precio.</div></div>
+    </div>
+    <div class="rise" style="margin-top:34px;border-left:4px solid var(--black);padding-left:18px;font-size:20px;line-height:1.4;max-width:900px;font-family:var(--serif);font-weight:300">La matriz aprobada ya tiene todos esos datos.<br>Hoy no llega a manos de Puntos.</div></div>
+  <div class="pg">02</div><img class="strip-bot" src="assets/graphics/border-strip-arcs.png">
+</section>
+
+<section class="slide" data-t="3">
+  <img class="strip-top" src="assets/graphics/border-strip-diagonal.png"><div class="mark">OGILVY</div>
+  <div class="hdr"><img src="assets/logo-ogilvy-black.png"><span>Plataforma Puntos Cencosud · Uso interno</span></div>
+  <div class="body">
+    <div class="kick rise">02<i>/</i>La idea</div>
+    <h2 class="rise">Subes lo que llegó.<br><em>Recibes</em> la matriz lista.</h2>
+    <div class="row rise" style="margin-top:40px;align-items:center">
+      <div style="width:330px">
+        <div class="box" style="margin-bottom:12px"><div class="cap">Subes</div><div class="b" style="font-size:16px;margin-top:4px">Las capturas del correo</div><div class="sm">Las dinámicas que el cliente quiere destacar</div></div>
+        <div class="box" style="margin-bottom:12px"><div class="cap">Subes</div><div class="b" style="font-size:16px;margin-top:4px">El .zip de PDF de la cadena</div><div class="sm">El que viene anclado al correo</div></div>
+        <div class="box"><div class="cap">Escoges</div><div class="b" style="font-size:16px;margin-top:4px">La matriz de la biblioteca</div><div class="sm">Ya aprobada, ordenada por mes y año</div></div>
+      </div><div class="arrow" style="width:46px"></div>
+      <div class="box ink" style="width:250px;height:196px;display:flex;flex-direction:column;justify-content:space-between;padding:22px">
+        <img src="assets/logo-ogilvy-white.png" style="width:92px">
+        <div><div class="cap" style="color:var(--g300)">La plataforma</div><div style="font-size:19px;line-height:1.25;margin-top:6px;font-weight:700">Cruza cada captura con su fila en la matriz</div></div></div>
+      <div class="arrow" style="width:46px"></div>
+      <div style="flex:1"><div class="box fill" style="padding:22px"><div class="cap" style="color:#fff">Descargas</div><div style="font-size:21px;font-weight:700;margin:6px 0 12px;line-height:1.2">La matriz de Puntos, con las columnas de tu cadena</div>
+        <span class="chip k">Jumbo</span><span class="chip k">Metro</span></div></div>
+    </div>
+    <div class="sm rise" style="margin-top:22px;max-width:780px">Cada fila lleva al lado la captura que la originó. Nadie vuelve a teclear un número.</div></div>
+  <div class="pg">03</div><img class="strip-bot" src="assets/graphics/border-strip-arcs.png">
+</section>
+
+<section class="slide" data-t="4">
+  <img class="strip-top" src="assets/graphics/border-strip-diagonal.png"><div class="mark">OGILVY</div>
+  <div class="hdr"><img src="assets/logo-ogilvy-black.png"><span>Plataforma Puntos Cencosud · Uso interno</span></div>
+  <div class="body">
+    <div class="kick rise">03<i>/</i>El paso a paso de Puntos</div>
+    <h2 class="rise">Cinco pasos, <b>sin</b> <em>campañas</em></h2>
+    <div class="sm rise" style="margin-top:10px">Sin crear ni llenar nada: eliges la cadena y subes lo que llegó.</div>
+    <div class="row rise" style="margin-top:22px;gap:18px">
+      <div style="flex:1;border-top:2px solid var(--black);padding-top:12px"><img src="assets/graphics/numeral-1.png" style="height:140px;display:block"><div class="b" style="font-size:17px;margin:14px 0 6px">Ingresa y elige la cadena</div><div class="sm">Con tu usuario. Jumbo y Metro entregan columnas distintas.</div></div>
+      <div style="flex:1;border-top:2px solid var(--black);padding-top:12px"><img src="assets/graphics/numeral-2.png" style="height:140px;display:block"><div class="b" style="font-size:17px;margin:14px 0 6px">Sube capturas y .zip</div><div class="sm">Las del correo y el .zip de PDF de esa cadena.</div></div>
+      <div style="flex:1;border-top:2px solid var(--black);padding-top:12px"><img src="assets/graphics/numeral-3.png" style="height:140px;display:block"><div class="b" style="font-size:17px;margin:14px 0 6px">Escoge la matriz</div><div class="sm">De la biblioteca, agrupada por mes y año.</div></div>
+      <div style="flex:1;border-top:2px solid var(--red);padding-top:12px"><img src="assets/graphics/numeral-4.png" style="height:140px;display:block"><div class="b" style="font-size:17px;margin:14px 0 6px">Verifica solo lo dudoso</div><div class="sm">La plataforma pregunta únicamente cuando no está segura.</div></div>
+      <div style="flex:1;border-top:2px solid var(--black);padding-top:12px"><img src="assets/graphics/numeral-5.png" style="height:140px;display:block"><div class="b" style="font-size:17px;margin:14px 0 6px">Descarga</div><div class="sm">Excel con las columnas de la cadena y la captura al lado.</div></div>
+    </div></div>
+  <div class="pg">04</div><img class="strip-bot" src="assets/graphics/border-strip-arcs.png">
+</section>
+
+<section class="slide" data-t="5">
+  <img class="strip-top" src="assets/graphics/border-strip-diagonal.png"><div class="mark">OGILVY</div>
+  <div class="hdr"><img src="assets/logo-ogilvy-black.png"><span>Plataforma Puntos Cencosud · Uso interno</span></div>
+  <div class="body">
+    <div class="row" style="gap:38px;height:100%;align-items:flex-start">
+      <div style="width:318px;flex:none">
+        <div class="kick rise">Pasos 01</div>
+        <h2 class="rise" style="font-size:34px">Eliges la <em>cadena</em></h2>
+        <div class="sm rise" style="margin-top:16px">Lo primero que ves. Jumbo y Metro se separan desde el inicio porque entregan columnas distintas.</div>
+        <ul class="pts rise"><li><b>Sin campañas</b> que crear ni nombrar.</li><li>Debajo, las últimas generaciones: quién, cuándo y su descarga.</li></ul>
+      </div>
+      <div class="rise" style="flex:1"><div class="shot" style="width:760px;height:475px"><img src="img/plataforma/02-inicio.png" style="object-position:top left"></div>
+        <div class="leg">Pantalla real de la plataforma · usuario de demostración</div></div>
+    </div></div>
+  <div class="pg">05</div><img class="strip-bot" src="assets/graphics/border-strip-arcs.png">
+</section>
+
+<section class="slide" data-t="6">
+  <img class="strip-top" src="assets/graphics/border-strip-diagonal.png"><div class="mark">OGILVY</div>
+  <div class="hdr"><img src="assets/logo-ogilvy-black.png"><span>Plataforma Puntos Cencosud · Uso interno</span></div>
+  <div class="body">
+    <div class="row" style="gap:38px;height:100%;align-items:flex-start">
+      <div style="width:318px;flex:none">
+        <div class="kick rise">Pasos 02 y 03</div>
+        <h2 class="rise" style="font-size:34px">Subes y <em>escoges</em></h2>
+        <div class="sm rise" style="margin-top:16px">Una sola pantalla, de arriba abajo. El botón se activa cuando está todo.</div>
+        <ul class="pts rise"><li><b>01</b> Capturas: sueltas o en .zip. Las duplicadas se cuentan una vez.</li><li><b>02</b> El .zip de PDF de la cadena.</li><li><b>03</b> La matriz de la biblioteca, por mes y año.</li></ul>
+      </div>
+      <div class="rise" style="flex:1"><div class="shot" style="width:690px;height:540px"><img src="img/plataforma/04-preparar-listo.png"></div>
+        <div class="leg">Pantalla real · caso Octavilla 18 al 20 de septiembre, Jumbo</div></div>
+    </div></div>
+  <div class="pg">06</div><img class="strip-bot" src="assets/graphics/border-strip-arcs.png">
+</section>
+
+<section class="slide" data-t="7">
+  <img class="strip-top" src="assets/graphics/border-strip-diagonal.png"><div class="mark">OGILVY</div>
+  <div class="hdr"><img src="assets/logo-ogilvy-black.png"><span>Plataforma Puntos Cencosud · Uso interno</span></div>
+  <div class="body">
+    <div class="row" style="gap:38px;height:100%;align-items:flex-start">
+      <div style="width:318px;flex:none">
+        <div class="kick rise">Paso 04</div>
+        <h2 class="rise" style="font-size:34px">Pregunta solo si <em>duda</em></h2>
+        <div class="sm rise" style="margin-top:16px">Si la plataforma reconoce una dinámica con seguridad, la confirma sola. Lo que no, te lo muestra una por una.</div>
+        <ul class="pts rise"><li><b>Sí, es esta</b> confirma (tecla Enter).</li><li><b>Es otra</b> muestra otras filas o busca a mano.</li><li><b>No está en la matriz</b> la deja fuera del Excel.</li><li>Con el umbral normal, en el caso de prueba: Jumbo 10 de 10 y Metro 11 de 11 se reconocieron sin preguntar.</li></ul>
+      </div>
+      <div class="rise" style="flex:1"><div class="shot" style="width:760px;height:475px"><img src="img/plataforma/06-verificar.png" style="object-position:top left"></div>
+        <div class="leg">Pantalla real. En esta prueba el umbral de seguridad se subió a propósito para forzar dudas.</div></div>
+    </div></div>
+  <div class="pg">07</div><img class="strip-bot" src="assets/graphics/border-strip-arcs.png">
+</section>
+
+<section class="slide" data-t="8">
+  <img class="strip-top" src="assets/graphics/border-strip-diagonal.png"><div class="mark">OGILVY</div>
+  <div class="hdr"><img src="assets/logo-ogilvy-black.png"><span>Plataforma Puntos Cencosud · Uso interno</span></div>
+  <div class="body">
+    <div class="row" style="gap:38px;height:100%;align-items:flex-start">
+      <div style="width:318px;flex:none">
+        <div class="kick rise">Paso 05</div>
+        <h2 class="rise" style="font-size:34px">Descargas la <em>matriz</em> lista</h2>
+        <div class="sm rise" style="margin-top:16px">Al terminar ves cuántas dinámicas hay y descargas el Excel con un clic.</div>
+        <ul class="pts rise"><li>La captura de cada dinámica va <b>incrustada</b> junto a su fila.</li><li>Lo que no se pudo cruzar va a una hoja aparte.</li><li>Quién descargó qué queda registrado.</li></ul>
+      </div>
+      <div class="rise" style="flex:1;min-width:0">
+        <div class="shot" style="width:760px;height:228px"><img src="img/plataforma/08-listo.png"></div>
+        <div class="shot" style="width:760px;height:262px;margin-top:14px"><img src="img/plataforma/16-excel-jumbo.png"></div>
+        <div class="leg">Arriba, la pantalla al terminar. Abajo, el archivo descargado (Jumbo). Datos reales del caso 01.</div>
+      </div>
+    </div>
+  </div>
+  <div class="pg">08</div><img class="strip-bot" src="assets/graphics/border-strip-arcs.png">
+</section>
+<section class="slide" data-t="Seguimiento · Reportes">
+  <img class="strip-top" src="assets/graphics/border-strip-diagonal.png"><div class="mark">OGILVY</div>
+  <div class="hdr"><img src="assets/logo-ogilvy-black.png"><span>Plataforma Puntos Cencosud · Uso interno</span></div>
+  <div class="body">
+    <div class="row" style="gap:38px;height:100%;align-items:flex-start">
+      <div style="width:318px;flex:none">
+        <div class="kick rise">Seguimiento · Reportes</div>
+        <h2 class="rise" style="font-size:34px">Un mini <em>dashboard</em> de uso</h2>
+        <div class="sm rise" style="margin-top:16px">Cuánto se usa la plataforma y cuánto trabajo se está evitando, por período y por cadena.</div>
+        <ul class="pts rise"><li>Generaciones, dinámicas procesadas y <b>% reconocidas solas</b>.</li><li>Descargas y <b>tiempo promedio</b> de cruce.</li><li>Generaciones por mes, con opción de verlas como tabla.</li><li>El administrador ve además el detalle por usuario.</li></ul>
+      </div>
+      <div class="rise" style="flex:1"><div class="shot" style="width:760px;height:475px"><img src="img/plataforma/18-reportes.png" style="object-position:top left"></div>
+        <div class="leg">Pantalla real · datos de la instancia de demostración</div></div>
+    </div>
+  </div>
+  <div class="pg">09</div><img class="strip-bot" src="assets/graphics/border-strip-arcs.png">
+</section>
+<section class="slide" data-t="Seguimiento · Historial">
+  <img class="strip-top" src="assets/graphics/border-strip-diagonal.png"><div class="mark">OGILVY</div>
+  <div class="hdr"><img src="assets/logo-ogilvy-black.png"><span>Plataforma Puntos Cencosud · Uso interno</span></div>
+  <div class="body">
+    <div class="row" style="gap:38px;height:100%;align-items:flex-start">
+      <div style="width:318px;flex:none">
+        <div class="kick rise">Seguimiento · Historial</div>
+        <h2 class="rise" style="font-size:34px">Todas las <em>generaciones</em></h2>
+        <div class="sm rise" style="margin-top:16px">El listado completo de lo que se ha generado, con su propio apartado en el panel.</div>
+        <ul class="pts rise"><li>Filtros por <b>matriz, cadena, estado, usuario y período</b>.</li><li>Cuántas dinámicas salieron solas y cuántas se verificaron.</li><li><b>Descargar</b> otra vez o <b>abrir</b> cualquier generación.</li></ul>
+      </div>
+      <div class="rise" style="flex:1"><div class="shot" style="width:760px;height:475px"><img src="img/plataforma/19-historial.png" style="object-position:top left"></div>
+        <div class="leg">Pantalla real · datos de la instancia de demostración</div></div>
+    </div>
+  </div>
+  <div class="pg">10</div><img class="strip-bot" src="assets/graphics/border-strip-arcs.png">
+</section>
+
+<section class="slide" data-t="9">
+  <img class="strip-top" src="assets/graphics/border-strip-diagonal.png"><div class="mark">OGILVY</div>
+  <div class="hdr"><img src="assets/logo-ogilvy-black.png"><span>Plataforma Puntos Cencosud · Uso interno</span></div>
+  <div class="body">
+    <div class="kick rise">04<i>/</i>Dos cadenas, dos matrices</div>
+    <h2 class="rise" style="font-size:38px">Cada cadena recibe <em>sus</em> columnas</h2>
+    <div class="row rise" style="gap:34px;margin-top:26px">
+      <div style="flex:1"><div class="cap" style="margin-bottom:10px">Jumbo</div><span class="chip k">página</span><span class="chip k">nomenclatura</span><span class="chip k">producto</span><span class="chip k">descripcion_folleto</span><span class="chip k">puntos_dto</span><span class="chip k">pague_puntos</span><span class="chip k">lleve_puntos</span><span class="chip k">legales</span><span class="chip k">pvp_puntos</span><span class="chip k">puntos</span><span class="chip k">pum</span></div>
+      <div style="flex:1"><div class="cap" style="margin-bottom:10px">Metro · lo de Jumbo, más</div><span class="chip r">gramaje</span><span class="chip r">gramaje_2</span><span class="chip r">gramaje_3</span><span class="chip r">und_prom</span><span class="chip r">und_prom_2</span><span class="chip r">und_prom_3</span><div class="sm" style="margin-top:8px">y las mismas de Jumbo.</div></div>
+    </div>
+    <div class="rise" style="margin-top:22px"><div class="shot" style="width:100%;height:292px"><img src="img/plataforma/17-excel-metro.png"></div>
+      <div class="leg">El archivo descargado (Metro) · las columnas de gramaje y unidades quedan vacías cuando la promoción no las trae</div></div></div>
+  <div class="pg">11</div><img class="strip-bot" src="assets/graphics/border-strip-arcs.png">
+</section>
+
+<section class="slide" data-t="10">
+  <img class="strip-top" src="assets/graphics/border-strip-diagonal.png"><div class="mark">OGILVY</div>
+  <div class="hdr"><img src="assets/logo-ogilvy-black.png"><span>Plataforma Puntos Cencosud · Uso interno</span></div>
+  <div class="body">
+    <div class="row" style="gap:38px;height:100%;align-items:flex-start">
+      <div style="width:318px;flex:none">
+        <div class="kick rise">Biblioteca</div>
+        <h2 class="rise" style="font-size:34px">Matrices por <em>mes y año</em></h2>
+        <div class="sm rise" style="margin-top:16px">Catalogos sube aquí las matrices ya finalizadas. Puntos las elige desde su pantalla, sin pedir archivos por correo.</div>
+        <ul class="pts rise"><li>La cadena, el mes y el año se <b>detectan solos</b> y se pueden corregir.</li><li>Catalogos <b>edita, reemplaza y quita</b> las que subió.</li><li>Cada cambio queda registrado.</li></ul>
+      </div>
+      <div class="rise" style="flex:1"><div class="shot" style="width:760px;height:475px"><img src="img/plataforma/10-matrices.png" style="object-position:top left"></div>
+        <div class="leg">Pantalla real con el rol de Catalogos</div></div>
+    </div></div>
+  <div class="pg">12</div><img class="strip-bot" src="assets/graphics/border-strip-arcs.png">
+</section>
+
+<section class="slide" data-t="11">
+  <img class="strip-top" src="assets/graphics/border-strip-diagonal.png"><div class="mark">OGILVY</div>
+  <div class="hdr"><img src="assets/logo-ogilvy-black.png"><span>Plataforma Puntos Cencosud · Uso interno</span></div>
+  <div class="body">
+    <div class="kick rise">05<i>/</i>Acceso y roles</div>
+    <h2 class="rise" style="font-size:38px">Entra <b>quien</b> debe, con lo <em>suyo</em></h2>
+    <div class="row rise" style="gap:34px;margin-top:24px;align-items:flex-start">
+      <div style="width:410px;flex:none"><div class="shot" style="width:410px;height:256px"><img src="img/plataforma/01-login.png"></div><div class="leg">Pantalla real de ingreso</div>
+        <ul class="pts"><li>Sin registro libre: el administrador crea cada cuenta.</li><li>Contraseñas cifradas, bloqueo tras intentos fallidos y cierre de sesión visible.</li></ul></div>
+      <div style="flex:1">
+        <div class="box" style="margin-bottom:12px"><div class="num">PUNTOS</div><div class="sm" style="margin-top:4px;color:var(--black)">Sube capturas y .zip, escoge la matriz, verifica y descarga.</div></div>
+        <div class="box" style="margin-bottom:12px"><div class="num">CATALOGOS</div><div class="sm" style="margin-top:4px;color:var(--black)">Sube matrices a la biblioteca y edita lo que subió.</div></div>
+        <div class="box ink"><div class="num">ADMINISTRADOR</div><div class="sm" style="margin-top:4px;color:#fff">Crea usuarios, configura toda la plataforma y ve la actividad.</div></div>
+      </div>
+    </div></div>
+  <div class="pg">13</div><img class="strip-bot" src="assets/graphics/border-strip-arcs.png">
+</section>
+
+<section class="slide" data-t="12">
+  <img class="strip-top" src="assets/graphics/border-strip-diagonal.png"><div class="mark">OGILVY</div>
+  <div class="hdr"><img src="assets/logo-ogilvy-black.png"><span>Plataforma Puntos Cencosud · Uso interno</span></div>
+  <div class="body">
+    <div class="row" style="gap:38px;height:100%;align-items:flex-start">
+      <div style="width:318px;flex:none">
+        <div class="kick rise">Registro</div>
+        <h2 class="rise" style="font-size:34px">Todo queda <em>registrado</em></h2>
+        <div class="sm rise" style="margin-top:16px">Quién entró, quién subió qué, quién generó y quién descargó qué. Solo lo ve el administrador.</div>
+        <ul class="pts rise"><li>Filtros por usuario y tipo de acción.</li><li>Exporta a CSV.</li><li>Guarda la IP de cada acción.</li></ul>
+      </div>
+      <div class="rise" style="flex:1"><div class="shot" style="width:760px;height:475px"><img src="img/plataforma/14-actividad.png" style="object-position:top left"></div>
+        <div class="leg">Pantalla real · actividad de la prueba</div></div>
+    </div></div>
+  <div class="pg">14</div><img class="strip-bot" src="assets/graphics/border-strip-arcs.png">
+</section>
+
+<section class="slide" data-t="13">
+  <img class="strip-top" src="assets/graphics/border-strip-diagonal.png"><div class="mark">OGILVY</div>
+  <div class="hdr"><img src="assets/logo-ogilvy-black.png"><span>Plataforma Puntos Cencosud · Uso interno</span></div>
+  <div class="body">
+    <div class="row" style="gap:38px;height:100%;align-items:flex-start">
+      <div style="width:318px;flex:none">
+        <div class="kick rise">Configuración</div>
+        <h2 class="rise" style="font-size:34px">El administrador <em>ajusta</em> todo</h2>
+        <div class="sm rise" style="margin-top:16px">Un apartado propio, solo para el administrador.</div>
+        <ul class="pts rise"><li><b>Seguridad:</b> horas de sesión, intentos, bloqueo y largo de contraseña.</li><li><b>Verificación:</b> cuánta seguridad exige antes de no preguntar.</li><li><b>Columnas</b> del Excel de cada cadena, con orden.</li><li><b>Retención:</b> borrado de archivos antiguos.</li><li><b>Sistema:</b> espacio, usuarios y estado.</li></ul>
+      </div>
+      <div class="rise" style="flex:1"><div class="shot" style="width:760px;height:475px"><img src="img/plataforma/15-configuracion.png" style="object-position:top left"></div>
+        <div class="leg">Pantalla real (parte superior)</div></div>
+    </div></div>
+  <div class="pg">15</div><img class="strip-bot" src="assets/graphics/border-strip-arcs.png">
+</section>
+
+<section class="slide" data-t="14">
+  <img class="strip-top" src="assets/graphics/border-strip-diagonal.png"><div class="mark">OGILVY</div>
+  <div class="hdr"><img src="assets/logo-ogilvy-black.png"><span>Plataforma Puntos Cencosud · Uso interno</span></div>
+  <div class="body">
+    <div class="kick rise">06<i>/</i>Primera prueba con un caso real</div>
+    <h2 class="rise">Octavilla del <b>18 al 20</b><br>de <em>septiembre</em></h2>
+    <div class="row rise" style="margin-top:30px;gap:0">
+      <div style="flex:1;border-left:2px solid var(--black);padding-left:18px"><div style="font-family:var(--serif);font-weight:300;font-size:68px;line-height:1">22</div><div class="sm">capturas del correo<br>21 distintas</div></div>
+      <div style="flex:1;border-left:2px solid var(--black);padding-left:18px"><div style="font-family:var(--serif);font-weight:300;font-size:68px;line-height:1">21/21</div><div class="sm">en primera opción<br>Jumbo 10 de 10 · Metro 11 de 11</div></div>
+      <div style="flex:1;border-left:2px solid var(--black);padding-left:18px"><div style="font-family:var(--serif);font-weight:300;font-size:68px;line-height:1">~40 s</div><div class="sm">por cadena<br>en generar la matriz</div></div>
+    </div>
+    <div class="row rise" style="gap:24px;margin-top:30px">
+      <div style="flex:1"><div class="cap" style="margin-bottom:8px">Lo que confirmamos</div>
+        <div class="sm" style="padding:7px 0;border-top:1px solid var(--g300)">Con el umbral normal, la plataforma reconoció sola todas las dinámicas del caso.</div>
+        <div class="sm" style="padding:7px 0;border-top:1px solid var(--g300)">El Excel sale con las columnas exactas de cada cadena y la captura incrustada.</div></div>
+      <div style="flex:1"><div class="cap" style="margin-bottom:8px">Lo que falta</div>
+        <div class="sm" style="padding:7px 0;border-top:1px solid var(--g300)">Medir contra la PPT que armó Puntos, no solo contra la verificación manual.</div>
+        <div class="sm" style="padding:7px 0;border-top:1px solid var(--g300)">Un segundo caso real para no calibrar con un solo ejemplo.</div></div>
+    </div></div>
+  <div class="pg">16</div><img class="strip-bot" src="assets/graphics/border-strip-arcs.png">
+</section>
+
+<section class="slide" data-t="15">
+  <img class="strip-top" src="assets/graphics/border-strip-diagonal.png"><div class="mark">OGILVY</div>
+  <div class="hdr"><img src="assets/logo-ogilvy-black.png"><span>Plataforma Puntos Cencosud · Uso interno</span></div>
+  <div class="body">
+    <div class="kick rise">07<i>/</i>La ruta</div>
+    <h2 class="rise">Primero <b>local</b>,<br>después <em>servidor</em></h2>
+    <div class="rise" style="margin-top:44px;position:relative"><div style="position:absolute;left:0;right:0;top:11px;border-top:2px solid var(--black)"></div>
+      <div class="row" style="position:relative">
+        <div style="flex:1"><div style="width:22px;height:22px;background:var(--black);border:2px solid var(--black)"></div><div class="num" style="margin-top:10px">00</div><div class="b" style="font-size:14px;margin:4px 0">Caso real</div><div class="sm" style="font-size:12px">Hecho: capturas, PDF, matrices y PPT del caso 01.</div></div>
+        <div style="flex:1"><div style="width:22px;height:22px;background:var(--black);border:2px solid var(--black)"></div><div class="num" style="margin-top:10px">01</div><div class="b" style="font-size:14px;margin:4px 0">Plataforma local</div><div class="sm" style="font-size:12px">Hecho: primera versión con login, roles, biblioteca y registro.</div></div>
+        <div style="flex:1"><div style="width:22px;height:22px;background:var(--red);border:2px solid var(--red)"></div><div class="num" style="margin-top:10px">02</div><div class="b" style="font-size:14px;margin:4px 0">Afinar</div><div class="sm" style="font-size:12px">Ahora: medir contra la PPT y sumar un segundo caso.</div></div>
+        <div style="flex:1"><div style="width:22px;height:22px;background:#fff;border:2px solid var(--black)"></div><div class="num" style="margin-top:10px">03</div><div class="b" style="font-size:14px;margin:4px 0">Piloto con Puntos</div><div class="sm" style="font-size:12px">Una campaña real en paralelo al proceso manual.</div></div>
+        <div style="flex:1"><div style="width:22px;height:22px;background:#fff;border:2px solid var(--black)"></div><div class="num" style="margin-top:10px">04</div><div class="b" style="font-size:14px;margin:4px 0">Servidor</div><div class="sm" style="font-size:12px">Acceso corporativo, OCR para Linux, retención y respaldo.</div></div>
+        <div style="flex:1"><div style="width:22px;height:22px;background:#fff;border:2px dashed var(--g500)"></div><div class="num" style="margin-top:10px">05</div><div class="b" style="font-size:14px;margin:4px 0">PPT automática</div><div class="sm" style="font-size:12px">Opcional: una lámina por dinámica.</div></div>
+      </div></div></div>
+  <div class="pg">17</div><img class="strip-bot" src="assets/graphics/border-strip-arcs.png">
+</section>
+
+<section class="slide" data-t="16">
+  <img class="strip-top" src="assets/graphics/border-strip-diagonal.png"><div class="mark">OGILVY</div>
+  <div class="hdr"><img src="assets/logo-ogilvy-black.png"><span>Plataforma Puntos Cencosud · Uso interno</span></div>
+  <div class="body">
+    <div class="kick rise">08<i>/</i>Lo que necesitamos</div>
+    <h2 class="rise">Seis respuestas<br>para <em>avanzar</em></h2>
+    <div class="rise" style="margin-top:28px;display:grid;grid-template-columns:1fr 1fr;gap:0 40px">
+      <div style="padding:11px 0;border-top:1px solid var(--black)"><span class="num">01</span> <b style="margin-left:8px">¿Las columnas están bien?</b><div class="sm" style="margin-top:3px">En Metro, ¿hace falta producto_2 a producto_4?</div></div>
+      <div style="padding:11px 0;border-top:1px solid var(--black)"><span class="num">02</span> <b style="margin-left:8px">Un segundo caso y su PPT</b><div class="sm" style="margin-top:3px">Para medir el acierto contra el trabajo de Puntos.</div></div>
+      <div style="padding:11px 0;border-top:1px solid var(--black)"><span class="num">03</span> <b style="margin-left:8px">¿Quién publica las matrices?</b><div class="sm" style="margin-top:3px">Quién de Catalogos las sube y en qué momento.</div></div>
+      <div style="padding:11px 0;border-top:1px solid var(--black)"><span class="num">04</span> <b style="margin-left:8px">¿Las capturas pueden salir a una IA de visión?</b><div class="sm" style="margin-top:3px">Si no, todo se lee dentro del equipo.</div></div>
+      <div style="padding:11px 0;border-top:1px solid var(--black)"><span class="num">05</span> <b style="margin-left:8px">Dónde vivirá y con qué acceso</b><div class="sm" style="margin-top:3px">Hay que hablar con TI: alojamiento e inicio de sesión corporativo.</div></div>
+      <div style="padding:11px 0;border-top:1px solid var(--black)"><span class="num">06</span> <b style="margin-left:8px">¿Cuántos días se conservan los archivos?</b><div class="sm" style="margin-top:3px">Capturas, PDF y Excel del cliente.</div></div>
+    </div></div>
+  <div class="pg">18</div><img class="strip-bot" src="assets/graphics/border-strip-arcs.png">
+</section>
+
+<section class="slide dark" data-t="Cierre">
+  <div style="position:absolute;left:0;top:0;width:1280px;height:357px;background:url(assets/graphics/pattern-mosaic-thankyou.png) no-repeat top/1280px auto"></div>
+  <div style="position:absolute;right:64px;bottom:78px;text-align:right;width:760px">
+    <div class="rise" style="font-family:var(--serif);font-weight:300;font-size:58px;line-height:1.05;letter-spacing:-.02em">Menos transcribir.<br>Más tiempo para pensar.</div>
+    <div class="rise" style="font-size:16px;margin-top:20px;color:var(--g300);font-weight:300">Siguiente paso: medir contra la PPT de Puntos y abrir el piloto.</div></div>
+  <img src="assets/logo-ogilvy-white.png" style="position:absolute;left:64px;bottom:60px;width:128px">
+</section>
+
+</div>
+<div id="nav"><i></i></div>
+<div id="hint">← → navegar · F pantalla completa</div>
+
+<script>
+const stage=document.getElementById('stage'),slides=[...document.querySelectorAll('.slide')],bar=document.querySelector('#nav i');
+let i=0;
+function fit(){const s=Math.min(innerWidth/1280,innerHeight/720);stage.style.transform=`translate(-50%,-50%) scale(${s})`}
+function go(n){i=Math.max(0,Math.min(slides.length-1,n));slides.forEach((s,k)=>s.classList.toggle('on',k===i));bar.style.width=((i+1)/slides.length*100)+'%';history.replaceState(null,'','#'+(i+1))}
+addEventListener('resize',fit);fit();
+addEventListener('keydown',e=>{
+  if(['ArrowRight','PageDown',' ','Enter'].includes(e.key)){e.preventDefault();go(i+1)}
+  else if(['ArrowLeft','PageUp','Backspace'].includes(e.key)){e.preventDefault();go(i-1)}
+  else if(e.key==='Home')go(0);else if(e.key==='End')go(slides.length-1);
+  else if(e.key==='f'||e.key==='F'){document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen()}
+});
+addEventListener('click',e=>{go(e.clientX>innerWidth/2?i+1:i-1)});
+go((parseInt(location.hash.slice(1))||1)-1);
+setTimeout(()=>{document.getElementById('hint').style.opacity=0},4000);
+</script>
+</body>
+</html>

@@ -1,0 +1,142 @@
+"""Login, sesiones por cookie firmada, roles y auditoría."""
+from __future__ import annotations
+import contextvars
+import secrets
+import time
+from argon2 import PasswordHasher
+from argon2.exceptions import VerifyMismatchError, InvalidHashError
+from fastapi import Depends, HTTPException, Request, Response
+from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
+
+from .. import ajustes, config
+from ..db.conexion import db
+
+ip_actual: contextvars.ContextVar = contextvars.ContextVar("ip_actual", default=None)
+_ph = PasswordHasher()
+_ser = URLSafeTimedSerializer(config.clave_secreta(), salt="pp-sesion")
+COOKIE = "pp_sesion"
+
+
+# ---------- contraseñas ----------
+def hashear(clave: str) -> str:
+    return _ph.hash(clave)
+
+
+def verificar(clave: str, h: str) -> bool:
+    try:
+        return _ph.verify(h, clave)
+    except (VerifyMismatchError, InvalidHashError):
+        return False
+
+
+def validar_clave_nueva(clave: str):
+    minimo = ajustes.obtener("clave_min")
+    if len(clave) < minimo:
+        raise HTTPException(422, f"La contraseña debe tener al menos {minimo} caracteres.")
+    if clave.lower() == clave or clave.upper() == clave or not any(c.isdigit() for c in clave):
+        raise HTTPException(422, "Usa mayúsculas, minúsculas y al menos un número.")
+
+
+# ---------- auditoría ----------
+def auditar(usuario: dict | None, accion: str, objeto: str = "", detalle: str = ""):
+    with db() as c:
+        c.execute("INSERT INTO auditoria(ts,usuario_id,usuario,accion,objeto,detalle,ip) VALUES(?,?,?,?,?,?,?)",
+                  (time.time(), usuario["id"] if usuario else None, usuario["usuario"] if usuario else None,
+                   accion, objeto, detalle, ip_actual.get()))
+
+
+# ---------- usuarios ----------
+def crear_usuario(usuario: str, nombre: str, rol: str, clave: str, debe_cambiar=True) -> int:
+    with db() as c:
+        cur = c.execute("INSERT INTO usuario(usuario,nombre,clave_hash,rol,debe_cambiar,creado_en) VALUES(?,?,?,?,?,?)",
+                        (usuario.strip().lower(), nombre.strip(), hashear(clave), rol, int(debe_cambiar), time.time()))
+        return cur.lastrowid
+
+
+def bootstrap_admin() -> str | None:
+    """Si no hay usuarios, crea 'admin' con clave temporal y la deja en data/ADMIN-INICIAL.txt."""
+    with db() as c:
+        n = c.execute("SELECT COUNT(*) FROM usuario").fetchone()[0]
+    if n:
+        return None
+    clave = secrets.token_urlsafe(9) + "A1"
+    crear_usuario("admin", "Administrador", "admin", clave, debe_cambiar=True)
+    f = config.DATA / "ADMIN-INICIAL.txt"
+    f.write_text(f"Usuario: admin\nContraseña temporal: {clave}\n\nSe pide cambiarla al primer ingreso. Borra este archivo después.\n")
+    f.chmod(0o600)
+    return str(f)
+
+
+def _publico(r) -> dict:
+    return {"id": r["id"], "usuario": r["usuario"], "nombre": r["nombre"], "rol": r["rol"],
+            "debe_cambiar": bool(r["debe_cambiar"]), "activo": bool(r["activo"])}
+
+
+def intentar_login(usuario: str, clave: str) -> dict:
+    with db() as c:
+        r = c.execute("SELECT * FROM usuario WHERE usuario=?", (usuario.strip().lower(),)).fetchone()
+        ahora = time.time()
+        if not r or not r["activo"]:
+            verificar(clave, hashear("x"))  # tiempo parecido, no delata si existe
+            auditar(None, "login_fallido", usuario.strip().lower()[:40], "usuario desconocido o inactivo")
+            raise HTTPException(401, "Usuario o contraseña incorrectos.")
+        if r["bloqueado_hasta"] and r["bloqueado_hasta"] > ahora:
+            mins = int((r["bloqueado_hasta"] - ahora) / 60) + 1
+            raise HTTPException(429, f"Cuenta bloqueada por intentos fallidos. Intenta en {mins} min.")
+        if not verificar(clave, r["clave_hash"]):
+            n = r["intentos"] + 1
+            bloq = ahora + ajustes.obtener("bloqueo_min") * 60 if n >= ajustes.obtener("intentos_max") else None
+            c.execute("UPDATE usuario SET intentos=?, bloqueado_hasta=? WHERE id=?", (0 if bloq else n, bloq, r["id"]))
+            c.commit()
+            auditar(_publico(r), "login_fallido", detalle="clave incorrecta")
+            raise HTTPException(401, "Usuario o contraseña incorrectos.")
+        c.execute("UPDATE usuario SET intentos=0, bloqueado_hasta=NULL, ultimo_ingreso=? WHERE id=?", (ahora, r["id"]))
+        u = _publico(r)
+    auditar(u, "login")
+    return u
+
+
+# ---------- sesión ----------
+def poner_cookie(resp: Response, usuario_id: int):
+    resp.set_cookie(COOKIE, _ser.dumps({"u": usuario_id}), max_age=int(ajustes.obtener("sesion_horas")) * 3600,
+                    httponly=True, samesite="lax", secure=config.COOKIE_SEGURA, path="/")
+
+
+def quitar_cookie(resp: Response):
+    resp.delete_cookie(COOKIE, path="/")
+
+
+def usuario_actual(request: Request) -> dict:
+    tok = request.cookies.get(COOKIE)
+    if not tok:
+        raise HTTPException(401, "Inicia sesión.")
+    try:
+        datos = _ser.loads(tok, max_age=int(ajustes.obtener("sesion_horas")) * 3600)
+    except (BadSignature, SignatureExpired):
+        raise HTTPException(401, "Tu sesión terminó. Inicia sesión de nuevo.")
+    with db() as c:
+        r = c.execute("SELECT * FROM usuario WHERE id=?", (datos["u"],)).fetchone()
+    if not r or not r["activo"]:
+        raise HTTPException(401, "Inicia sesión.")
+    return _publico(r)
+
+
+def operador(u: dict = Depends(usuario_actual)) -> dict:
+    """Usuario que ya cambió su clave temporal."""
+    if u["debe_cambiar"]:
+        raise HTTPException(403, "Debes cambiar tu contraseña antes de continuar.")
+    return u
+
+
+def requiere_rol(*roles):
+    def dep(u: dict = Depends(operador)) -> dict:
+        if u["rol"] not in roles and u["rol"] != "admin":
+            raise HTTPException(403, "No tienes permiso para esto.")
+        return u
+    return dep
+
+
+def anti_csrf(request: Request):
+    """Las escrituras exigen un encabezado propio que un formulario ajeno no puede enviar."""
+    if request.method in ("POST", "PUT", "PATCH", "DELETE") and request.headers.get("x-pp") != "1":
+        raise HTTPException(403, "Solicitud no válida.")
