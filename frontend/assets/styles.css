@@ -111,11 +111,11 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--naranja)
 .cadena{border:1px solid var(--g150);background:#fff;padding:30px 34px 26px;cursor:pointer;text-align:left;position:relative;overflow:hidden;border-radius:22px;box-shadow:var(--shadow);transition:all var(--dur) var(--ease)}
 .cadena:before{content:"";position:absolute;left:0;right:0;top:0;height:6px;background:var(--degradado)}
 .cadena:hover{background:var(--naranja);color:#fff;box-shadow:var(--shadow-h);transform:translateY(-3px)}
-.cadena .logo-cadena{position:absolute;top:26px;right:28px;height:92px;width:auto;max-width:120px;object-fit:contain;pointer-events:none}
-@media(max-width:800px){.cadena .logo-cadena{height:72px;top:20px;right:20px}}
+.cadena .logo-cadena{position:absolute;top:26px;right:28px;height:112px;width:auto;max-width:130px;object-fit:contain;pointer-events:none}
+@media(max-width:800px){.cadena .logo-cadena{position:static;display:block;height:84px;margin:0 0 14px}.cadena .sub{min-height:0}}
 .cadena .cap{color:var(--naranja-ink)}.cadena:hover .cap{color:#fff}
 .cadena h2{font-weight:700;font-size:54px;line-height:1;letter-spacing:-.02em;margin:8px 0 12px;color:var(--naranja)}.cadena:hover h2{color:#fff}
-.cadena .sub{font-size:13px;color:var(--g700);max-width:28em}.cadena:hover .sub{color:#fff}
+.cadena .sub{font-size:14px;color:var(--g700);max-width:24em;margin-top:6px;min-height:84px}.cadena:hover .sub{color:#fff}
 .cadena .go{margin-top:20px;font-size:12px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--morado)}.cadena:hover .go{color:#fff}
 .bloque{border:1px solid var(--g150);background:#fff;border-radius:20px;padding:22px 28px 26px;margin-bottom:16px;max-width:900px;box-shadow:var(--shadow)}
 .bloque .top{display:flex;gap:14px;align-items:center;margin-bottom:14px}
