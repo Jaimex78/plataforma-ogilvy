@@ -135,9 +135,9 @@ async function vistaInicio() {
     ${tit('Inicio', '¿Qué matriz vas a <em>generar</em>?', 'hola')}
     <div class="hola"><div><b>Hola, ${esc((yo.nombre || '').split(/[ (]/)[0])}</b><span>Jumbo y Metro entregan columnas distintas, por eso eliges primero. Sube lo del correo y la plataforma hace el resto.</span></div></div>
     <div class="elige">
-      <button class="cadena rise" data-c="jumbo"><div class="cap">Cadena</div><h2>Jumbo</h2>
+      <button class="cadena rise" data-c="jumbo"><img class="logo-cadena" src="/assets/tc/logo-jumbo.png" alt="Jumbo Cencosud"><h2>Jumbo</h2>
         <div class="sub">Página, nomenclatura, producto, la dinámica completa, descuento y pague/lleve con Tarjeta Cencosud, legales, precio y PUM.</div><div class="go">Empezar →</div></button>
-      <button class="cadena rise" data-c="metro"><div class="cap">Cadena</div><h2>Metro</h2>
+      <button class="cadena rise" data-c="metro"><img class="logo-cadena" src="/assets/tc/logo-metro.png" alt="Metro Cencosud"><h2>Metro</h2>
         <div class="sub">Lo mismo que Jumbo, más los gramajes y las unidades por promoción de cada producto.</div><div class="go">Empezar →</div></button>
     </div>
     <div style="display:flex;justify-content:space-between;align-items:baseline;margin:46px 0 12px"><h2 class="s" style="margin:0">Últimas generaciones</h2><a href="#/historial" class="sm" style="font-weight:700;color:var(--red-ink)">Ver todo el historial →</a></div>
