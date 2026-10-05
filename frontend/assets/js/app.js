@@ -7,16 +7,53 @@ let yo = null, timer = null;
 const ROL = { admin: 'Administrador', tarjeta: 'Tarjeta', catalogos: 'Catalogos' };
 
 // ------------------------------------------------------------------ API
+// Sesión sin cookies: el servidor entrega un token firmado, se guarda en la pestaña (sessionStorage) y viaja en Authorization.
+const TOKEN = { get: () => { try { return sessionStorage.getItem('pp_token') || ''; } catch { return ''; } },
+  set: t => { try { t ? sessionStorage.setItem('pp_token', t) : sessionStorage.removeItem('pp_token'); } catch {} } };
 async function api(ruta, { method = 'GET', body, form } = {}) {
-  const opt = { method, headers: { 'X-PP': '1' }, credentials: 'same-origin' };
+  const opt = { method, headers: { 'X-PP': '1' }, credentials: 'omit' };
+  const tk = TOKEN.get(); if (tk) opt.headers.Authorization = 'Bearer ' + tk;
   if (form) opt.body = form;
   else if (body !== undefined) { opt.headers['Content-Type'] = 'application/json'; opt.body = JSON.stringify(body); }
   const r = await fetch('/api' + ruta, opt);
-  if (r.status === 401 && ruta !== '/login') { yo = null; go('#/login'); throw new Error('Inicia sesión.'); }
+  if (r.status === 401 && ruta !== '/login') { yo = null; TOKEN.set(''); go('#/login'); throw new Error('Inicia sesión.'); }
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(typeof j.detail === 'string' ? j.detail : 'Algo salió mal.');
   return j;
 }
+// Archivos protegidos (imágenes de capturas, Excel, CSV): un <img> o un enlace no pueden mandar Authorization,
+// así que se piden con fetch y se muestran o descargan desde un blob.
+const _blobs = new Map();
+async function pedirBlob(ruta) {
+  const tk = TOKEN.get();
+  const r = await fetch(ruta, { headers: { 'X-PP': '1', ...(tk ? { Authorization: 'Bearer ' + tk } : {}) }, credentials: 'omit' });
+  if (r.status === 401) { yo = null; TOKEN.set(''); go('#/login'); throw new Error('Inicia sesión.'); }
+  if (!r.ok) throw new Error('No se pudo obtener el archivo.');
+  const cd = r.headers.get('content-disposition') || '';
+  const m = cd.match(/filename\*?=(?:UTF-8'')?"?([^";]+)"?/i);
+  return { blob: await r.blob(), nombre: m ? decodeURIComponent(m[1]) : decodeURIComponent(ruta.split('?')[0].split('/').pop()) };
+}
+async function descargar(ruta) {
+  const { blob, nombre } = await pedirBlob(ruta);
+  const u = URL.createObjectURL(blob), a = document.createElement('a');
+  a.href = u; a.download = nombre; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 4000);
+}
+function cargarImagenes(raiz) {
+  raiz.querySelectorAll('img[data-api-src]').forEach(async im => {
+    const ruta = im.dataset.apiSrc; im.removeAttribute('data-api-src');
+    try {
+      if (!_blobs.has(ruta)) _blobs.set(ruta, pedirBlob(ruta).then(x => URL.createObjectURL(x.blob)));
+      im.src = await _blobs.get(ruta);
+    } catch { _blobs.delete(ruta); }
+  });
+}
+new MutationObserver(() => cargarImagenes(document.body)).observe(document.body, { childList: true, subtree: true });
+document.addEventListener('click', ev => {
+  const a = ev.target.closest && ev.target.closest('a[href^="/api/"]');
+  if (!a) return;
+  ev.preventDefault();
+  descargar(a.getAttribute('href')).catch(x => toast(x.message, true));
+});
 function toast(msg, error = false) {
   const t = document.createElement('div'); t.className = 'toast' + (error ? ' err' : ''); t.textContent = msg;
   document.body.appendChild(t); setTimeout(() => t.remove(), 4200);
@@ -77,7 +114,7 @@ function shell(contenido, activo = '') {
     </aside>
     <div class="content"><main>${contenido}</main></div>
   </div>`;
-  $('salir').onclick = async () => { await api('/logout', { method: 'POST' }).catch(() => {}); yo = null; go('#/login'); };
+  $('salir').onclick = async () => { await api('/logout', { method: 'POST' }).catch(() => {}); TOKEN.set(''); yo = null; go('#/login'); };
   document.querySelectorAll('[data-nueva]').forEach(b => b.onclick = async () => {
     try { const x = await api('/trabajos', { method: 'POST', body: { cadena: b.dataset.nueva } }); go('#/generar/' + x.id); } catch (e) { toast(e.message, true); }
   });
@@ -101,7 +138,7 @@ function vistaLogin() {
   </div>`;
   $('f').onsubmit = async ev => {
     ev.preventDefault(); const b = $('b'), e = $('e'); b.disabled = true; e.textContent = '';
-    try { yo = await api('/login', { method: 'POST', body: { usuario: $('u').value, clave: $('c').value } }); go(yo.debe_cambiar ? '#/cambiar' : '#/'); route(); }
+    try { yo = await api('/login', { method: 'POST', body: { usuario: $('u').value, clave: $('c').value } }); TOKEN.set(yo.token); delete yo.token; go(yo.debe_cambiar ? '#/cambiar' : '#/'); route(); }
     catch (x) { e.textContent = x.message; b.disabled = false; $('c').value = ''; $('c').focus(); }
   };
 }
@@ -122,7 +159,7 @@ function vistaCambiar() {
   $('f').onsubmit = async ev => {
     ev.preventDefault(); $('e').textContent = '';
     if ($('n').value !== $('r').value) { $('e').textContent = 'Las contraseñas nuevas no coinciden.'; return; }
-    try { await api('/cambiar-clave', { method: 'POST', body: { actual: $('a').value, nueva: $('n').value } }); yo.debe_cambiar = false; go('#/'); route(); }
+    try { const rc = await api('/cambiar-clave', { method: 'POST', body: { actual: $('a').value, nueva: $('n').value } }); if (rc.token) TOKEN.set(rc.token); yo.debe_cambiar = false; go('#/'); route(); }
     catch (x) { $('e').textContent = x.message; }
   };
 }
@@ -213,7 +250,7 @@ function pantallaPreparar() {
     <p class="muted" style="margin:10px 0 24px">Tres pasos y listo. La plataforma solo te pregunta lo que no sepa.</p>
     <div class="bloque rise"><div class="top"><span class="n">01</span><h2>Capturas</h2>${okCap ? `<span class="tag ok listo">${I.check}${nCap}</span>` : ''}</div>
       ${zona('z-cap', 'Arrastra las capturas del correo', 'imágenes sueltas o un .zip de imágenes', '.png,.jpg,.jpeg,.webp,.zip')}
-      ${okCap ? `<div class="thumbs">${J.capturas.slice(0, 30).map(c => `<span class="${c.duplicada_de ? 'dup' : ''}"><img src="/api/trabajos/${J.id}/capturas/${c.id}/imagen" title="${esc(c.nombre)}"></span>`).join('')}</div>
+      ${okCap ? `<div class="thumbs">${J.capturas.slice(0, 30).map(c => `<span class="${c.duplicada_de ? 'dup' : ''}"><img data-api-src="/api/trabajos/${J.id}/capturas/${c.id}/imagen" title="${esc(c.nombre)}"></span>`).join('')}</div>
         ${dups ? `<p class="xs" style="margin-top:8px;color:var(--red-ink)">${dups} duplicada${dups > 1 ? 's' : ''}: se cuentan una sola vez.</p>` : ''}` : ''}</div>
     <div class="bloque rise"><div class="top"><span class="n">02</span><h2>Páginas en PDF (.zip)</h2>${okZip ? `<span class="tag ok listo">${I.check}${J.paginas_pdf} páginas</span>` : ''}</div>
       ${zona('z-zip', 'Arrastra el .zip de ' + esc(J.cadena === 'jumbo' ? 'Jumbo' : 'Metro'), 'el que viene anclado al correo', '.zip,.pdf')}</div>
@@ -277,8 +314,8 @@ function pantallaVerificar(otras = false) {
     <div class="pasos-v">${cola.map((_, i) => `<i class="${i < qi ? 'h' : i === qi ? 'a' : ''}"></i>`).join('')}</div>
     <div class="verif rise">
       <div><div class="cap" style="margin-bottom:8px">Captura ${qi + 1} de ${cola.length}</div>
-        <div class="cap-img"><img src="/api/trabajos/${J.id}/capturas/${x.id}/imagen" alt=""></div>
-        ${ub && ub.puntaje >= .5 ? `<div class="cap" style="margin:16px 0 8px">En la página ${ub.pagina} del PDF</div><div class="cap-img pdf" style="background:var(--g050)"><img src="/api/trabajos/${J.id}/capturas/${x.id}/recorte" alt="" onerror="this.parentNode.remove()"></div>` : '<div class="aviso" style="margin-top:14px">No pude ubicarla en los PDF.</div>'}</div>
+        <div class="cap-img"><img data-api-src="/api/trabajos/${J.id}/capturas/${x.id}/imagen" alt=""></div>
+        ${ub && ub.puntaje >= .5 ? `<div class="cap" style="margin:16px 0 8px">En la página ${ub.pagina} del PDF</div><div class="cap-img pdf" style="background:var(--g050)"><img data-api-src="/api/trabajos/${J.id}/capturas/${x.id}/recorte" alt="" onerror="this.parentNode.remove()"></div>` : '<div class="aviso" style="margin-top:14px">No pude ubicarla en los PDF.</div>'}</div>
       <div>
         <div class="pregunta">${cd ? '¿Es esta la dinámica?' : 'No encontré una fila clara.'}</div>
         ${cd ? `<div class="cand sel" style="cursor:default"><div class="nm">${esc(cd.nomenclatura)} · PÁG. ${esc(f?.pagina)}</div>
@@ -356,11 +393,11 @@ function pantallaListo() {
       <div class="botones" style="margin-top:6px"><button class="btn p" id="desc" ${ok ? '' : 'disabled'}>Descargar matriz</button><a class="btn" href="#/">Generar otra</a></div>
       <p class="xs muted" id="dmsg" style="margin-top:12px"></p></div>
     <details style="margin-top:30px;max-width:880px"><summary class="sm" style="cursor:pointer"><b>Revisar una dinámica</b></summary>
-      <div class="thumbs" style="margin-top:12px">${t.map(c => `<span data-r="${c.id}" style="cursor:pointer;position:relative"><img src="/api/trabajos/${J.id}/capturas/${c.id}/imagen" title="${esc(c.nombre)}" style="${c.estado !== 'confirmada' ? 'outline:2px solid var(--red)' : ''}"></span>`).join('')}</div></details>`, 'inicio');
+      <div class="thumbs" style="margin-top:12px">${t.map(c => `<span data-r="${c.id}" style="cursor:pointer;position:relative"><img data-api-src="/api/trabajos/${J.id}/capturas/${c.id}/imagen" title="${esc(c.nombre)}" style="${c.estado !== 'confirmada' ? 'outline:2px solid var(--red)' : ''}"></span>`).join('')}</div></details>`, 'inicio');
   $('desc').onclick = async e => {
     e.target.disabled = true; $('dmsg').innerHTML = '<span class="spin"></span> Armando el Excel…';
     try { const r = await api(`/trabajos/${J.id}/exportar`, { method: 'POST' }); $('dmsg').textContent = 'Descargando ' + r.archivo; J.archivo_export = r.archivo;
-      location.href = '/api/descargas/' + encodeURIComponent(r.archivo); e.target.disabled = false; e.target.textContent = 'Descargar de nuevo'; }
+      await descargar('/api/descargas/' + encodeURIComponent(r.archivo)); e.target.disabled = false; e.target.textContent = 'Descargar de nuevo'; }
     catch (x) { $('dmsg').textContent = ''; toast(x.message, true); e.target.disabled = false; }
   };
   const vp = $('vpend'); if (vp) vp.onclick = () => { cola = caps.filter(c => !c.duplicada_de && c.estado === 'pendiente').map(c => c.id); qi = 0; soloUna = false; pantallaVerificar(); };
@@ -592,7 +629,7 @@ async function vistaConfig() {
       <tr><td>Espacio usado: cargas · Excel · biblioteca</td><td>${sis.uploads_mb} MB · ${sis.exports_mb} MB · ${sis.biblioteca_mb} MB</td></tr>
       <tr><td>Disco libre</td><td>${sis.disco_libre_gb} GB</td></tr>
       <tr><td>Lectura de capturas (OCR local)</td><td>${sis.ocr ? 'Disponible' : '<b>No disponible</b>: el cruce usa solo el PDF y la matriz'}</td></tr>
-      <tr><td>Conexión cifrada (HTTPS)</td><td>${sis.https ? 'Sí' : 'No (modo local)'}</td></tr></table></div>`, 'config');
+      <tr><td>Sesión</td><td>Por token en la pestaña, sin cookies</td></tr></table></div>`, 'config');
   const pintarCols = ch => {
     $('cl-' + ch).innerHTML = cols[ch].map((c, i) => `<div class="colitem"><span>${esc(d.columnas_disponibles[c] || c)}</span>
       <button data-u="${ch}:${i}" ${i === 0 ? 'disabled' : ''}>▲</button><button data-d="${ch}:${i}" ${i === cols[ch].length - 1 ? 'disabled' : ''}>▼</button><button data-x="${ch}:${i}">✕</button></div>`).join('');

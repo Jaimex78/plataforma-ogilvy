@@ -1,4 +1,4 @@
-"""Login, sesiones por cookie firmada, roles y auditoría."""
+"""Login, sesiones por token firmado (sin cookies), roles y auditoría."""
 from __future__ import annotations
 import contextvars
 import secrets
@@ -14,7 +14,6 @@ from ..db.conexion import db
 ip_actual: contextvars.ContextVar = contextvars.ContextVar("ip_actual", default=None)
 _ph = PasswordHasher()
 _ser = URLSafeTimedSerializer(config.clave_secreta(), salt="pp-sesion")
-COOKIE = "pp_sesion"
 
 
 # ---------- contraseñas ----------
@@ -97,17 +96,15 @@ def intentar_login(usuario: str, clave: str) -> dict:
 
 
 # ---------- sesión ----------
-def poner_cookie(resp: Response, usuario_id: int):
-    resp.set_cookie(COOKIE, _ser.dumps({"u": usuario_id}), max_age=int(ajustes.obtener("sesion_horas")) * 3600,
-                    httponly=True, samesite="lax", secure=config.COOKIE_SEGURA, path="/")
-
-
-def quitar_cookie(resp: Response):
-    resp.delete_cookie(COOKIE, path="/")
+def emitir_token(usuario_id: int) -> str:
+    """Token firmado y con vencimiento. El navegador lo guarda en la pestaña y lo manda en Authorization: Bearer.
+    No se usan cookies: así funciona igual por http, https o detrás de cualquier proxy."""
+    return _ser.dumps({"u": usuario_id})
 
 
 def usuario_actual(request: Request) -> dict:
-    tok = request.cookies.get(COOKIE)
+    cab = request.headers.get("authorization", "")
+    tok = cab[7:].strip() if cab.lower().startswith("bearer ") else ""
     if not tok:
         raise HTTPException(401, "Inicia sesión.")
     try:

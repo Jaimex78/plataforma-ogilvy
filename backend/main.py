@@ -69,16 +69,14 @@ class CambioClave(BaseModel):
 
 
 @app.post("/api/login", dependencies=[Depends(seg.anti_csrf)])
-def login(d: Login, resp: Response):
+def login(d: Login):
     u = seg.intentar_login(d.usuario, d.clave)
-    seg.poner_cookie(resp, u["id"])
-    return u
+    return {**u, "token": seg.emitir_token(u["id"])}
 
 
 @app.post("/api/logout", dependencies=[Depends(seg.anti_csrf)])
-def logout(resp: Response):
-    seg.quitar_cookie(resp)
-    return {"ok": True}
+def logout():
+    return {"ok": True}   # el token vive en la pestaña del navegador: salir es borrarlo allá
 
 
 @app.get("/api/yo")
@@ -87,7 +85,7 @@ def yo(u: dict = Depends(seg.usuario_actual)):
 
 
 @app.post("/api/cambiar-clave", dependencies=[Depends(seg.anti_csrf)])
-def cambiar_clave(d: CambioClave, resp: Response, u: dict = Depends(seg.usuario_actual)):
+def cambiar_clave(d: CambioClave, u: dict = Depends(seg.usuario_actual)):
     with db() as c:
         r = c.execute("SELECT clave_hash FROM usuario WHERE id=?", (u["id"],)).fetchone()
         if not seg.verificar(d.actual, r["clave_hash"]):
@@ -97,8 +95,7 @@ def cambiar_clave(d: CambioClave, resp: Response, u: dict = Depends(seg.usuario_
             raise HTTPException(422, "La nueva contraseña debe ser distinta.")
         c.execute("UPDATE usuario SET clave_hash=?, debe_cambiar=0 WHERE id=?", (seg.hashear(d.nueva), u["id"]))
     seg.auditar(u, "cambio_clave")
-    seg.poner_cookie(resp, u["id"])
-    return {"ok": True}
+    return {"ok": True, "token": seg.emitir_token(u["id"])}
 
 
 # -------------------------------------------------------------- usuarios
@@ -654,7 +651,7 @@ def sistema(u: dict = Depends(ADMIN)):
         n = {t: c.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in ("usuario", "campana", "captura", "biblioteca")}
     return {"conteos": n, "uploads_mb": round(peso(config.UPLOADS) / 1e6, 1), "exports_mb": round(peso(config.EXPORTS) / 1e6, 1),
             "biblioteca_mb": round(peso(config.BIBLIOTECA) / 1e6, 1), "disco_libre_gb": round(sh.disk_usage(config.DATA).free / 1e9, 1),
-            "ocr": __import__("backend.core.ocr", fromlist=["DISPONIBLE"]).DISPONIBLE, "https": config.COOKIE_SEGURA}
+            "ocr": __import__("backend.core.ocr", fromlist=["DISPONIBLE"]).DISPONIBLE, "https": False}
 
 
 # -------------------------------------------------------------- interfaz

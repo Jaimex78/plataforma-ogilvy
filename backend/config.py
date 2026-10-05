@@ -18,8 +18,6 @@ SESION_HORAS = 8
 INTENTOS_MAX = 5
 BLOQUEO_MIN = 5
 CLAVE_MIN = 10
-# En servidor (HTTPS) debe ir en 1: la cookie solo viaja cifrada.
-COOKIE_SEGURA = (os.environ.get("TARJETA_HTTPS") or os.environ.get("PUNTOS_HTTPS") or "0") == "1"
 
 for d in (DATA, UPLOADS, EXPORTS, LOGS, BIBLIOTECA):
     d.mkdir(parents=True, exist_ok=True)

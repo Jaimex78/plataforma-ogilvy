@@ -46,8 +46,11 @@ def sesion(usuario, clave, nueva=None):
     c = TestClient(app)
     r = c.post("/api/login", json={"usuario": usuario, "clave": clave}, headers=H)
     assert r.status_code == 200, r.text
+    c.headers["Authorization"] = "Bearer " + r.json()["token"]   # sin cookies: el token viaja en Authorization
     if r.json()["debe_cambiar"]:
-        assert c.post("/api/cambiar-clave", json={"actual": clave, "nueva": nueva or CLAVE}, headers=H).status_code == 200
+        rc = c.post("/api/cambiar-clave", json={"actual": clave, "nueva": nueva or CLAVE}, headers=H)
+        assert rc.status_code == 200
+        c.headers["Authorization"] = "Bearer " + rc.json()["token"]
     return c
 
 
