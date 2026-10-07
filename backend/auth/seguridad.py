@@ -8,7 +8,7 @@ from argon2.exceptions import VerifyMismatchError, InvalidHashError
 from fastapi import Depends, HTTPException, Request, Response
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 
-from .. import ajustes, config
+from .. import ajustes, clientes, config
 from ..db.conexion import db
 
 ip_actual: contextvars.ContextVar = contextvars.ContextVar("ip_actual", default=None)
@@ -67,8 +67,10 @@ def bootstrap_admin() -> str | None:
 
 
 def _publico(r) -> dict:
+    acc = clientes.acceso_de(r["rol"], r["acceso"] if "acceso" in r.keys() else None)
     return {"id": r["id"], "usuario": r["usuario"], "nombre": r["nombre"], "rol": r["rol"],
-            "debe_cambiar": bool(r["debe_cambiar"]), "activo": bool(r["activo"])}
+            "debe_cambiar": bool(r["debe_cambiar"]), "activo": bool(r["activo"]), "admin": r["rol"] == "admin", "acceso": acc,
+            "cargo": (r["cargo"] if "cargo" in r.keys() else None) or "", "correo": (r["correo"] if "correo" in r.keys() else None) or ""}
 
 
 def intentar_login(usuario: str, clave: str) -> dict:
@@ -123,6 +125,15 @@ def operador(u: dict = Depends(usuario_actual)) -> dict:
     if u["debe_cambiar"]:
         raise HTTPException(403, "Debes cambiar tu contraseña antes de continuar.")
     return u
+
+
+def requiere_modulo(*modulos, cliente: str | None = None):
+    """Permite pasar a quien tenga alguno de esos módulos (administración siempre pasa)."""
+    def dep(u: dict = Depends(operador)) -> dict:
+        if u["admin"] or any(clientes.puede(u["acceso"], m, cliente) for m in modulos):
+            return u
+        raise HTTPException(403, "No tienes permiso para esto.")
+    return dep
 
 
 def requiere_rol(*roles):

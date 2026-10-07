@@ -19,3 +19,6 @@ docs/presentacion-plan/img/*
 # Material de la empresa (fuentes y logos de Ogilvy): no sale de este equipo
 docs/presentacion-plan/assets/
 docs/styles-ogilvy-respaldo.css
+
+# Logo de Ogilvy: material de la empresa, se sube al servidor por aparte
+frontend/assets/ogilvy/

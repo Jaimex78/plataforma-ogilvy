@@ -5,9 +5,9 @@ from ..config import DB_PATH
 ESQUEMA = """
 CREATE TABLE IF NOT EXISTS usuario(
   id INTEGER PRIMARY KEY, usuario TEXT UNIQUE NOT NULL, nombre TEXT NOT NULL, clave_hash TEXT NOT NULL,
-  rol TEXT NOT NULL CHECK(rol IN ('admin','tarjeta','catalogos')), activo INTEGER NOT NULL DEFAULT 1,
+  rol TEXT NOT NULL, activo INTEGER NOT NULL DEFAULT 1,
   debe_cambiar INTEGER NOT NULL DEFAULT 1, intentos INTEGER NOT NULL DEFAULT 0, bloqueado_hasta REAL,
-  ultimo_ingreso REAL, creado_en REAL NOT NULL);
+  ultimo_ingreso REAL, creado_en REAL NOT NULL, acceso TEXT, cargo TEXT, correo TEXT);
 CREATE TABLE IF NOT EXISTS auditoria(
   id INTEGER PRIMARY KEY, ts REAL NOT NULL, usuario_id INTEGER, usuario TEXT, accion TEXT NOT NULL, objeto TEXT, detalle TEXT);
 CREATE TABLE IF NOT EXISTS campana(
@@ -63,27 +63,36 @@ def _columna(c, tabla, nombre, tipo):
         c.execute(f"ALTER TABLE {tabla} ADD COLUMN {nombre} {tipo}")
 
 
-def _migrar_rol_tarjeta(c):
-    """Bases anteriores tenían el rol 'puntos'. Pasa a 'tarjeta' (la plataforma es de Tarjeta Cencosud)."""
+def _migrar_usuario(c):
+    """Bases anteriores tenían el rol limitado a admin/tarjeta/catalogos (con 'puntos' aún antes). Ahora el rol es libre
+    y el acceso por cliente y módulo vive en la columna acceso."""
     fila = c.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='usuario'").fetchone()
-    if not fila or "'tarjeta'" in fila[0]:
+    if not fila or "CHECK" not in fila[0]:
         return
+    tenia_acceso = "acceso" in fila[0]
     c.executescript("""
     ALTER TABLE usuario RENAME TO usuario_vieja;
     CREATE TABLE usuario(
       id INTEGER PRIMARY KEY, usuario TEXT UNIQUE NOT NULL, nombre TEXT NOT NULL, clave_hash TEXT NOT NULL,
-      rol TEXT NOT NULL CHECK(rol IN ('admin','tarjeta','catalogos')), activo INTEGER NOT NULL DEFAULT 1,
+      rol TEXT NOT NULL, activo INTEGER NOT NULL DEFAULT 1,
       debe_cambiar INTEGER NOT NULL DEFAULT 1, intentos INTEGER NOT NULL DEFAULT 0, bloqueado_hasta REAL,
-      ultimo_ingreso REAL, creado_en REAL NOT NULL);
-    INSERT INTO usuario SELECT id, usuario, nombre, clave_hash, CASE rol WHEN 'puntos' THEN 'tarjeta' ELSE rol END,
+      ultimo_ingreso REAL, creado_en REAL NOT NULL, acceso TEXT);
+    INSERT INTO usuario(id,usuario,nombre,clave_hash,rol,activo,debe_cambiar,intentos,bloqueado_hasta,ultimo_ingreso,creado_en)
+      SELECT id, usuario, nombre, clave_hash, CASE rol WHEN 'puntos' THEN 'tarjeta' ELSE rol END,
       activo, debe_cambiar, intentos, bloqueado_hasta, ultimo_ingreso, creado_en FROM usuario_vieja;
     DROP TABLE usuario_vieja;""")
 
 
 def iniciar():
+    from .. import clientes   # aquí y no arriba: clientes usa esta misma conexión
     with db() as c:
         c.executescript(ESQUEMA)
-        _migrar_rol_tarjeta(c)
+        _migrar_usuario(c)
+        _columna(c, "usuario", "acceso", "TEXT")
+        _columna(c, "usuario", "cargo", "TEXT")
+        _columna(c, "usuario", "correo", "TEXT")
+        c.executescript(clientes.ESQUEMA)
+        clientes.sembrar(c)
         # migraciones para bases creadas con versiones anteriores
         _columna(c, "campana", "cadena", "TEXT")
         _columna(c, "campana", "matriz_id", "INTEGER")

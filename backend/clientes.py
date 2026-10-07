@@ -1,0 +1,122 @@
+"""Clientes (espacios), módulos y quién ve qué.
+
+La plataforma ya no es de un solo cliente. Cada cliente tiene su nombre, su logo, sus colores y los módulos
+que tiene activos. Cada persona tiene un acceso por cliente y por módulo. Las personas administradoras ven todo."""
+from __future__ import annotations
+import json
+import re
+import time
+
+from .db.conexion import db
+
+# Catálogo de módulos que existen en la plataforma. Un cliente sin módulos aparece como "En proceso".
+MODULOS = {
+    "generar":         {"nombre": "Generar matrices",   "grupo": "Generar",     "icono": "mas",       "vista": "#/",            "listo": True},
+    "reportes":        {"nombre": "Reportes",           "grupo": "Seguimiento", "icono": "reportes",  "vista": "#/reportes",    "listo": True},
+    "historial":       {"nombre": "Historial",          "grupo": "Seguimiento", "icono": "historial", "vista": "#/historial",   "listo": True},
+    "biblioteca":      {"nombre": "Matrices aprobadas", "grupo": "Biblioteca",  "icono": "matrices",  "vista": "#/matrices",    "listo": True},
+}
+
+# Quien se creó con un rol de las versiones anteriores conserva lo que veía.
+LEGADO = {"tarjeta": {"tarjeta": ["generar", "reportes", "historial"]},
+          "catalogos": {"tarjeta": ["biblioteca"]}}
+
+CLIENTES_INICIALES = [
+    {"slug": "tarjeta", "nombre": "Tarjeta Cencosud", "logo": "/assets/tc/logo-tarjeta-cencosud.png",
+     "primario": "#EF7D00", "secundario": "#491F7B", "modulos": ["generar", "reportes", "historial", "biblioteca"], "orden": 1},
+    {"slug": "jumbo", "nombre": "Jumbo", "logo": "/assets/tc/logo-jumbo.png",
+     "primario": "#00A651", "secundario": "#8DC63F", "modulos": [], "orden": 2},
+]
+
+ESQUEMA = """
+CREATE TABLE IF NOT EXISTS cliente(
+  id INTEGER PRIMARY KEY, slug TEXT UNIQUE NOT NULL, nombre TEXT NOT NULL, logo TEXT,
+  primario TEXT NOT NULL DEFAULT '#007AFF', secundario TEXT NOT NULL DEFAULT '#5856D6',
+  modulos TEXT NOT NULL DEFAULT '[]', activo INTEGER NOT NULL DEFAULT 1, orden INTEGER NOT NULL DEFAULT 99, creado_en REAL);
+CREATE TABLE IF NOT EXISTS solicitud(
+  id INTEGER PRIMARY KEY, ts REAL NOT NULL, nombre TEXT NOT NULL, correo TEXT NOT NULL, cliente TEXT, mensaje TEXT,
+  estado TEXT NOT NULL DEFAULT 'nueva', ip TEXT);
+"""
+
+_HEX = re.compile(r"^#[0-9A-Fa-f]{6}$")
+
+
+def sembrar(c):
+    if c.execute("SELECT COUNT(*) FROM cliente").fetchone()[0]:
+        # Jumbo todavía no se define: si una versión de prueba le puso módulos inventados, quedan fuera.
+        c.execute("UPDATE cliente SET modulos='[]' WHERE slug='jumbo' AND modulos LIKE '%tableros%'")
+        return
+    for k in CLIENTES_INICIALES:
+        c.execute("INSERT INTO cliente(slug,nombre,logo,primario,secundario,modulos,orden,creado_en) VALUES(?,?,?,?,?,?,?,?)",
+                  (k["slug"], k["nombre"], k["logo"], k["primario"], k["secundario"], json.dumps(k["modulos"]), k["orden"], time.time()))
+
+
+def _cli(r) -> dict:
+    return {"id": r["id"], "slug": r["slug"], "nombre": r["nombre"], "logo": r["logo"] or "",
+            "primario": r["primario"], "secundario": r["secundario"], "modulos": json.loads(r["modulos"] or "[]"),
+            "activo": bool(r["activo"]), "orden": r["orden"]}
+
+
+def listar(solo_activos=True) -> list[dict]:
+    with db() as c:
+        q = "SELECT * FROM cliente" + (" WHERE activo=1" if solo_activos else "") + " ORDER BY orden, nombre"
+        return [_cli(r) for r in c.execute(q)]
+
+
+def por_slug(slug: str) -> dict | None:
+    with db() as c:
+        r = c.execute("SELECT * FROM cliente WHERE slug=?", (slug,)).fetchone()
+    return _cli(r) if r else None
+
+
+def acceso_de(rol: str, acceso_json: str | None) -> dict[str, list[str]]:
+    """Mapa cliente -> módulos que la persona puede usar. Administración: todos los de cada cliente."""
+    cl = listar()
+    if rol == "admin":
+        return {k["slug"]: list(k["modulos"]) for k in cl}
+    if acceso_json:
+        try:
+            crudo = json.loads(acceso_json)
+        except ValueError:
+            crudo = {}
+    else:
+        crudo = LEGADO.get(rol, {})
+    out = {}
+    for k in cl:
+        mods = [m for m in crudo.get(k["slug"], []) if m in k["modulos"] and m in MODULOS]
+        if mods:
+            out[k["slug"]] = mods
+    return out
+
+
+def puede(acceso: dict[str, list[str]], modulo: str, cliente: str | None = None) -> bool:
+    if cliente:
+        return modulo in acceso.get(cliente, [])
+    return any(modulo in m for m in acceso.values())
+
+
+def vista_para(rol: str, acceso: dict[str, list[str]]) -> list[dict]:
+    """Los clientes que la persona ve, con solo los módulos a los que tiene acceso."""
+    out = []
+    for k in listar():
+        mods = acceso.get(k["slug"])
+        if not mods and not (rol == "admin"):     # administración ve también los clientes aún sin módulos ("En proceso")
+            continue
+        out.append({**k, "modulos": [{"id": m, **MODULOS[m]} for m in (mods or [])]})
+    return out
+
+
+def validar_acceso(acceso: dict) -> dict[str, list[str]]:
+    limpio = {}
+    clientes = {k["slug"]: k for k in listar()}
+    for slug, mods in (acceso or {}).items():
+        if slug not in clientes:
+            continue
+        ok = [m for m in dict.fromkeys(mods or []) if m in MODULOS and m in clientes[slug]["modulos"]]
+        if ok:
+            limpio[slug] = ok
+    return limpio
+
+
+def color_valido(v: str, defecto: str) -> str:
+    return v if isinstance(v, str) and _HEX.match(v) else defecto

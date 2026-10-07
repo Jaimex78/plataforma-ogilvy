@@ -22,8 +22,10 @@ cl = {"admin": clave(), "ana": clave(), "carla": clave()}
 
 
 def entrar(c, u, temporal, definitiva):
-    c.post("/api/logout", headers=H)
-    assert c.post("/api/login", json={"usuario": u, "clave": temporal}, headers=H).status_code == 200
+    c.headers.pop("Authorization", None)
+    r = c.post("/api/login", json={"usuario": u, "clave": temporal}, headers=H)
+    assert r.status_code == 200
+    c.headers["Authorization"] = "Bearer " + r.json()["token"]   # el login ahora devuelve un token (Bearer)
     assert c.post("/api/cambiar-clave", json={"actual": temporal, "nueva": definitiva}, headers=H).status_code == 200
 
 

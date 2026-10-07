@@ -11,7 +11,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import ajustes, config
+from . import ajustes, clientes, config
 from .auth import seguridad as seg
 from .core import biblioteca as bib
 from .core import servicio
@@ -71,7 +71,7 @@ class CambioClave(BaseModel):
 @app.post("/api/login", dependencies=[Depends(seg.anti_csrf)])
 def login(d: Login):
     u = seg.intentar_login(d.usuario, d.clave)
-    return {**u, "token": seg.emitir_token(u["id"])}
+    return {**_yo(u), "token": seg.emitir_token(u["id"])}
 
 
 @app.post("/api/logout", dependencies=[Depends(seg.anti_csrf)])
@@ -79,9 +79,14 @@ def logout():
     return {"ok": True}   # el token vive en la pestaña del navegador: salir es borrarlo allá
 
 
+def _yo(u: dict) -> dict:
+    """La persona y los clientes que ve, cada uno con su logo, sus colores y solo sus módulos."""
+    return {**u, "clientes": clientes.vista_para(u["rol"], u["acceso"])}
+
+
 @app.get("/api/yo")
 def yo(u: dict = Depends(seg.usuario_actual)):
-    return u
+    return _yo(u)
 
 
 @app.post("/api/cambiar-clave", dependencies=[Depends(seg.anti_csrf)])
@@ -102,30 +107,108 @@ def cambiar_clave(d: CambioClave, u: dict = Depends(seg.usuario_actual)):
 class NuevoUsuario(BaseModel):
     usuario: str
     nombre: str
-    rol: str
     clave: str
+    cargo: str = ""
+    correo: str = ""
+    rol: str = "usuario"          # 'admin' | 'usuario' (también 'tarjeta' y 'catalogos', de versiones anteriores)
+    acceso: dict[str, list[str]] | None = None   # {cliente: [módulos]}; vacío = según el rol
+
+
+class EdicionUsuario(BaseModel):
+    nombre: str
+    cargo: str = ""
+    correo: str = ""
+    rol: str = "usuario"
+    acceso: dict[str, list[str]] = {}
+
+
+def _correo_ok(c: str) -> bool:
+    import re
+    return not c or bool(re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", c))
 
 
 @app.get("/api/usuarios")
 def usuarios(u: dict = Depends(seg.requiere_rol())):
     with db() as c:
-        return [dict(r) for r in c.execute(
-            "SELECT id,usuario,nombre,rol,activo,debe_cambiar,ultimo_ingreso FROM usuario ORDER BY id")]
+        filas = c.execute("SELECT id,usuario,nombre,rol,activo,debe_cambiar,ultimo_ingreso,acceso,cargo,correo FROM usuario ORDER BY id").fetchall()
+    return [{**{k: r[k] for k in ("id", "usuario", "nombre", "rol", "activo", "debe_cambiar", "ultimo_ingreso")},
+             "cargo": r["cargo"] or "", "correo": r["correo"] or "", "acceso": clientes.acceso_de(r["rol"], r["acceso"])} for r in filas]
 
 
 @app.post("/api/usuarios", dependencies=[Depends(seg.anti_csrf)])
 def crear_usuario(d: NuevoUsuario, u: dict = Depends(seg.requiere_rol())):
-    if d.rol not in ("admin", "tarjeta", "catalogos"):
+    if d.rol not in ("admin", "usuario", "tarjeta", "catalogos"):
         raise HTTPException(422, "Rol no válido.")
     if not d.usuario.strip() or not d.nombre.strip():
         raise HTTPException(422, "Falta el usuario o el nombre.")
+    if not _correo_ok(d.correo.strip()):
+        raise HTTPException(422, "El correo no es válido.")
     seg.validar_clave_nueva(d.clave)
+    acceso = json.dumps(clientes.validar_acceso(d.acceso)) if d.acceso is not None and d.rol != "admin" else None
     try:
         nid = seg.crear_usuario(d.usuario, d.nombre, d.rol, d.clave)
+        with db() as c:
+            c.execute("UPDATE usuario SET acceso=?, cargo=?, correo=? WHERE id=?", (acceso, d.cargo.strip()[:80] or None, d.correo.strip()[:120] or None, nid))
     except Exception:
         raise HTTPException(409, "Ese usuario ya existe.")
-    seg.auditar(u, "crear_usuario", d.usuario, d.rol)
+    seg.auditar(u, "crear_usuario", d.usuario, d.rol + (" · " + acceso if acceso else ""))
     return {"id": nid}
+
+
+@app.put("/api/usuarios/{uid}", dependencies=[Depends(seg.anti_csrf)])
+def editar_usuario(uid: int, d: EdicionUsuario, u: dict = Depends(seg.requiere_rol())):
+    """Nombre, cargo, correo y acceso de una persona. Solo administración."""
+    if d.rol not in ("admin", "usuario"):
+        raise HTTPException(422, "Rol no válido.")
+    if not d.nombre.strip():
+        raise HTTPException(422, "Falta el nombre.")
+    if not _correo_ok(d.correo.strip()):
+        raise HTTPException(422, "El correo no es válido.")
+    if uid == u["id"] and d.rol != "admin":
+        raise HTTPException(422, "No puedes quitarte a ti mismo la administración.")
+    acceso = json.dumps(clientes.validar_acceso(d.acceso)) if d.rol != "admin" else None
+    with db() as c:
+        if not c.execute("SELECT 1 FROM usuario WHERE id=?", (uid,)).fetchone():
+            raise HTTPException(404, "No encontré a esa persona.")
+        c.execute("UPDATE usuario SET nombre=?, cargo=?, correo=?, rol=?, acceso=? WHERE id=?",
+                  (d.nombre.strip()[:80], d.cargo.strip()[:80] or None, d.correo.strip()[:120] or None, d.rol, acceso, uid))
+    seg.auditar(u, "editar_usuario", str(uid), d.nombre.strip() + " · " + d.rol + (" · " + acceso if acceso else ""))
+    return {"ok": True}
+
+
+@app.delete("/api/usuarios/{uid}", dependencies=[Depends(seg.anti_csrf)])
+def eliminar_usuario(uid: int, u: dict = Depends(seg.requiere_rol())):
+    if uid == u["id"]:
+        raise HTTPException(422, "No puedes eliminar tu propia cuenta.")
+    with db() as c:
+        r = c.execute("SELECT usuario,rol FROM usuario WHERE id=?", (uid,)).fetchone()
+        if not r:
+            raise HTTPException(404, "No encontré a esa persona.")
+        if r["rol"] == "admin" and c.execute("SELECT COUNT(*) FROM usuario WHERE rol='admin' AND activo=1 AND id<>?", (uid,)).fetchone()[0] == 0:
+            raise HTTPException(422, "Debe quedar al menos una persona administradora.")
+        c.execute("DELETE FROM usuario WHERE id=?", (uid,))
+    seg.auditar(u, "eliminar_usuario", r["usuario"])
+    return {"ok": True}
+
+
+class CambioAcceso(BaseModel):
+    rol: str = "usuario"
+    acceso: dict[str, list[str]] = {}
+
+
+@app.put("/api/usuarios/{uid}/acceso", dependencies=[Depends(seg.anti_csrf)])
+def cambiar_acceso(uid: int, d: CambioAcceso, u: dict = Depends(seg.requiere_rol())):
+    if d.rol not in ("admin", "usuario"):
+        raise HTTPException(422, "Rol no válido.")
+    if uid == u["id"] and d.rol != "admin":
+        raise HTTPException(422, "No puedes quitarte a ti mismo la administración.")
+    acceso = json.dumps(clientes.validar_acceso(d.acceso))
+    with db() as c:
+        if not c.execute("SELECT 1 FROM usuario WHERE id=?", (uid,)).fetchone():
+            raise HTTPException(404, "No encontré a esa persona.")
+        c.execute("UPDATE usuario SET rol=?, acceso=? WHERE id=?", (d.rol, acceso, uid))
+    seg.auditar(u, "cambiar_acceso", str(uid), d.rol + " · " + acceso)
+    return {"ok": True}
 
 
 class Restablecer(BaseModel):
@@ -186,7 +269,7 @@ def auditoria_csv(usuario: str = "", accion: str = "", u: dict = Depends(seg.req
 
 
 # ------------------------------------------------------------ biblioteca
-CATALOGOS = seg.requiere_rol("catalogos")
+CATALOGOS = seg.requiere_modulo("biblioteca", cliente="tarjeta")
 
 
 @app.get("/api/biblioteca")
@@ -275,7 +358,10 @@ def biblioteca_quitar(bid: int, u: dict = Depends(CATALOGOS)):
 
 
 # ----------------------------------------------------------- generaciones
-TARJETA = seg.requiere_rol("tarjeta")
+TARJETA = seg.requiere_modulo("generar", cliente="tarjeta")
+REPORTES = seg.requiere_modulo("reportes", cliente="tarjeta")
+HISTORIAL = seg.requiere_modulo("historial", cliente="tarjeta")
+DESCARGA = seg.requiere_modulo("generar", "historial", cliente="tarjeta")
 
 
 class NuevoTrabajo(BaseModel):
@@ -512,7 +598,7 @@ def exportar(tid: int, u: dict = Depends(TARJETA)):
 
 
 @app.get("/api/descargas/{nombre}")
-def descargar(nombre: str, u: dict = Depends(TARJETA)):
+def descargar(nombre: str, u: dict = Depends(DESCARGA)):
     p = (config.EXPORTS / Path(nombre).name)
     if not p.exists():
         raise HTTPException(404)
@@ -538,7 +624,7 @@ _CONTEO = """(SELECT COUNT(*) FROM captura x WHERE x.campana_id=c.id AND x.dupli
 
 @app.get("/api/historial")
 def historial(q: str = "", cadena: str = "", estado: str = "", usuario: str = "", rango: str = "todo",
-              limite: int = 100, offset: int = 0, u: dict = Depends(TARJETA)):
+              limite: int = 100, offset: int = 0, u: dict = Depends(HISTORIAL)):
     where, args = ["c.creada_en>=?"], [_desde(rango)]
     if cadena in servicio.CADENAS:
         where.append("c.cadena=?"); args.append(cadena)
@@ -569,7 +655,7 @@ def historial(q: str = "", cadena: str = "", estado: str = "", usuario: str = ""
 
 
 @app.get("/api/reportes")
-def reportes(rango: str = "mes", cadena: str = "", u: dict = Depends(TARJETA)):
+def reportes(rango: str = "mes", cadena: str = "", u: dict = Depends(REPORTES)):
     desde = _desde(rango)
     filtro, args = "c.creada_en>=? AND c.estado IN ('revision','exportada')", [desde]
     if cadena in servicio.CADENAS:
@@ -673,6 +759,122 @@ def sistema(u: dict = Depends(ADMIN)):
     return {"conteos": n, "uploads_mb": round(peso(config.UPLOADS) / 1e6, 1), "exports_mb": round(peso(config.EXPORTS) / 1e6, 1),
             "biblioteca_mb": round(peso(config.BIBLIOTECA) / 1e6, 1), "disco_libre_gb": round(sh.disk_usage(config.DATA).free / 1e9, 1),
             "ocr": __import__("backend.core.ocr", fromlist=["DISPONIBLE"]).DISPONIBLE, "https": False}
+
+
+# ---------------------------------------------------------------- clientes y módulos
+class DatosCliente(BaseModel):
+    nombre: str
+    slug: str | None = None
+    primario: str = "#007AFF"
+    secundario: str = "#5856D6"
+    modulos: list[str] = []
+    activo: bool = True
+
+
+def _slug(t: str) -> str:
+    import re
+    import unicodedata
+    s = unicodedata.normalize("NFKD", t).encode("ascii", "ignore").decode().lower()
+    return re.sub(r"[^a-z0-9]+", "-", s).strip("-")[:30] or "cliente"
+
+
+@app.get("/api/modulos")
+def modulos_catalogo(u: dict = Depends(seg.requiere_rol())):
+    return [{"id": k, **v} for k, v in clientes.MODULOS.items()]
+
+
+@app.get("/api/clientes")
+def clientes_lista(u: dict = Depends(seg.requiere_rol())):
+    return clientes.listar(solo_activos=False)
+
+
+@app.post("/api/clientes", dependencies=[Depends(seg.anti_csrf)])
+def cliente_crear(d: DatosCliente, u: dict = Depends(seg.requiere_rol())):
+    if not d.nombre.strip():
+        raise HTTPException(422, "Falta el nombre del cliente.")
+    slug = _slug(d.slug or d.nombre)
+    mods = [m for m in dict.fromkeys(d.modulos) if m in clientes.MODULOS]
+    with db() as c:
+        if c.execute("SELECT 1 FROM cliente WHERE slug=?", (slug,)).fetchone():
+            raise HTTPException(409, "Ya hay un cliente con ese nombre.")
+        orden = (c.execute("SELECT COALESCE(MAX(orden),0) FROM cliente").fetchone()[0] or 0) + 1
+        cur = c.execute("INSERT INTO cliente(slug,nombre,primario,secundario,modulos,orden,creado_en) VALUES(?,?,?,?,?,?,?)",
+                        (slug, d.nombre.strip(), clientes.color_valido(d.primario, "#007AFF"), clientes.color_valido(d.secundario, "#5856D6"),
+                         json.dumps(mods), orden, time.time()))
+    seg.auditar(u, "crear_cliente", slug, d.nombre)
+    return {"id": cur.lastrowid, "slug": slug}
+
+
+@app.put("/api/clientes/{cid}", dependencies=[Depends(seg.anti_csrf)])
+def cliente_editar(cid: int, d: DatosCliente, u: dict = Depends(seg.requiere_rol())):
+    mods = [m for m in dict.fromkeys(d.modulos) if m in clientes.MODULOS]
+    with db() as c:
+        r = c.execute("SELECT slug FROM cliente WHERE id=?", (cid,)).fetchone()
+        if not r:
+            raise HTTPException(404, "No encontré ese cliente.")
+        c.execute("UPDATE cliente SET nombre=?,primario=?,secundario=?,modulos=?,activo=? WHERE id=?",
+                  (d.nombre.strip(), clientes.color_valido(d.primario, "#007AFF"), clientes.color_valido(d.secundario, "#5856D6"),
+                   json.dumps(mods), 1 if d.activo else 0, cid))
+    seg.auditar(u, "editar_cliente", r["slug"], d.nombre)
+    return {"ok": True}
+
+
+@app.post("/api/clientes/{cid}/logo", dependencies=[Depends(seg.anti_csrf)])
+async def cliente_logo(cid: int, archivo: UploadFile = File(...), u: dict = Depends(seg.requiere_rol())):
+    import base64
+    datos = await archivo.read()
+    tipo = ("image/png" if datos[:8] == b"\x89PNG\r\n\x1a\n" else "image/jpeg" if datos[:3] == b"\xff\xd8\xff"
+            else "image/webp" if datos[:4] == b"RIFF" and datos[8:12] == b"WEBP" else None)
+    if not tipo:
+        raise HTTPException(422, "El logo debe ser PNG, JPG o WebP.")
+    if len(datos) > 400_000:
+        raise HTTPException(422, "El logo pesa más de 400 KB. Usa uno más liviano.")
+    url = f"data:{tipo};base64," + base64.b64encode(datos).decode()
+    with db() as c:
+        r = c.execute("SELECT slug FROM cliente WHERE id=?", (cid,)).fetchone()
+        if not r:
+            raise HTTPException(404, "No encontré ese cliente.")
+        c.execute("UPDATE cliente SET logo=? WHERE id=?", (url, cid))
+    seg.auditar(u, "logo_cliente", r["slug"])
+    return {"ok": True, "logo": url}
+
+
+# ---------------------------------------------------------------- solicitudes de acceso
+class Solicitud(BaseModel):
+    nombre: str
+    correo: str
+    cliente: str = ""
+    mensaje: str = ""
+
+
+@app.post("/api/solicitud", dependencies=[Depends(seg.anti_csrf)])
+def solicitar_acceso(d: Solicitud, request: Request):
+    import re
+    if len(d.nombre.strip()) < 3 or not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", d.correo.strip()):
+        raise HTTPException(422, "Escribe tu nombre y un correo válido.")
+    ip = request.client.host if request.client else ""
+    with db() as c:
+        n = c.execute("SELECT COUNT(*) FROM solicitud WHERE ip=? AND ts>?", (ip, time.time() - 3600)).fetchone()[0]
+        if n >= 5:
+            raise HTTPException(429, "Ya enviaste varias solicitudes. Espera un rato.")
+        c.execute("INSERT INTO solicitud(ts,nombre,correo,cliente,mensaje,ip) VALUES(?,?,?,?,?,?)",
+                  (time.time(), d.nombre.strip()[:80], d.correo.strip()[:120], d.cliente.strip()[:60], d.mensaje.strip()[:500], ip))
+    seg.auditar(None, "solicitud_acceso", d.correo.strip()[:60])
+    return {"ok": True}
+
+
+@app.get("/api/solicitudes")
+def solicitudes(u: dict = Depends(seg.requiere_rol())):
+    with db() as c:
+        return [dict(r) for r in c.execute("SELECT id,ts,nombre,correo,cliente,mensaje,estado FROM solicitud ORDER BY estado='nueva' DESC, id DESC LIMIT 100")]
+
+
+@app.post("/api/solicitudes/{sid}/atendida", dependencies=[Depends(seg.anti_csrf)])
+def solicitud_atendida(sid: int, u: dict = Depends(seg.requiere_rol())):
+    with db() as c:
+        c.execute("UPDATE solicitud SET estado='atendida' WHERE id=?", (sid,))
+    seg.auditar(u, "solicitud_atendida", str(sid))
+    return {"ok": True}
 
 
 # -------------------------------------------------------------- interfaz
