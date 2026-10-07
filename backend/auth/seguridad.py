@@ -69,7 +69,8 @@ def bootstrap_admin() -> str | None:
 def _publico(r) -> dict:
     acc = clientes.acceso_de(r["rol"], r["acceso"] if "acceso" in r.keys() else None)
     return {"id": r["id"], "usuario": r["usuario"], "nombre": r["nombre"], "rol": r["rol"],
-            "debe_cambiar": bool(r["debe_cambiar"]), "activo": bool(r["activo"]), "admin": r["rol"] == "admin", "acceso": acc}
+            "debe_cambiar": bool(r["debe_cambiar"]), "activo": bool(r["activo"]), "admin": r["rol"] == "admin", "acceso": acc,
+            "cargo": (r["cargo"] if "cargo" in r.keys() else None) or "", "correo": (r["correo"] if "correo" in r.keys() else None) or ""}
 
 
 def intentar_login(usuario: str, clave: str) -> dict:

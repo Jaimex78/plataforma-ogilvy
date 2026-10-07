@@ -7,7 +7,7 @@ CREATE TABLE IF NOT EXISTS usuario(
   id INTEGER PRIMARY KEY, usuario TEXT UNIQUE NOT NULL, nombre TEXT NOT NULL, clave_hash TEXT NOT NULL,
   rol TEXT NOT NULL, activo INTEGER NOT NULL DEFAULT 1,
   debe_cambiar INTEGER NOT NULL DEFAULT 1, intentos INTEGER NOT NULL DEFAULT 0, bloqueado_hasta REAL,
-  ultimo_ingreso REAL, creado_en REAL NOT NULL, acceso TEXT);
+  ultimo_ingreso REAL, creado_en REAL NOT NULL, acceso TEXT, cargo TEXT, correo TEXT);
 CREATE TABLE IF NOT EXISTS auditoria(
   id INTEGER PRIMARY KEY, ts REAL NOT NULL, usuario_id INTEGER, usuario TEXT, accion TEXT NOT NULL, objeto TEXT, detalle TEXT);
 CREATE TABLE IF NOT EXISTS campana(
@@ -89,6 +89,8 @@ def iniciar():
         c.executescript(ESQUEMA)
         _migrar_usuario(c)
         _columna(c, "usuario", "acceso", "TEXT")
+        _columna(c, "usuario", "cargo", "TEXT")
+        _columna(c, "usuario", "correo", "TEXT")
         c.executescript(clientes.ESQUEMA)
         clientes.sembrar(c)
         # migraciones para bases creadas con versiones anteriores

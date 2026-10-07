@@ -9,15 +9,12 @@ import time
 
 from .db.conexion import db
 
-# Catálogo de módulos que existen en la plataforma. "listo" = ya funciona; el resto se muestra como "En desarrollo".
+# Catálogo de módulos que existen en la plataforma. Un cliente sin módulos aparece como "En proceso".
 MODULOS = {
     "generar":         {"nombre": "Generar matrices",   "grupo": "Generar",     "icono": "mas",       "vista": "#/",            "listo": True},
     "reportes":        {"nombre": "Reportes",           "grupo": "Seguimiento", "icono": "reportes",  "vista": "#/reportes",    "listo": True},
     "historial":       {"nombre": "Historial",          "grupo": "Seguimiento", "icono": "historial", "vista": "#/historial",   "listo": True},
     "biblioteca":      {"nombre": "Matrices aprobadas", "grupo": "Biblioteca",  "icono": "matrices",  "vista": "#/matrices",    "listo": True},
-    "catalogos":       {"nombre": "Catálogos",          "grupo": "Producción",  "icono": "matrices",  "vista": "#/m/catalogos", "listo": False},
-    "ajustes_cliente": {"nombre": "Ajustes del cliente", "grupo": "Producción", "icono": "config",    "vista": "#/m/ajustes_cliente", "listo": False},
-    "tableros":        {"nombre": "Tableros",           "grupo": "Seguimiento", "icono": "reportes",  "vista": "#/m/tableros",  "listo": False},
 }
 
 # Quien se creó con un rol de las versiones anteriores conserva lo que veía.
@@ -28,7 +25,7 @@ CLIENTES_INICIALES = [
     {"slug": "tarjeta", "nombre": "Tarjeta Cencosud", "logo": "/assets/tc/logo-tarjeta-cencosud.png",
      "primario": "#EF7D00", "secundario": "#491F7B", "modulos": ["generar", "reportes", "historial", "biblioteca"], "orden": 1},
     {"slug": "jumbo", "nombre": "Jumbo", "logo": "/assets/tc/logo-jumbo.png",
-     "primario": "#00A651", "secundario": "#8DC63F", "modulos": ["catalogos", "ajustes_cliente", "tableros"], "orden": 2},
+     "primario": "#00A651", "secundario": "#8DC63F", "modulos": [], "orden": 2},
 ]
 
 ESQUEMA = """
@@ -46,6 +43,8 @@ _HEX = re.compile(r"^#[0-9A-Fa-f]{6}$")
 
 def sembrar(c):
     if c.execute("SELECT COUNT(*) FROM cliente").fetchone()[0]:
+        # Jumbo todavía no se define: si una versión de prueba le puso módulos inventados, quedan fuera.
+        c.execute("UPDATE cliente SET modulos='[]' WHERE slug='jumbo' AND modulos LIKE '%tableros%'")
         return
     for k in CLIENTES_INICIALES:
         c.execute("INSERT INTO cliente(slug,nombre,logo,primario,secundario,modulos,orden,creado_en) VALUES(?,?,?,?,?,?,?,?)",
@@ -101,9 +100,9 @@ def vista_para(rol: str, acceso: dict[str, list[str]]) -> list[dict]:
     out = []
     for k in listar():
         mods = acceso.get(k["slug"])
-        if not mods:
+        if not mods and not (rol == "admin"):     # administración ve también los clientes aún sin módulos ("En proceso")
             continue
-        out.append({**k, "modulos": [{"id": m, **MODULOS[m]} for m in mods]})
+        out.append({**k, "modulos": [{"id": m, **MODULOS[m]} for m in (mods or [])]})
     return out
 
 

@@ -66,6 +66,14 @@ const $ = id => document.getElementById(id);
 // Título de sección: el mismo en todos los clientes.
 const tit = (kick, h1) => `<div class="cab-sec"><div><div class="kick">${kick}</div><h1 class="t">${h1}</h1></div></div>`;
 
+
+// Campo de contraseña con ojo para verla u ocultarla.
+const OJO = '<svg viewBox="0 0 24 24"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/><path class="raya" d="M4 4l16 16"/></svg>';
+const campoClave = (id, etiqueta, auto, name = '') => `<div class="field"><label for="${id}">${etiqueta}</label><div class="clave-caja"><input type="password" id="${id}" ${name ? `name="${name}"` : ''} autocomplete="${auto}"><button type="button" class="ojo" data-ojo="${id}" aria-label="Mostrar u ocultar la contraseña" title="Mostrar u ocultar">${OJO}</button></div></div>`;
+function enlazarOjos(raiz = document) {
+  raiz.querySelectorAll('[data-ojo]').forEach(b => b.onclick = () => { const i = $(b.dataset.ojo), ver = i.type === 'password'; i.type = ver ? 'text' : 'password'; b.classList.toggle('on', ver); i.focus(); });
+}
+
 // ----------------------------------------------------------------- tema y cliente
 let clienteSlug = '';
 const clienteActual = () => (yo.clientes || []).find(c => c.slug === clienteSlug) || (yo.clientes || [])[0] || null;
@@ -115,7 +123,7 @@ function shell(contenido, activo = '') {
       ms.forEach(m => {
         if (m.id === 'generar') {
           nav += `<button class="it" data-nueva="jumbo">${ico('mas')}<span>Nueva · Jumbo</span></button><button class="it" data-nueva="metro">${ico('mas')}<span>Nueva · Metro</span></button>`;
-        } else nav += it(m.vista, esc(m.nombre), ACTIVO_DE[m.id] || ('m-' + m.id), m.listo ? '' : '<span class="dev">Pronto</span>', m.icono);
+        } else nav += it(m.vista, esc(m.nombre), ACTIVO_DE[m.id] || ('m-' + m.id), m.listo ? '' : '<span class="dev">En proceso</span>', m.icono);
       });
     });
   }
@@ -152,17 +160,15 @@ function vistaLogin() {
   $app.innerHTML = `
   <div class="ingreso"><div class="ing-caja" id="caja">
     <form class="ing-form entrar" id="f" autocomplete="on">
-      <img class="og" src="${OGILVY}" alt="Ogilvy">
       <h1>Ingresa</h1>
       <p class="sub">Usa tu usuario y contraseña. Cada ingreso queda registrado.</p>
       <div class="field"><label for="u">Usuario</label><input type="text" id="u" name="username" autocomplete="username" autofocus></div>
-      <div class="field"><label for="c">Contraseña</label><input type="password" id="c" name="password" autocomplete="current-password"></div>
+      ${campoClave('c', 'Contraseña', 'current-password', 'password')}
       <div class="err" id="e"></div>
       <button class="btn p" type="submit" id="b">Iniciar sesión</button>
       <p class="ayuda">¿Olvidaste la contraseña? Pídele a una persona administradora que la restablezca.</p>
     </form>
     <form class="ing-form pedir" id="fs" autocomplete="off">
-      <img class="og" src="${OGILVY}" alt="Ogilvy">
       <h1>Solicita acceso</h1>
       <p class="sub">Cuéntanos quién eres y a qué cliente necesitas entrar. Una persona administradora te responde.</p>
       <div id="sForm">
@@ -174,13 +180,13 @@ function vistaLogin() {
       </div>
       <div class="ing-hecho hide" id="sOk"><div class="ok"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></div><h1>Solicitud enviada</h1><p class="sub">Te avisarán por correo cuando tu acceso esté listo.</p></div>
     </form>
-    <div class="ing-panel">
+    <div class="ing-panel"><span class="luz3"></span>
       <img class="og" src="${OGILVY_B}" alt="Ogilvy">
       <div class="par-a"><h2>Hola de nuevo</h2><p>Todas tus plataformas de trabajo, en un solo lugar.</p><button class="btn" type="button" id="irPedir">Solicitar acceso</button></div>
       <div class="par-b"><h2>¿Ya tienes cuenta?</h2><p>Entra con tu usuario y contraseña.</p><button class="btn" type="button" id="irEntrar">Ingresar</button></div>
     </div>
   </div></div>`;
-  const caja = $('caja');
+  const caja = $('caja'); enlazarOjos();
   $('irPedir').onclick = () => { caja.classList.add('pide'); setTimeout(() => $('sn').focus(), 500); };
   $('irEntrar').onclick = () => { caja.classList.remove('pide'); setTimeout(() => $('u').focus(), 500); };
   $('f').onsubmit = async ev => {
@@ -199,16 +205,16 @@ function vistaCambiar() {
   $app.innerHTML = `
   <div class="ingreso"><div class="ing-caja" id="caja">
     <form class="ing-form entrar" id="f">
-      <img class="og" src="${OGILVY}" alt="Ogilvy">
       <h1>Cambia tu contraseña</h1>
       <p class="sub">Es tu primer ingreso o una persona administradora la restableció. Con mayúsculas, minúsculas y un número.</p>
-      <div class="field"><label>Contraseña actual</label><input type="password" id="a" autocomplete="current-password"></div>
-      <div class="field"><label>Nueva contraseña</label><input type="password" id="n" autocomplete="new-password"></div>
-      <div class="field"><label>Repítela</label><input type="password" id="r" autocomplete="new-password"></div>
+      ${campoClave('a', 'Contraseña actual', 'current-password')}
+      ${campoClave('n', 'Nueva contraseña', 'new-password')}
+      ${campoClave('r', 'Repítela', 'new-password')}
       <div class="err" id="e"></div><button class="btn p" type="submit">Guardar y continuar</button>
     </form>
-    <div class="ing-panel"><img class="og" src="${OGILVY_B}" alt="Ogilvy"><div class="par-a"><h2>Una contraseña solo tuya</h2><p>Nadie más la conoce. Cada ingreso queda registrado.</p></div></div>
+    <div class="ing-panel"><span class="luz3"></span><img class="og" src="${OGILVY_B}" alt="Ogilvy"><div class="par-a"><h2>Una contraseña solo tuya</h2><p>Nadie más la conoce. Cada ingreso queda registrado.</p></div></div>
   </div></div>`;
+  enlazarOjos();
   $('f').onsubmit = async ev => {
     ev.preventDefault(); $('e').textContent = '';
     if ($('n').value !== $('r').value) { $('e').textContent = 'Las contraseñas nuevas no coinciden.'; return; }
@@ -623,8 +629,9 @@ function casillasAcceso(clientes, marcado = {}, prefijo = 'ac') {
   return `<div class="acc-grid">${clientes.filter(c => c.activo !== false).map(c => {
     const mods = c.modulos.map(m => (typeof m === 'string' ? { id: m, ...(MODS[m] || { nombre: m }) } : m));
     const sel = marcado[c.slug] || [];
-    return `<div class="acc-cli" data-slug="${esc(c.slug)}"><label class="cab"><input type="checkbox" data-todo="${esc(c.slug)}" ${mods.length && mods.every(m => sel.includes(m.id)) ? 'checked' : ''}><i style="background:${esc(c.primario)}"></i>${esc(c.nombre)}</label>
-      <div class="acc-mods">${mods.map(m => `<label><input type="checkbox" data-mod="${esc(c.slug)}:${esc(m.id)}" ${sel.includes(m.id) ? 'checked' : ''}>${esc(m.nombre)}${m.listo === false ? ' <span class="dev">(en desarrollo)</span>' : ''}</label>`).join('')}</div></div>`;
+    return `<div class="acc-cli" data-slug="${esc(c.slug)}"><label class="cab"><input type="checkbox" data-todo="${esc(c.slug)}" ${!mods.length ? 'disabled' : ''} ${mods.length && mods.every(m => sel.includes(m.id)) ? 'checked' : ''}><i style="background:${esc(c.primario)}"></i>${esc(c.nombre)}</label>
+      ${!mods.length ? '<div class="acc-mods"><span class="dev" style="font-size:12px">En proceso: todavía no tiene módulos para asignar.</span></div>' : ''}
+      <div class="acc-mods">${mods.map(m => `<label><input type="checkbox" data-mod="${esc(c.slug)}:${esc(m.id)}" ${sel.includes(m.id) ? 'checked' : ''}>${esc(m.nombre)}${m.listo === false ? ' <span class="dev">(en proceso)</span>' : ''}</label>`).join('')}</div></div>`;
   }).join('')}</div>`;
 }
 function leerAcceso(raiz) {
@@ -651,21 +658,27 @@ async function vistaUsuarios() {
     <div class="dos usr" style="margin-top:26px"><div class="panel"><h2>Crear usuario</h2>
       <p class="sm muted" style="margin-bottom:14px">Elige a qué clientes y módulos entra. Quien administra ve todo.</p>
       <div class="field"><label>Usuario</label><input type="text" id="nu" autocomplete="off"></div><div class="field"><label>Nombre</label><input type="text" id="nn"></div>
-      <div class="field"><label>Contraseña temporal</label><input type="password" id="nc" autocomplete="new-password"></div>
+      <div class="field"><label>Cargo</label><input type="text" id="ng" placeholder="Por ejemplo, Analista de datos"></div>
+      <div class="field"><label>Correo</label><input type="email" id="nm" autocomplete="off"></div>
+      ${campoClave('nc', 'Contraseña temporal', 'new-password')}
       <label class="check" style="margin-bottom:12px"><input type="checkbox" id="nadmin"><span><b>Persona administradora</b><br><span class="sm muted">Crea usuarios y clientes, y ve todo.</span></span></label>
       <div id="nacc">${casillasAcceso(cl, {})}</div>
       <div class="err" id="ne"></div><button class="btn p" id="crear">Crear usuario</button></div>
     <div><table class="t"><tr><th>Usuario</th><th>Acceso</th><th>Último ingreso</th><th></th></tr>
-      ${us.map(u => `<tr><td><b>${esc(u.usuario)}</b>${u.activo ? '' : ' <span class="tag gris">inactivo</span>'}<br><span class="xs muted">${esc(u.nombre)}</span></td><td>${resumen(u)}</td><td class="xs">${fecha(u.ultimo_ingreso, true) || '—'}</td>
-        <td style="white-space:nowrap"><button class="btn sm ghost" data-ed="${u.id}">Editar acceso</button> <button class="btn sm ghost" data-rs="${u.id}">Restablecer</button> <button class="btn sm ghost" data-ac="${u.id}" data-v="${u.activo ? 0 : 1}">${u.activo ? 'Desactivar' : 'Activar'}</button></td></tr>`).join('')}</table></div></div>
-    <dialog id="dlgAcc"><h3 id="dlgT">Acceso</h3><label class="check" style="margin-bottom:12px"><input type="checkbox" id="dadmin"><span><b>Persona administradora</b></span></label><div id="dacc"></div><div class="err" id="de"></div>
+      ${us.map(u => `<tr><td><b>${esc(u.usuario)}</b>${u.activo ? '' : ' <span class="tag gris">inactivo</span>'}<br><span class="xs muted">${esc(u.nombre)}${u.cargo ? ' · ' + esc(u.cargo) : ''}</span>${u.correo ? `<br><span class="xs muted">${esc(u.correo)}</span>` : ''}</td><td>${resumen(u)}</td><td class="xs">${fecha(u.ultimo_ingreso, true) || '—'}</td>
+        <td style="white-space:nowrap"><button class="btn sm ghost" data-ed="${u.id}">Editar</button> <button class="btn sm ghost" data-rs="${u.id}">Restablecer</button> <button class="btn sm ghost" data-ac="${u.id}" data-v="${u.activo ? 0 : 1}">${u.activo ? 'Desactivar' : 'Activar'}</button> <button class="btn sm ghost" data-del="${u.id}" title="Eliminar">Eliminar</button></td></tr>`).join('')}</table></div></div>
+    <dialog id="dlgAcc"><h3 id="dlgT">Editar persona</h3>
+      <div class="field"><label>Nombre</label><input type="text" id="dn"></div>
+      <div class="field"><label>Cargo</label><input type="text" id="dg"></div>
+      <div class="field"><label>Correo</label><input type="email" id="dm"></div>
+      <label class="check" style="margin-bottom:12px"><input type="checkbox" id="dadmin"><span><b>Persona administradora</b></span></label><div id="dacc"></div><div class="err" id="de"></div>
       <div class="botones"><button class="btn ghost" id="dno">Cancelar</button><button class="btn p" id="dsi">Guardar</button></div></dialog>`, 'usuarios');
-  enlazarTodo($('nacc'));
+  enlazarTodo($('nacc')); enlazarOjos();
   $('nadmin').onchange = () => $('nacc').classList.toggle('hide', $('nadmin').checked);
   $('crear').onclick = async () => {
     try {
       const adm = $('nadmin').checked;
-      await api('/usuarios', { method: 'POST', body: { usuario: $('nu').value, nombre: $('nn').value, rol: adm ? 'admin' : 'usuario', clave: $('nc').value, acceso: adm ? null : leerAcceso($('nacc')) } });
+      await api('/usuarios', { method: 'POST', body: { usuario: $('nu').value, nombre: $('nn').value, cargo: $('ng').value, correo: $('nm').value, rol: adm ? 'admin' : 'usuario', clave: $('nc').value, acceso: adm ? null : leerAcceso($('nacc')) } });
       toast('Usuario creado.'); vistaUsuarios();
     } catch (x) { $('ne').textContent = x.message; }
   };
@@ -676,15 +689,20 @@ async function vistaUsuarios() {
   document.querySelectorAll('[data-atendida]').forEach(b => b.onclick = async () => { await api(`/solicitudes/${b.dataset.atendida}/atendida`, { method: 'POST' }); vistaUsuarios(); });
   document.querySelectorAll('[data-ed]').forEach(b => b.onclick = () => {
     const u = us.find(k => k.id === +b.dataset.ed), d = $('dlgAcc');
-    $('dlgT').textContent = 'Acceso de ' + u.nombre; $('dadmin').checked = u.rol === 'admin'; $('de').textContent = '';
+    $('dlgT').textContent = 'Editar a ' + u.usuario; $('dn').value = u.nombre; $('dg').value = u.cargo || ''; $('dm').value = u.correo || ''; $('dadmin').checked = u.rol === 'admin'; $('de').textContent = '';
     $('dacc').innerHTML = casillasAcceso(cl, u.acceso || {}); enlazarTodo($('dacc')); $('dacc').classList.toggle('hide', u.rol === 'admin');
     $('dadmin').onchange = () => $('dacc').classList.toggle('hide', $('dadmin').checked);
     $('dno').onclick = () => d.close();
     $('dsi').onclick = async () => {
-      try { await api(`/usuarios/${u.id}/acceso`, { method: 'PUT', body: { rol: $('dadmin').checked ? 'admin' : 'usuario', acceso: leerAcceso($('dacc')) } }); d.close(); toast('Acceso actualizado.'); vistaUsuarios(); }
+      try { await api(`/usuarios/${u.id}`, { method: 'PUT', body: { nombre: $('dn').value, cargo: $('dg').value, correo: $('dm').value, rol: $('dadmin').checked ? 'admin' : 'usuario', acceso: leerAcceso($('dacc')) } }); d.close(); toast('Cambios guardados.'); vistaUsuarios(); }
       catch (x) { $('de').textContent = x.message; }
     };
     d.showModal();
+  });
+  document.querySelectorAll('[data-del]').forEach(b => b.onclick = async () => {
+    const u = us.find(k => k.id === +b.dataset.del);
+    if (!confirm(`¿Eliminar a ${u.nombre} (${u.usuario})? Su historial queda en Actividad, pero la cuenta se borra. Si solo quieres que no entre, usa Desactivar.`)) return;
+    try { await api(`/usuarios/${u.id}`, { method: 'DELETE' }); toast('Usuario eliminado.'); vistaUsuarios(); } catch (x) { toast(x.message, true); }
   });
   document.querySelectorAll('[data-rs]').forEach(b => b.onclick = async () => {
     const c = prompt('Nueva contraseña temporal (mayúsculas, minúsculas y un número)'); if (!c) return;
@@ -709,7 +727,7 @@ async function vistaClientes() {
       <div class="field"><label>Nombre</label><input type="text" id="cn"></div>
       <div class="field"><label>Colores</label><div class="colores"><label class="xs muted">Principal <input type="color" id="c1"></label><label class="xs muted">Secundario <input type="color" id="c2"></label></div></div>
       <div class="field"><label>Logo (PNG, JPG o WebP, hasta 400 KB)</label><input type="file" id="cl" accept="image/png,image/jpeg,image/webp"></div>
-      <div class="field"><label>Módulos activos</label><div class="acc-mods" style="margin:0" id="cm">${mods.map(m => `<label><input type="checkbox" data-cm="${esc(m.id)}">${esc(m.nombre)}${m.listo ? '' : ' <span class="dev">(en desarrollo)</span>'}</label>`).join('')}</div></div>
+      <div class="field"><label>Módulos activos</label><div class="acc-mods" style="margin:0" id="cm">${mods.map(m => `<label><input type="checkbox" data-cm="${esc(m.id)}">${esc(m.nombre)}${m.listo ? '' : ' <span class="dev">(en proceso)</span>'}</label>`).join('')}</div></div>
       <label class="check" id="cact" style="margin-bottom:8px"><input type="checkbox" id="ca"><span>Cliente activo</span></label>
       <div class="err" id="ce"></div><div class="botones"><button class="btn ghost" id="cno">Cancelar</button><button class="btn p" id="csi">Guardar</button></div></dialog>`, 'clientes');
   const d = $('dlgCli'); let editando = null;
@@ -740,12 +758,13 @@ function vistaClienteInicio() {
   const c = clienteActual();
   if (!c) return shell(`${tit('Inicio', 'Todavía no tienes <b>accesos</b>')}<div class="vacio" style="margin-top:20px"><h2>Pide acceso</h2><p>Una persona administradora te asigna los clientes y módulos que puedes ver.</p></div>`, 'inicio');
   shell(`${tit(esc(c.nombre), 'Hola, <b>' + esc((yo.nombre || '').split(/[ (]/)[0]) + '</b>')}
-    <div class="mods" style="margin-top:18px">${c.modulos.map(m => `<a class="mod rise" href="${m.vista}"><span class="ic"><svg viewBox="0 0 24 24">${IC[m.icono] || IC.inicio}</svg></span><b>${esc(m.nombre)}</b>${m.listo ? '<span class="d">Abrir</span>' : '<span class="dev">En desarrollo</span>'}</a>`).join('') || '<p class="muted">Este cliente todavía no tiene módulos para ti.</p>'}</div>`, 'inicio');
+    ${!c.modulos.length ? `<div class="vacio" style="margin-top:20px"><span class="tag rev">En proceso</span><h2 style="margin-top:12px">${esc(c.nombre)} está en proceso</h2><p>Todavía se está definiendo cómo va a funcionar aquí. Cuando esté listo, sus módulos aparecerán en este lugar.</p></div>` : ''}
+    <div class="mods" style="margin-top:18px">${c.modulos.map(m => `<a class="mod rise" href="${m.vista}"><span class="ic"><svg viewBox="0 0 24 24">${IC[m.icono] || IC.inicio}</svg></span><b>${esc(m.nombre)}</b>${m.listo ? '<span class="d">Abrir</span>' : '<span class="dev">En proceso</span>'}</a>`).join('')}</div>`, 'inicio');
 }
 function vistaModuloEnDesarrollo(id) {
   const c = clienteActual(), m = c && c.modulos.find(x => x.id === id);
   if (!m) return go('#/');
-  shell(`${tit(esc(c.nombre), '<b>' + esc(m.nombre) + '</b>')}<div class="vacio" style="margin-top:20px"><span class="dev tag rev">En desarrollo</span><h2 style="margin-top:12px">Este módulo viene en camino</h2><p>Ya está reservado para ${esc(c.nombre)}. Cuando esté listo aparecerá aquí, sin que tengas que hacer nada.</p></div>`, 'm-' + id);
+  shell(`${tit(esc(c.nombre), '<b>' + esc(m.nombre) + '</b>')}<div class="vacio" style="margin-top:20px"><span class="dev tag rev">En proceso</span><h2 style="margin-top:12px">Este módulo viene en camino</h2><p>Ya está reservado para ${esc(c.nombre)}. Cuando esté listo aparecerá aquí, sin que tengas que hacer nada.</p></div>`, 'm-' + id);
 }
 
 

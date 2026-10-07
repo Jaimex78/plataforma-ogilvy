@@ -108,21 +108,31 @@ class NuevoUsuario(BaseModel):
     usuario: str
     nombre: str
     clave: str
+    cargo: str = ""
+    correo: str = ""
     rol: str = "usuario"          # 'admin' | 'usuario' (también 'tarjeta' y 'catalogos', de versiones anteriores)
     acceso: dict[str, list[str]] | None = None   # {cliente: [módulos]}; vacío = según el rol
 
 
-class CambioAcceso(BaseModel):
+class EdicionUsuario(BaseModel):
+    nombre: str
+    cargo: str = ""
+    correo: str = ""
     rol: str = "usuario"
     acceso: dict[str, list[str]] = {}
+
+
+def _correo_ok(c: str) -> bool:
+    import re
+    return not c or bool(re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", c))
 
 
 @app.get("/api/usuarios")
 def usuarios(u: dict = Depends(seg.requiere_rol())):
     with db() as c:
-        filas = c.execute("SELECT id,usuario,nombre,rol,activo,debe_cambiar,ultimo_ingreso,acceso FROM usuario ORDER BY id").fetchall()
+        filas = c.execute("SELECT id,usuario,nombre,rol,activo,debe_cambiar,ultimo_ingreso,acceso,cargo,correo FROM usuario ORDER BY id").fetchall()
     return [{**{k: r[k] for k in ("id", "usuario", "nombre", "rol", "activo", "debe_cambiar", "ultimo_ingreso")},
-             "acceso": clientes.acceso_de(r["rol"], r["acceso"])} for r in filas]
+             "cargo": r["cargo"] or "", "correo": r["correo"] or "", "acceso": clientes.acceso_de(r["rol"], r["acceso"])} for r in filas]
 
 
 @app.post("/api/usuarios", dependencies=[Depends(seg.anti_csrf)])
@@ -131,17 +141,59 @@ def crear_usuario(d: NuevoUsuario, u: dict = Depends(seg.requiere_rol())):
         raise HTTPException(422, "Rol no válido.")
     if not d.usuario.strip() or not d.nombre.strip():
         raise HTTPException(422, "Falta el usuario o el nombre.")
+    if not _correo_ok(d.correo.strip()):
+        raise HTTPException(422, "El correo no es válido.")
     seg.validar_clave_nueva(d.clave)
     acceso = json.dumps(clientes.validar_acceso(d.acceso)) if d.acceso is not None and d.rol != "admin" else None
     try:
         nid = seg.crear_usuario(d.usuario, d.nombre, d.rol, d.clave)
-        if acceso is not None:
-            with db() as c:
-                c.execute("UPDATE usuario SET acceso=? WHERE id=?", (acceso, nid))
+        with db() as c:
+            c.execute("UPDATE usuario SET acceso=?, cargo=?, correo=? WHERE id=?", (acceso, d.cargo.strip()[:80] or None, d.correo.strip()[:120] or None, nid))
     except Exception:
         raise HTTPException(409, "Ese usuario ya existe.")
     seg.auditar(u, "crear_usuario", d.usuario, d.rol + (" · " + acceso if acceso else ""))
     return {"id": nid}
+
+
+@app.put("/api/usuarios/{uid}", dependencies=[Depends(seg.anti_csrf)])
+def editar_usuario(uid: int, d: EdicionUsuario, u: dict = Depends(seg.requiere_rol())):
+    """Nombre, cargo, correo y acceso de una persona. Solo administración."""
+    if d.rol not in ("admin", "usuario"):
+        raise HTTPException(422, "Rol no válido.")
+    if not d.nombre.strip():
+        raise HTTPException(422, "Falta el nombre.")
+    if not _correo_ok(d.correo.strip()):
+        raise HTTPException(422, "El correo no es válido.")
+    if uid == u["id"] and d.rol != "admin":
+        raise HTTPException(422, "No puedes quitarte a ti mismo la administración.")
+    acceso = json.dumps(clientes.validar_acceso(d.acceso)) if d.rol != "admin" else None
+    with db() as c:
+        if not c.execute("SELECT 1 FROM usuario WHERE id=?", (uid,)).fetchone():
+            raise HTTPException(404, "No encontré a esa persona.")
+        c.execute("UPDATE usuario SET nombre=?, cargo=?, correo=?, rol=?, acceso=? WHERE id=?",
+                  (d.nombre.strip()[:80], d.cargo.strip()[:80] or None, d.correo.strip()[:120] or None, d.rol, acceso, uid))
+    seg.auditar(u, "editar_usuario", str(uid), d.nombre.strip() + " · " + d.rol + (" · " + acceso if acceso else ""))
+    return {"ok": True}
+
+
+@app.delete("/api/usuarios/{uid}", dependencies=[Depends(seg.anti_csrf)])
+def eliminar_usuario(uid: int, u: dict = Depends(seg.requiere_rol())):
+    if uid == u["id"]:
+        raise HTTPException(422, "No puedes eliminar tu propia cuenta.")
+    with db() as c:
+        r = c.execute("SELECT usuario,rol FROM usuario WHERE id=?", (uid,)).fetchone()
+        if not r:
+            raise HTTPException(404, "No encontré a esa persona.")
+        if r["rol"] == "admin" and c.execute("SELECT COUNT(*) FROM usuario WHERE rol='admin' AND activo=1 AND id<>?", (uid,)).fetchone()[0] == 0:
+            raise HTTPException(422, "Debe quedar al menos una persona administradora.")
+        c.execute("DELETE FROM usuario WHERE id=?", (uid,))
+    seg.auditar(u, "eliminar_usuario", r["usuario"])
+    return {"ok": True}
+
+
+class CambioAcceso(BaseModel):
+    rol: str = "usuario"
+    acceso: dict[str, list[str]] = {}
 
 
 @app.put("/api/usuarios/{uid}/acceso", dependencies=[Depends(seg.anti_csrf)])
