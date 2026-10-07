@@ -4,7 +4,7 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt
 const MESES = ['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'];
 const I = { check: '<svg class="i" viewBox="0 0 24 24"><path d="M4 12l5 5 11-11"/></svg>' };
 let yo = null, timer = null;
-const ROL = { admin: 'Administrador', tarjeta: 'Tarjeta', catalogos: 'Catalogos' };
+const ROL = { admin: 'Administración', usuario: 'Usuario', tarjeta: 'Tarjeta', catalogos: 'Catálogos' };
 
 // ------------------------------------------------------------------ API
 // Sesión sin cookies: el servidor entrega un token firmado, se guarda en la pestaña (sessionStorage) y viaja en Authorization.
@@ -63,23 +63,27 @@ const fecha = (ts, hora = false) => !ts ? '' : new Date(ts * 1000).toLocaleStrin
   ? { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' } : { day: '2-digit', month: 'short', year: 'numeric' });
 const $ = id => document.getElementById(id);
 
-// ------------------------------------------- pastilla multicolor de Tarjeta Cencosud
-const PROP = {
-  lupa: '<circle cx="11" cy="11" r="6.5"/><path d="M16 16l5 5"/>',
-  grafica: '<path d="M4 20V11M10 20V4M16 20v-7M22 20H2"/>',
-  reloj: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
-  libros: '<path d="M4 4h4v16H4zM10 4h4v16h-4z"/><path d="M16 5l4 1-3 14-4-1z"/>',
-  engranaje: '<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>',
-  usuarios: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.5 3.3-5 6.5-5s5.7 1.5 6.5 5"/><path d="M16 4.5a3.5 3.5 0 010 7M18 15c2 .6 3.2 2.2 3.5 5"/>',
-  pulso: '<path d="M3 12h4l3-8 4 16 3-8h4"/>',
-  check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
-  subir: '<path d="M12 16V5M7 10l5-5 5 5"/><path d="M5 19h14"/>',
-  hola: '<path d="M3 11l9-8 9 8"/><path d="M5 10v10h14V10"/>',
-};
-// La pastilla multicolor (elemento de marca) enmarca el distintivo de cada sección.
-const peek = prop => `<div class="peek" aria-hidden="true"><img class="anillo" src="/assets/tc/pastilla.png" alt="">
-  <span class="prop"><svg viewBox="0 0 24 24">${PROP[prop] || PROP.hola}</svg></span></div>`;
-const tit = (kick, h1, prop) => `<div class="cab-sec"><div><div class="kick">${kick}</div><h1 class="t">${h1}</h1></div>${peek(prop)}</div>`;
+// Título de sección: el mismo en todos los clientes.
+const tit = (kick, h1) => `<div class="cab-sec"><div><div class="kick">${kick}</div><h1 class="t">${h1}</h1></div></div>`;
+
+// ----------------------------------------------------------------- tema y cliente
+let clienteSlug = '';
+const clienteActual = () => (yo.clientes || []).find(c => c.slug === clienteSlug) || (yo.clientes || [])[0] || null;
+function elegirCliente(slug) {
+  clienteSlug = slug; try { sessionStorage.setItem('pp_cliente', slug); } catch {}
+}
+function aplicarTema(c) {
+  const r = document.documentElement.style;
+  r.setProperty('--primario', c ? c.primario : '#007AFF'); r.setProperty('--secundario', c ? c.secundario : '#5856D6');
+  const m = document.querySelector('meta[name=theme-color]'); if (m) m.content = c ? c.primario : '#007AFF';
+  document.title = (c ? c.nombre + ' · ' : '') + 'Plataforma Ogilvy';
+}
+const OGILVY = '/assets/ogilvy/logo-ogilvy-black.png', OGILVY_B = '/assets/ogilvy/logo-ogilvy-white.png';
+// Cada módulo, a qué pantalla lleva y con qué marca queda resaltado en el menú.
+const ACTIVO_DE = { generar: 'inicio', reportes: 'reportes', historial: 'historial', biblioteca: 'matrices' };
+const MODULO_DE = { inicio: 'generar', reportes: 'reportes', historial: 'historial', matrices: 'biblioteca' };
+// Pantallas que pertenecen al cliente Tarjeta Cencosud: al entrar a ellas, el cliente activo pasa a ser ese.
+const CLIENTE_DE_VISTA = 'tarjeta';
 
 // ----------------------------------------------------------------- shell
 const IC = {
@@ -91,77 +95,132 @@ const IC = {
   mas: '<path d="M12 5v14M5 12h14"/>',
   reportes: '<path d="M4 20V11M10 20V4M16 20v-7M22 20H2"/>',
   historial: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  clientes: '<path d="M4 21V8l8-5 8 5v13"/><path d="M9 21v-6h6v6M8 11h.01M12 11h.01M16 11h.01"/>',
 };
-const ico = k => `<svg class="ic" viewBox="0 0 24 24">${IC[k]}</svg>`;
+const ico = k => `<svg class="ic" viewBox="0 0 24 24">${IC[k] || IC.inicio}</svg>`;
+const logoCliente = c => c && c.logo ? `<img src="${esc(c.logo)}" alt="${esc(c.nombre)}">` : `<span class="sin-logo">${esc(c ? c.nombre : 'Ogilvy')}</span>`;
 function shell(contenido, activo = '') {
-  const r = yo.rol;
-  const it = (h, t, k) => `<a class="it ${activo === k ? 'on' : ''}" href="${h}">${ico(k)}<span>${t}</span></a>`;
-  const genera = r === 'tarjeta' || r === 'admin', biblio = r === 'catalogos' || r === 'admin';
+  const cli = clienteActual(), muchos = (yo.clientes || []).length > 1;
+  aplicarTema(cli);
   const ini = ((yo.nombre || '?').match(/\p{L}+/gu) || ['?']).slice(0, 2).map(w => w[0]).join('').toUpperCase();
+  const it = (h, t, k, extra = '', icono = k) => `<a class="it ${activo === k ? 'on' : ''}" href="${h}">${ico(icono)}<span>${t}</span>${extra}</a>`;
+  // módulos del cliente, agrupados
+  let nav = '';
+  if (cli) {
+    nav += `<div class="grupo">${esc(cli.nombre)}</div>${it('#/', 'Inicio', 'inicio')}`;
+    const grupos = {};
+    cli.modulos.forEach(m => (grupos[m.grupo] = grupos[m.grupo] || []).push(m));
+    Object.entries(grupos).forEach(([g, ms]) => {
+      nav += `<div class="grupo">${esc(g)}</div>`;
+      ms.forEach(m => {
+        if (m.id === 'generar') {
+          nav += `<button class="it" data-nueva="jumbo">${ico('mas')}<span>Nueva · Jumbo</span></button><button class="it" data-nueva="metro">${ico('mas')}<span>Nueva · Metro</span></button>`;
+        } else nav += it(m.vista, esc(m.nombre), ACTIVO_DE[m.id] || ('m-' + m.id), m.listo ? '' : '<span class="dev">Pronto</span>', m.icono);
+      });
+    });
+  }
+  if (yo.admin) nav += `<div class="grupo">Administración</div>${it('#/usuarios', 'Usuarios', 'usuarios', '')}${it('#/clientes', 'Clientes', 'clientes')}${it('#/actividad', 'Actividad', 'actividad')}${it('#/configuracion', 'Configuración', 'config')}`;
   $app.innerHTML = `
   <div class="app">
     <aside class="side">
-      <div class="marca"><a href="${r === 'catalogos' ? '#/matrices' : '#/'}"><img src="/assets/tc/logo-tarjeta-cencosud.png" alt="Tarjeta Cencosud"></a><span>Matrices de Tarjeta</span></div>
-      <nav>
-        ${genera ? `<div class="grupo">Generar</div>${it('#/', 'Inicio', 'inicio')}
-          <button class="it" data-nueva="jumbo">${ico('mas')}<span>Nueva · Jumbo</span></button>
-          <button class="it" data-nueva="metro">${ico('mas')}<span>Nueva · Metro</span></button>
-          <div class="grupo">Seguimiento</div>${it('#/reportes', 'Reportes', 'reportes')}${it('#/historial', 'Historial', 'historial')}` : ''}
-        ${biblio ? `<div class="grupo">Biblioteca</div>${it('#/matrices', 'Matrices aprobadas', 'matrices')}` : ''}
-        ${r === 'admin' ? `<div class="grupo">Administración</div>${it('#/usuarios', 'Usuarios', 'usuarios')}${it('#/actividad', 'Actividad', 'actividad')}${it('#/configuracion', 'Configuración', 'config')}` : ''}
-      </nav>
-      <div class="yo"><div class="asoma"><img src="/assets/tc/persona.png" alt=""></div><div class="ava">${esc(ini)}</div><div class="quien"><b>${esc(yo.nombre)}</b><span>${esc(ROL[yo.rol])}</span></div><button class="salir" id="salir">Salir</button></div>
+      <div class="marca">
+        ${muchos ? `<button class="logo-cli" id="cambiaCli" aria-haspopup="true">${logoCliente(cli)}<span class="cambia">⌄</span></button>` : `<div class="logo-cli">${logoCliente(cli)}</div>`}
+        <div class="menu-clientes hide" id="menuCli">${(yo.clientes || []).map(c => `<button data-cli="${esc(c.slug)}"><i style="background:${esc(c.primario)}"></i>${c.logo ? `<img src="${esc(c.logo)}" alt="">` : ''}<span>${esc(c.nombre)}</span></button>`).join('')}</div>
+      </div>
+      <nav>${nav || '<div class="grupo">Sin módulos</div>'}</nav>
+      <div class="yo"><div class="ava">${esc(ini)}</div><div class="quien"><b>${esc(yo.nombre)}</b><span>${esc(ROL[yo.rol] || 'Usuario')}</span></div><button class="salir" id="salir">Salir</button></div>
+      <div class="ogilvy"><span>Plataforma</span><img src="${OGILVY}" alt="Ogilvy"></div>
     </aside>
     <div class="content"><main>${contenido}</main></div>
   </div>`;
-  $('salir').onclick = async () => { await api('/logout', { method: 'POST' }).catch(() => {}); TOKEN.set(''); yo = null; go('#/login'); };
+  $('salir').onclick = async () => { await api('/logout', { method: 'POST' }).catch(() => {}); TOKEN.set(''); yo = null; aplicarTema(null); go('#/login'); };
+  const cc = $('cambiaCli');
+  if (cc) {
+    cc.onclick = e => { e.stopPropagation(); $('menuCli').classList.toggle('hide'); };
+    document.addEventListener('click', () => { const m = $('menuCli'); if (m) m.classList.add('hide'); }, { once: true });
+    document.querySelectorAll('[data-cli]').forEach(b => b.onclick = () => { elegirCliente(b.dataset.cli); go('#/'); route(); });
+  }
   document.querySelectorAll('[data-nueva]').forEach(b => b.onclick = async () => {
     try { const x = await api('/trabajos', { method: 'POST', body: { cadena: b.dataset.nueva } }); go('#/generar/' + x.id); } catch (e) { toast(e.message, true); }
   });
 }
 
-// ----------------------------------------------------------------- login
+// ----------------------------------------------------------------- ingreso
+// Un solo ingreso para todos los clientes: panel deslizante entre "ingresar" y "solicitar acceso".
 function vistaLogin() {
+  aplicarTema(null);
   $app.innerHTML = `
-  <div class="login">
-    <div class="art"><div class="txt"><h1>De la captura a la matriz lista</h1><p>Genera las matrices de Tarjeta Cencosud sin transcribir.</p></div></div>
-    <form class="form" id="f" autocomplete="on">
-      <img class="logo" src="/assets/tc/logo-tarjeta-cencosud.png" alt="Tarjeta Cencosud">
-      <div class="kick">Acceso</div>
-      <h2>Ingresa a tu cuenta</h2>
+  <div class="ingreso"><div class="ing-caja" id="caja">
+    <form class="ing-form entrar" id="f" autocomplete="on">
+      <img class="og" src="${OGILVY}" alt="Ogilvy">
+      <h1>Ingresa</h1>
       <p class="sub">Usa tu usuario y contraseña. Cada ingreso queda registrado.</p>
       <div class="field"><label for="u">Usuario</label><input type="text" id="u" name="username" autocomplete="username" autofocus></div>
       <div class="field"><label for="c">Contraseña</label><input type="password" id="c" name="password" autocomplete="current-password"></div>
       <div class="err" id="e"></div>
       <button class="btn p" type="submit" id="b">Iniciar sesión</button>
+      <p class="ayuda">¿Olvidaste la contraseña? Pídele a una persona administradora que la restablezca.</p>
     </form>
-  </div>`;
+    <form class="ing-form pedir" id="fs" autocomplete="off">
+      <img class="og" src="${OGILVY}" alt="Ogilvy">
+      <h1>Solicita acceso</h1>
+      <p class="sub">Cuéntanos quién eres y a qué cliente necesitas entrar. Una persona administradora te responde.</p>
+      <div id="sForm">
+        <div class="field"><label for="sn">Nombre</label><input type="text" id="sn" autocomplete="name"></div>
+        <div class="field"><label for="sc">Correo</label><input type="email" id="sc" autocomplete="email"></div>
+        <div class="field"><label for="sk">Cliente o módulo que necesitas</label><input type="text" id="sk" placeholder="Por ejemplo, Tarjeta Cencosud"></div>
+        <div class="err" id="se"></div>
+        <button class="btn p" type="submit" id="sb">Enviar solicitud</button>
+      </div>
+      <div class="ing-hecho hide" id="sOk"><div class="ok"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></div><h1>Solicitud enviada</h1><p class="sub">Te avisarán por correo cuando tu acceso esté listo.</p></div>
+    </form>
+    <div class="ing-panel">
+      <img class="og" src="${OGILVY_B}" alt="Ogilvy">
+      <div class="par-a"><h2>Hola de nuevo</h2><p>Todas tus plataformas de trabajo, en un solo lugar.</p><button class="btn" type="button" id="irPedir">Solicitar acceso</button></div>
+      <div class="par-b"><h2>¿Ya tienes cuenta?</h2><p>Entra con tu usuario y contraseña.</p><button class="btn" type="button" id="irEntrar">Ingresar</button></div>
+    </div>
+  </div></div>`;
+  const caja = $('caja');
+  $('irPedir').onclick = () => { caja.classList.add('pide'); setTimeout(() => $('sn').focus(), 500); };
+  $('irEntrar').onclick = () => { caja.classList.remove('pide'); setTimeout(() => $('u').focus(), 500); };
   $('f').onsubmit = async ev => {
     ev.preventDefault(); const b = $('b'), e = $('e'); b.disabled = true; e.textContent = '';
-    try { yo = await api('/login', { method: 'POST', body: { usuario: $('u').value, clave: $('c').value } }); TOKEN.set(yo.token); delete yo.token; go(yo.debe_cambiar ? '#/cambiar' : '#/'); route(); }
+    try { yo = await api('/login', { method: 'POST', body: { usuario: $('u').value, clave: $('c').value } }); TOKEN.set(yo.token); delete yo.token; iniciarSesion(); go(yo.debe_cambiar ? '#/cambiar' : '#/'); route(); }
     catch (x) { e.textContent = x.message; b.disabled = false; $('c').value = ''; $('c').focus(); }
+  };
+  $('fs').onsubmit = async ev => {
+    ev.preventDefault(); const b = $('sb'); $('se').textContent = ''; b.disabled = true;
+    try { await api('/solicitud', { method: 'POST', body: { nombre: $('sn').value, correo: $('sc').value, cliente: $('sk').value } }); $('sForm').classList.add('hide'); $('sOk').classList.remove('hide'); }
+    catch (x) { $('se').textContent = x.message; b.disabled = false; }
   };
 }
 function vistaCambiar() {
+  aplicarTema(null);
   $app.innerHTML = `
-  <div class="login">
-    <div class="art"><div class="txt"><h1>Una contraseña solo tuya</h1><p>Es tu primer ingreso o un administrador la restableció.</p></div></div>
-    <form class="form" id="f">
-      <img class="logo" src="/assets/tc/logo-tarjeta-cencosud.png" alt="Tarjeta Cencosud">
-      <div class="kick">Seguridad</div><h2>Cambia tu contraseña</h2>
-      <p class="sub">Con mayúsculas, minúsculas y un número.</p>
+  <div class="ingreso"><div class="ing-caja" id="caja">
+    <form class="ing-form entrar" id="f">
+      <img class="og" src="${OGILVY}" alt="Ogilvy">
+      <h1>Cambia tu contraseña</h1>
+      <p class="sub">Es tu primer ingreso o una persona administradora la restableció. Con mayúsculas, minúsculas y un número.</p>
       <div class="field"><label>Contraseña actual</label><input type="password" id="a" autocomplete="current-password"></div>
       <div class="field"><label>Nueva contraseña</label><input type="password" id="n" autocomplete="new-password"></div>
       <div class="field"><label>Repítela</label><input type="password" id="r" autocomplete="new-password"></div>
       <div class="err" id="e"></div><button class="btn p" type="submit">Guardar y continuar</button>
     </form>
-  </div>`;
+    <div class="ing-panel"><img class="og" src="${OGILVY_B}" alt="Ogilvy"><div class="par-a"><h2>Una contraseña solo tuya</h2><p>Nadie más la conoce. Cada ingreso queda registrado.</p></div></div>
+  </div></div>`;
   $('f').onsubmit = async ev => {
     ev.preventDefault(); $('e').textContent = '';
     if ($('n').value !== $('r').value) { $('e').textContent = 'Las contraseñas nuevas no coinciden.'; return; }
     try { const rc = await api('/cambiar-clave', { method: 'POST', body: { actual: $('a').value, nueva: $('n').value } }); if (rc.token) TOKEN.set(rc.token); yo.debe_cambiar = false; go('#/'); route(); }
     catch (x) { $('e').textContent = x.message; }
   };
+}
+// Al iniciar sesión se recuerda el último cliente usado, si la persona todavía lo tiene.
+function iniciarSesion() {
+  let g = ''; try { g = sessionStorage.getItem('pp_cliente') || ''; } catch {}
+  const mios = (yo.clientes || []).map(c => c.slug);
+  clienteSlug = mios.includes(g) ? g : (mios[0] || '');
 }
 
 // ------------------------------------------------------------------ inicio
@@ -559,22 +618,74 @@ async function vistaReportes() {
 }
 
 // ----------------------------------------------------------------- usuarios
+// Casillas de acceso: un bloque por cliente y, dentro, sus módulos.
+function casillasAcceso(clientes, marcado = {}, prefijo = 'ac') {
+  return `<div class="acc-grid">${clientes.filter(c => c.activo !== false).map(c => {
+    const mods = c.modulos.map(m => (typeof m === 'string' ? { id: m, ...(MODS[m] || { nombre: m }) } : m));
+    const sel = marcado[c.slug] || [];
+    return `<div class="acc-cli" data-slug="${esc(c.slug)}"><label class="cab"><input type="checkbox" data-todo="${esc(c.slug)}" ${mods.length && mods.every(m => sel.includes(m.id)) ? 'checked' : ''}><i style="background:${esc(c.primario)}"></i>${esc(c.nombre)}</label>
+      <div class="acc-mods">${mods.map(m => `<label><input type="checkbox" data-mod="${esc(c.slug)}:${esc(m.id)}" ${sel.includes(m.id) ? 'checked' : ''}>${esc(m.nombre)}${m.listo === false ? ' <span class="dev">(en desarrollo)</span>' : ''}</label>`).join('')}</div></div>`;
+  }).join('')}</div>`;
+}
+function leerAcceso(raiz) {
+  const out = {};
+  raiz.querySelectorAll('[data-mod]:checked').forEach(i => { const [c, m] = i.dataset.mod.split(':'); (out[c] = out[c] || []).push(m); });
+  return out;
+}
+function enlazarTodo(raiz) {
+  raiz.querySelectorAll('[data-todo]').forEach(t => t.onchange = () =>
+    raiz.querySelectorAll(`[data-mod^="${t.dataset.todo}:"]`).forEach(i => i.checked = t.checked));
+}
+let MODS = {};
 async function vistaUsuarios() {
-  const us = await api('/usuarios');
-  shell(`${tit('Administración', '<b>Usuarios</b>', 'usuarios')}
+  const [us, cls, mods, sol] = await Promise.all([api('/usuarios'), api('/clientes'), api('/modulos'), api('/solicitudes')]);
+  MODS = Object.fromEntries(mods.map(m => [m.id, m]));
+  const cl = cls.map(c => ({ ...c, modulos: c.modulos.map(id => ({ id, ...(MODS[id] || { nombre: id }) })) }));
+  const nuevas = sol.filter(x => x.estado === 'nueva');
+  const resumen = u => u.rol === 'admin' ? '<span class="tag ok">Administración</span>' :
+    Object.entries(u.acceso || {}).map(([sl, ms]) => { const c = cl.find(k => k.slug === sl); return c ? `<div class="xs"><b>${esc(c.nombre)}</b> · ${ms.map(m => esc((MODS[m] || {}).nombre || m)).join(', ')}</div>` : ''; }).join('') || '<span class="muted xs">Sin acceso</span>';
+  shell(`${tit('Administración', '<b>Usuarios</b>')}
+    ${nuevas.length ? `<div class="panel" style="margin-top:20px"><h2>Solicitudes de acceso <span class="pill-n">${nuevas.length}</span></h2>
+      ${nuevas.map(x => `<div class="sol"><b>${esc(x.nombre)}</b> · <span class="muted">${esc(x.correo)}</span>${x.cliente ? ` · pide <b>${esc(x.cliente)}</b>` : ''}
+        <div style="margin-top:6px"><button class="btn sm" data-prellenar="${x.id}">Crear su usuario</button> <button class="btn sm ghost" data-atendida="${x.id}">Marcar atendida</button></div></div>`).join('')}</div>` : ''}
     <div class="dos" style="margin-top:26px"><div class="panel"><h2>Crear usuario</h2>
-      <p class="sm muted" style="margin-bottom:14px"><b>Tarjeta</b> genera matrices. <b>Catalogos</b> sube y edita matrices. <b>Administrador</b> crea usuarios y configura todo.</p>
-      <div class="field"><label>Usuario</label><input type="text" id="nu"></div><div class="field"><label>Nombre</label><input type="text" id="nn"></div>
-      <div class="field"><label>Rol</label><select id="nr"><option value="tarjeta">Tarjeta</option><option value="catalogos">Catalogos</option><option value="admin">Administrador</option></select></div>
+      <p class="sm muted" style="margin-bottom:14px">Elige a qué clientes y módulos entra. Quien administra ve todo.</p>
+      <div class="field"><label>Usuario</label><input type="text" id="nu" autocomplete="off"></div><div class="field"><label>Nombre</label><input type="text" id="nn"></div>
       <div class="field"><label>Contraseña temporal</label><input type="password" id="nc" autocomplete="new-password"></div>
+      <label class="check" style="margin-bottom:12px"><input type="checkbox" id="nadmin"><span><b>Persona administradora</b><br><span class="sm muted">Crea usuarios y clientes, y ve todo.</span></span></label>
+      <div id="nacc">${casillasAcceso(cl, {})}</div>
       <div class="err" id="ne"></div><button class="btn p" id="crear">Crear usuario</button></div>
-    <div><table class="t"><tr><th>Usuario</th><th>Rol</th><th>Último ingreso</th><th></th></tr>
-      ${us.map(u => `<tr><td><b>${esc(u.usuario)}</b>${u.activo ? '' : ' <span class="tag gris">inactivo</span>'}<br><span class="xs muted">${esc(u.nombre)}</span></td><td>${esc(ROL[u.rol])}</td><td class="xs">${fecha(u.ultimo_ingreso, true) || '—'}</td>
-        <td style="white-space:nowrap"><button class="btn sm ghost" data-rs="${u.id}">Restablecer</button> <button class="btn sm ghost" data-ac="${u.id}" data-v="${u.activo ? 0 : 1}">${u.activo ? 'Desactivar' : 'Activar'}</button></td></tr>`).join('')}</table></div></div>`, 'usuarios');
+    <div><table class="t"><tr><th>Usuario</th><th>Acceso</th><th>Último ingreso</th><th></th></tr>
+      ${us.map(u => `<tr><td><b>${esc(u.usuario)}</b>${u.activo ? '' : ' <span class="tag gris">inactivo</span>'}<br><span class="xs muted">${esc(u.nombre)}</span></td><td>${resumen(u)}</td><td class="xs">${fecha(u.ultimo_ingreso, true) || '—'}</td>
+        <td style="white-space:nowrap"><button class="btn sm ghost" data-ed="${u.id}">Editar acceso</button> <button class="btn sm ghost" data-rs="${u.id}">Restablecer</button> <button class="btn sm ghost" data-ac="${u.id}" data-v="${u.activo ? 0 : 1}">${u.activo ? 'Desactivar' : 'Activar'}</button></td></tr>`).join('')}</table></div></div>
+    <dialog id="dlgAcc"><h3 id="dlgT">Acceso</h3><label class="check" style="margin-bottom:12px"><input type="checkbox" id="dadmin"><span><b>Persona administradora</b></span></label><div id="dacc"></div><div class="err" id="de"></div>
+      <div class="botones"><button class="btn ghost" id="dno">Cancelar</button><button class="btn p" id="dsi">Guardar</button></div></dialog>`, 'usuarios');
+  enlazarTodo($('nacc'));
+  $('nadmin').onchange = () => $('nacc').classList.toggle('hide', $('nadmin').checked);
   $('crear').onclick = async () => {
-    try { await api('/usuarios', { method: 'POST', body: { usuario: $('nu').value, nombre: $('nn').value, rol: $('nr').value, clave: $('nc').value } }); toast('Usuario creado.'); vistaUsuarios(); }
-    catch (x) { $('ne').textContent = x.message; }
+    try {
+      const adm = $('nadmin').checked;
+      await api('/usuarios', { method: 'POST', body: { usuario: $('nu').value, nombre: $('nn').value, rol: adm ? 'admin' : 'usuario', clave: $('nc').value, acceso: adm ? null : leerAcceso($('nacc')) } });
+      toast('Usuario creado.'); vistaUsuarios();
+    } catch (x) { $('ne').textContent = x.message; }
   };
+  document.querySelectorAll('[data-prellenar]').forEach(b => b.onclick = () => {
+    const x = sol.find(k => k.id === +b.dataset.prellenar); $('nn').value = x.nombre; $('nu').value = (x.correo.split('@')[0] || '').toLowerCase().replace(/[^a-z0-9._-]/g, ''); $('nc').focus();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  });
+  document.querySelectorAll('[data-atendida]').forEach(b => b.onclick = async () => { await api(`/solicitudes/${b.dataset.atendida}/atendida`, { method: 'POST' }); vistaUsuarios(); });
+  document.querySelectorAll('[data-ed]').forEach(b => b.onclick = () => {
+    const u = us.find(k => k.id === +b.dataset.ed), d = $('dlgAcc');
+    $('dlgT').textContent = 'Acceso de ' + u.nombre; $('dadmin').checked = u.rol === 'admin'; $('de').textContent = '';
+    $('dacc').innerHTML = casillasAcceso(cl, u.acceso || {}); enlazarTodo($('dacc')); $('dacc').classList.toggle('hide', u.rol === 'admin');
+    $('dadmin').onchange = () => $('dacc').classList.toggle('hide', $('dadmin').checked);
+    $('dno').onclick = () => d.close();
+    $('dsi').onclick = async () => {
+      try { await api(`/usuarios/${u.id}/acceso`, { method: 'PUT', body: { rol: $('dadmin').checked ? 'admin' : 'usuario', acceso: leerAcceso($('dacc')) } }); d.close(); toast('Acceso actualizado.'); vistaUsuarios(); }
+      catch (x) { $('de').textContent = x.message; }
+    };
+    d.showModal();
+  });
   document.querySelectorAll('[data-rs]').forEach(b => b.onclick = async () => {
     const c = prompt('Nueva contraseña temporal (mayúsculas, minúsculas y un número)'); if (!c) return;
     try { await api(`/usuarios/${b.dataset.rs}/restablecer`, { method: 'POST', body: { clave: c } }); toast('Restablecida. Se pedirá cambiarla al entrar.'); } catch (x) { toast(x.message, true); }
@@ -584,8 +695,62 @@ async function vistaUsuarios() {
   });
 }
 
+// Clientes: nombre, logo, colores y módulos. Cada cliente se ve con los suyos en toda la plataforma.
+async function vistaClientes() {
+  const [cls, mods] = await Promise.all([api('/clientes'), api('/modulos')]);
+  MODS = Object.fromEntries(mods.map(m => [m.id, m]));
+  const fila = c => `<div class="cli-fila"><div class="lg">${c.logo ? `<img src="${esc(c.logo)}" alt="">` : '<span class="muted xs">sin logo</span>'}</div>
+    <div class="grow"><b>${esc(c.nombre)}</b>${c.activo ? '' : ' <span class="tag gris">inactivo</span>'}<div class="xs muted">${c.modulos.map(m => esc((MODS[m] || {}).nombre || m)).join(' · ') || 'Sin módulos'}</div></div>
+    <div class="sw"><i style="background:${esc(c.primario)}"></i><i style="background:${esc(c.secundario)}"></i></div><button class="btn sm ghost" data-ec="${c.id}">Editar</button></div>`;
+  shell(`${tit('Administración', '<b>Clientes</b>')}
+    <div class="panel" style="margin-top:20px;max-width:900px"><div style="display:flex;justify-content:space-between;align-items:center"><h2>Clientes de la plataforma</h2><button class="btn p sm" id="nuevoCli">Nuevo cliente</button></div>
+      <p class="sm muted" style="margin:4px 0 8px">Cada cliente tiene su logo, sus colores y sus módulos. La plataforma se ve igual para todos; cambia lo del cliente.</p>${cls.map(fila).join('')}</div>
+    <dialog id="dlgCli"><h3 id="cT">Cliente</h3>
+      <div class="field"><label>Nombre</label><input type="text" id="cn"></div>
+      <div class="field"><label>Colores</label><div class="colores"><label class="xs muted">Principal <input type="color" id="c1"></label><label class="xs muted">Secundario <input type="color" id="c2"></label></div></div>
+      <div class="field"><label>Logo (PNG, JPG o WebP, hasta 400 KB)</label><input type="file" id="cl" accept="image/png,image/jpeg,image/webp"></div>
+      <div class="field"><label>Módulos activos</label><div class="acc-mods" style="margin:0" id="cm">${mods.map(m => `<label><input type="checkbox" data-cm="${esc(m.id)}">${esc(m.nombre)}${m.listo ? '' : ' <span class="dev">(en desarrollo)</span>'}</label>`).join('')}</div></div>
+      <label class="check" id="cact" style="margin-bottom:8px"><input type="checkbox" id="ca"><span>Cliente activo</span></label>
+      <div class="err" id="ce"></div><div class="botones"><button class="btn ghost" id="cno">Cancelar</button><button class="btn p" id="csi">Guardar</button></div></dialog>`, 'clientes');
+  const d = $('dlgCli'); let editando = null;
+  function abrir(c) {
+    editando = c; $('cT').textContent = c ? 'Editar ' + c.nombre : 'Nuevo cliente'; $('ce').textContent = ''; $('cl').value = '';
+    $('cn').value = c ? c.nombre : ''; $('c1').value = c ? c.primario : '#007AFF'; $('c2').value = c ? c.secundario : '#5856D6'; $('ca').checked = c ? c.activo : true;
+    $('cact').classList.toggle('hide', !c);
+    document.querySelectorAll('[data-cm]').forEach(i => i.checked = !!c && c.modulos.includes(i.dataset.cm));
+    d.showModal();
+  }
+  $('nuevoCli').onclick = () => abrir(null);
+  document.querySelectorAll('[data-ec]').forEach(b => b.onclick = () => abrir(cls.find(k => k.id === +b.dataset.ec)));
+  $('cno').onclick = () => d.close();
+  $('csi').onclick = async () => {
+    const cuerpo = { nombre: $('cn').value, primario: $('c1').value, secundario: $('c2').value, activo: $('ca').checked, modulos: [...document.querySelectorAll('[data-cm]:checked')].map(i => i.dataset.cm) };
+    try {
+      let id = editando && editando.id;
+      if (editando) await api('/clientes/' + id, { method: 'PUT', body: cuerpo }); else id = (await api('/clientes', { method: 'POST', body: cuerpo })).id;
+      const f = $('cl').files[0];
+      if (f) { const fd = new FormData(); fd.append('archivo', f); await api(`/clientes/${id}/logo`, { method: 'POST', form: fd }); }
+      d.close(); toast('Cliente guardado.'); yo = await api('/yo'); iniciarSesion(); vistaClientes();
+    } catch (x) { $('ce').textContent = x.message; }
+  };
+}
+
+// Inicio de cualquier cliente que no sea Tarjeta Cencosud: sus módulos como tarjetas.
+function vistaClienteInicio() {
+  const c = clienteActual();
+  if (!c) return shell(`${tit('Inicio', 'Todavía no tienes <b>accesos</b>')}<div class="vacio" style="margin-top:20px"><h2>Pide acceso</h2><p>Una persona administradora te asigna los clientes y módulos que puedes ver.</p></div>`, 'inicio');
+  shell(`${tit(esc(c.nombre), 'Hola, <b>' + esc((yo.nombre || '').split(/[ (]/)[0]) + '</b>')}
+    <div class="mods" style="margin-top:18px">${c.modulos.map(m => `<a class="mod rise" href="${m.vista}"><span class="ic"><svg viewBox="0 0 24 24">${IC[m.icono] || IC.inicio}</svg></span><b>${esc(m.nombre)}</b>${m.listo ? '<span class="d">Abrir</span>' : '<span class="dev">En desarrollo</span>'}</a>`).join('') || '<p class="muted">Este cliente todavía no tiene módulos para ti.</p>'}</div>`, 'inicio');
+}
+function vistaModuloEnDesarrollo(id) {
+  const c = clienteActual(), m = c && c.modulos.find(x => x.id === id);
+  if (!m) return go('#/');
+  shell(`${tit(esc(c.nombre), '<b>' + esc(m.nombre) + '</b>')}<div class="vacio" style="margin-top:20px"><span class="dev tag rev">En desarrollo</span><h2 style="margin-top:12px">Este módulo viene en camino</h2><p>Ya está reservado para ${esc(c.nombre)}. Cuando esté listo aparecerá aquí, sin que tengas que hacer nada.</p></div>`, 'm-' + id);
+}
+
+
 // ---------------------------------------------------------------- actividad
-const ACC = { login: 'Inició sesión', login_fallido: 'Intento fallido de ingreso', cambio_clave: 'Cambió su contraseña', iniciar_generacion: 'Empezó una generación',
+const ACC = { crear_cliente: 'Creó un cliente', editar_cliente: 'Editó un cliente', logo_cliente: 'Cambió el logo de un cliente', cambiar_acceso: 'Cambió el acceso de una persona', solicitud_acceso: 'Pidió acceso', solicitud_atendida: 'Atendió una solicitud de acceso', login: 'Inició sesión', login_fallido: 'Intento fallido de ingreso', cambio_clave: 'Cambió su contraseña', iniciar_generacion: 'Empezó una generación',
   subir_capturas: 'Subió capturas', subir_zip: 'Subió el .zip de PDF', elegir_matriz: 'Eligió una matriz', generar: 'Generó la matriz', verificar_dinamica: 'Verificó una dinámica',
   generar_excel: 'Armó el Excel', descargar: 'Descargó', biblioteca_subir: 'Subió una matriz a la biblioteca', biblioteca_editar: 'Editó una matriz', biblioteca_reemplazar: 'Reemplazó una matriz',
   biblioteca_quitar: 'Quitó una matriz', crear_usuario: 'Creó un usuario', restablecer_clave: 'Restableció una contraseña', activar_usuario: 'Activó un usuario', desactivar_usuario: 'Desactivó un usuario',
@@ -671,21 +836,29 @@ async function route() {
   clearInterval(timer);
   const h = location.hash || '#/';
   try {
-    if (!yo) { try { yo = await api('/yo'); } catch { yo = null; } }
+    if (!yo) { try { yo = await api('/yo'); iniciarSesion(); } catch { yo = null; } }
     if (!yo) return vistaLogin();
     if (yo.debe_cambiar) return vistaCambiar();
-    if (h.startsWith('#/login') || h.startsWith('#/cambiar')) return go(yo.rol === 'catalogos' ? '#/matrices' : '#/');
-    const solo = (...roles) => roles.includes(yo.rol) || yo.rol === 'admin';
-    if (h.startsWith('#/matrices')) return solo('catalogos') ? vistaMatrices() : go('#/');
-    if (h.startsWith('#/reportes')) return solo('tarjeta') ? vistaReportes() : go('#/matrices');
-    if (h.startsWith('#/historial')) return solo('tarjeta') ? vistaHistorial() : go('#/matrices');
-    if (h.startsWith('#/usuarios')) return yo.rol === 'admin' ? vistaUsuarios() : go('#/');
-    if (h.startsWith('#/actividad')) return yo.rol === 'admin' ? vistaActividad() : go('#/');
-    if (h.startsWith('#/configuracion')) return yo.rol === 'admin' ? vistaConfig() : go('#/');
+    if (h.startsWith('#/login') || h.startsWith('#/cambiar')) return go('#/');
+    const tengo = m => (yo.clientes || []).some(c => c.slug === CLIENTE_DE_VISTA && c.modulos.some(x => x.id === m));
+    const enTarjeta = () => { if (clienteSlug !== CLIENTE_DE_VISTA) elegirCliente(CLIENTE_DE_VISTA); };
+    // administración (solo quien administra)
+    if (h.startsWith('#/usuarios')) return yo.admin ? vistaUsuarios() : go('#/');
+    if (h.startsWith('#/clientes')) return yo.admin ? vistaClientes() : go('#/');
+    if (h.startsWith('#/actividad')) return yo.admin ? vistaActividad() : go('#/');
+    if (h.startsWith('#/configuracion')) return yo.admin ? vistaConfig() : go('#/');
+    // módulos del cliente Tarjeta Cencosud
+    if (h.startsWith('#/matrices')) { if (!tengo('biblioteca')) return go('#/'); enTarjeta(); return vistaMatrices(); }
+    if (h.startsWith('#/reportes')) { if (!tengo('reportes')) return go('#/'); enTarjeta(); return vistaReportes(); }
+    if (h.startsWith('#/historial')) { if (!tengo('historial')) return go('#/'); enTarjeta(); return vistaHistorial(); }
     const m = h.match(/^#\/generar\/(\d+)/);
-    if (m) { if (!solo('tarjeta')) return go('#/matrices'); cambiando = false; qBib = ''; elegida = {}; return vistaGenerar(+m[1]); }
-    if (!solo('tarjeta')) return go('#/matrices');
-    return vistaInicio();
+    if (m) { if (!tengo('generar')) return go('#/'); enTarjeta(); cambiando = false; qBib = ''; elegida = {}; return vistaGenerar(+m[1]); }
+    const mm = h.match(/^#\/m\/(\w+)/);
+    if (mm) return vistaModuloEnDesarrollo(mm[1]);
+    // inicio: el de Tarjeta Cencosud tiene su selector de cadena; los demás muestran sus módulos
+    const c = clienteActual();
+    if (c && c.slug === CLIENTE_DE_VISTA && c.modulos.some(x => x.id === 'generar')) return vistaInicio();
+    return vistaClienteInicio();
   } catch (x) { if (x.message !== 'Inicia sesión.') toast(x.message, true); }
 }
 addEventListener('hashchange', route);
