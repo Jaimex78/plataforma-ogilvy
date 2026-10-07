@@ -648,7 +648,7 @@ async function vistaUsuarios() {
     ${nuevas.length ? `<div class="panel" style="margin-top:20px"><h2>Solicitudes de acceso <span class="pill-n">${nuevas.length}</span></h2>
       ${nuevas.map(x => `<div class="sol"><b>${esc(x.nombre)}</b> · <span class="muted">${esc(x.correo)}</span>${x.cliente ? ` · pide <b>${esc(x.cliente)}</b>` : ''}
         <div style="margin-top:6px"><button class="btn sm" data-prellenar="${x.id}">Crear su usuario</button> <button class="btn sm ghost" data-atendida="${x.id}">Marcar atendida</button></div></div>`).join('')}</div>` : ''}
-    <div class="dos" style="margin-top:26px"><div class="panel"><h2>Crear usuario</h2>
+    <div class="dos usr" style="margin-top:26px"><div class="panel"><h2>Crear usuario</h2>
       <p class="sm muted" style="margin-bottom:14px">Elige a qué clientes y módulos entra. Quien administra ve todo.</p>
       <div class="field"><label>Usuario</label><input type="text" id="nu" autocomplete="off"></div><div class="field"><label>Nombre</label><input type="text" id="nn"></div>
       <div class="field"><label>Contraseña temporal</label><input type="password" id="nc" autocomplete="new-password"></div>

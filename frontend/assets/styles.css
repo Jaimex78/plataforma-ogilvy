@@ -1,5 +1,9 @@
 /* Plataforma Ogilvy · estilo iOS (materiales de cristal, esquinas grandes, color del sistema).
    Cada cliente pone su color primario y secundario (variables --primario y --secundario) y su logo; el resto es igual para todos. */
+/* Tipografía: Inter, de la marca JAIME.AI (licencia libre, se sirve desde la propia plataforma). Se parece a la de iOS y se ve igual en Mac, Windows y celular. */
+@font-face{font-family:'Inter';font-weight:100 900;font-style:normal;font-display:swap;src:url('/assets/fuentes/Inter-latin-ext.woff2') format('woff2');unicode-range:U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF}
+@font-face{font-family:'Inter';font-weight:100 900;font-style:normal;font-display:swap;src:url('/assets/fuentes/Inter-latin.woff2') format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+@font-face{font-family:'JetBrains Mono';font-weight:100 800;font-style:normal;font-display:swap;src:url('/assets/fuentes/JetBrainsMono-latin.woff2') format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
 :root{
   /* Colores del cliente activo: los cambia app.js al elegir cliente. Por defecto, el azul de iOS. */
   --primario:#007AFF;--secundario:#5856D6;
@@ -16,7 +20,7 @@
   --red:#FF3B30;--red-ink:var(--primario-ink);--purple:var(--secundario);--purple-dark:var(--secundario);--lilac:var(--primario-bg);--lilac2:var(--primario-claro);--magenta:#FF3B30;--white:#fff;--black:#1C1C1E;
   /* iOS: grises del sistema */
   --fondo:#F2F2F7;--crema:#F2F2F7;--ink:#1C1C1E;--g700:#636366;--g500:#8E8E93;--g300:#C7C7CC;--g150:#E5E5EA;--g050:#F2F2F7;
-  --sans:-apple-system,BlinkMacSystemFont,"SF Pro Text","SF Pro Display","Inter","Helvetica Neue",Arial,sans-serif;--serif:var(--sans);
+  --sans:"Inter",-apple-system,BlinkMacSystemFont,"SF Pro Text","Helvetica Neue",Arial,sans-serif;--serif:var(--sans);--mono:"JetBrains Mono",ui-monospace,Menlo,monospace;
   --r:20px;--pill:999px;--shadow:0 1px 2px rgba(0,0,0,.04),0 8px 24px rgba(0,0,0,.05);--shadow-h:0 2px 6px rgba(0,0,0,.06),0 16px 36px rgba(0,0,0,.10);
   --cristal:rgba(255,255,255,.72);
   --ease:cubic-bezier(.2,.8,.2,1);--dur:240ms;
@@ -228,7 +232,9 @@ dialog::backdrop{background:rgba(40,20,0,.5)}dialog h3{font-size:20px;margin-bot
    Estilo iOS: reemplaza los adornos de marca de un solo cliente por un lenguaje común.
    Lo que cambia entre clientes es solo el color (--primario, --secundario) y el logo.
    ===================================================================== */
-body{background:var(--fondo);font-size:15px;letter-spacing:-.005em}
+body{background:var(--fondo);font-size:15px;letter-spacing:-.006em;font-feature-settings:'cv11','ss03','tnum'}
+.xs,td.xs,.mono{font-feature-settings:'tnum'}
+td.xs{font-size:12px}
 .kick{color:var(--primario-ink);letter-spacing:.06em}
 h1.t{font-size:34px;letter-spacing:-.025em;font-weight:700}
 h1.t b,h1.t em{color:var(--primario);font-weight:700}
@@ -410,3 +416,5 @@ input[type=checkbox]{width:18px;height:18px;accent-color:var(--primario);margin:
   .content main{padding:22px 18px 60px}
   h1.t{font-size:28px}
 }
+
+.dos.usr{grid-template-columns:minmax(320px,390px) 1fr;align-items:start}@media(max-width:1000px){.dos.usr{grid-template-columns:1fr}}
