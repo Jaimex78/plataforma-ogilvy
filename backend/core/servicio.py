@@ -1,6 +1,7 @@
 """Orquesta una campaña: guarda archivos, ejecuta el cruce y exporta el Excel."""
 from __future__ import annotations
 import hashlib
+import io
 import json
 import re
 import shutil
@@ -17,7 +18,21 @@ from ..db.conexion import db
 from . import cruce, matriz, ocr, pdfs, ubicar
 from .texto import norm, porcentajes
 
-EXT_IMG = {".png", ".jpg", ".jpeg", ".webp"}
+EXT_IMG = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff"}
+
+
+class OtroPaso(ValueError):
+    """El archivo es válido, pero va en el otro paso (PDF en capturas, o imágenes en PDF)."""
+
+
+def _ext_por_contenido(b: bytes) -> str:
+    """Una captura pegada o arrastrada desde un correo puede venir sin extensión: se reconoce por su contenido."""
+    if b[:8] == b"\x89PNG\r\n\x1a\n": return ".png"
+    if b[:3] == b"\xff\xd8\xff": return ".jpg"
+    if b[:4] == b"RIFF" and b[8:12] == b"WEBP": return ".webp"
+    if b[:2] == b"BM": return ".bmp"
+    if b[:4] in (b"II*\x00", b"MM\x00*"): return ".tif"
+    return ""
 CADENAS = ("jumbo", "metro")
 
 
@@ -33,10 +48,14 @@ def nombre_seguro(n: str) -> str:
 
 # ---------------------------------------------------------------- capturas
 def guardar_capturas(campana_id: int, nombre: str, datos: bytes, usuario_id: int, cadena: str = "") -> list[dict]:
-    """Acepta una imagen o un .zip de imágenes. Devuelve las capturas creadas."""
+    """Acepta una imagen (con o sin extensión) o un .zip de imágenes, también con carpetas.
+    Si lo que llega son PDF, levanta OtroPaso para que el servidor lo mande al paso de PDF."""
     dest = carpeta(campana_id, "capturas")
     items: list[tuple[str, bytes]] = []
-    if nombre.lower().endswith(".zip"):
+    pdfs_vistos = 0
+    if not datos:
+        raise ValueError(f"'{nombre}' llegó vacío. Puede ser una carpeta: arrastra los archivos, no la carpeta.")
+    if nombre.lower().endswith(".zip") or datos[:4] == b"PK\x03\x04":
         tmp = dest / f"_{int(time.time()*1000)}.zip"
         tmp.write_bytes(datos)
         try:
@@ -45,14 +64,27 @@ def guardar_capturas(campana_id: int, nombre: str, datos: bytes, usuario_id: int
                     n = info.filename
                     if info.is_dir() or "__MACOSX" in n or Path(n).name.startswith("."):
                         continue
-                    if Path(n).suffix.lower() in EXT_IMG:
+                    ext = Path(n).suffix.lower()
+                    if ext in EXT_IMG:
                         items.append((Path(n).name, z.read(info)))
+                    elif ext == ".pdf":
+                        pdfs_vistos += 1
+        except zipfile.BadZipFile:
+            raise ValueError(f"'{nombre}' no se pudo abrir como .zip. Vuelve a comprimirlo.")
         finally:
             tmp.unlink(missing_ok=True)
+        if not items:
+            if pdfs_vistos:
+                raise OtroPaso(f"'{nombre}' trae PDF, no imágenes.")
+            raise ValueError(f"El .zip '{nombre}' no trae imágenes (.png, .jpg, .webp).")
     elif Path(nombre).suffix.lower() in EXT_IMG:
         items.append((nombre, datos))
+    elif Path(nombre).suffix.lower() == ".pdf" or datos[:5] == b"%PDF-":
+        raise OtroPaso(f"'{nombre}' es un PDF.")
+    elif _ext_por_contenido(datos):
+        items.append((Path(nombre).stem + _ext_por_contenido(datos), datos))
     else:
-        raise ValueError(f"'{nombre}' no es una imagen ni un .zip.")
+        raise ValueError(f"'{nombre}' no es una imagen (.png, .jpg, .webp) ni un .zip.")
     creadas = []
     with db() as c:
         existentes = {r["hash"]: r["id"] for r in c.execute("SELECT id,hash FROM captura WHERE campana_id=?", (campana_id,))}
@@ -90,10 +122,18 @@ def guardar_pdf(campana_id: int, nombre: str, datos: bytes, cadena: str, usuario
         finally:
             tmp.unlink(missing_ok=True)
         if not lista:
+            with zipfile.ZipFile(io.BytesIO(datos)) as z:
+                hay_img = any(Path(i.filename).suffix.lower() in EXT_IMG and "__MACOSX" not in i.filename for i in z.infolist())
+            if hay_img:
+                raise OtroPaso(f"'{nombre}' trae imágenes, no PDF.")
             raise ValueError("El .zip no trae PDF.")
-    elif n.lower().endswith(".pdf"):
+    elif n.lower().endswith(".pdf") or datos[:5] == b"%PDF-":
+        if not n.lower().endswith(".pdf"):
+            n += ".pdf"
         (dest / n).write_bytes(datos)
         lista = [dest / n]
+    elif Path(nombre).suffix.lower() in EXT_IMG or _ext_por_contenido(datos):
+        raise OtroPaso(f"'{nombre}' es una imagen.")
     else:
         raise ValueError(f"'{nombre}' no es un PDF ni un .zip.")
     with db() as c:

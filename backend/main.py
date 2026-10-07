@@ -331,28 +331,49 @@ def trabajo(tid: int, u: dict = Depends(TARJETA)):
 async def subir_capturas(tid: int, archivos: list[UploadFile] = File(...), u: dict = Depends(TARJETA)):
     with db() as c:
         cad = _trabajo(c, tid)["cadena"]
-    creadas, errores = [], []
+    creadas, errores, redirigidos = [], [], []
     for f in archivos:
+        datos = await f.read()
         try:
-            creadas += servicio.guardar_capturas(tid, f.filename, await f.read(), u["id"], cad)
+            creadas += servicio.guardar_capturas(tid, f.filename, datos, u["id"], cad)
+        except servicio.OtroPaso:
+            # un PDF (o un .zip de PDF) soltado en el paso de capturas: va al paso de PDF, sin hacer repetir nada
+            try:
+                r = servicio.guardar_pdf(tid, f.filename, datos, cad, u["id"])
+                redirigidos.append({"archivo": f.filename, "paginas": r["paginas"], "paso": "pdf"})
+            except Exception as e:
+                errores.append({"archivo": f.filename, "error": str(e)})
         except Exception as e:
             errores.append({"archivo": f.filename, "error": str(e)})
-    seg.auditar(u, "subir_capturas", str(tid), f"{len(creadas)} imágenes: " + ", ".join(c["nombre"] for c in creadas[:8]))
-    return {"creadas": creadas, "errores": errores}
+    seg.auditar(u, "subir_capturas", str(tid), f"{len(creadas)} imágenes: " + ", ".join(c["nombre"] for c in creadas[:8])
+                + (f" · {len(redirigidos)} fueron al paso de PDF" if redirigidos else "")
+                + (f" · errores: " + "; ".join(f"{e['archivo']}: {e['error']}" for e in errores[:4]) if errores else ""))
+    return {"creadas": creadas, "errores": errores, "redirigidos": redirigidos}
 
 
 @app.post("/api/trabajos/{tid}/pdf", dependencies=[Depends(seg.anti_csrf)])
 async def subir_pdf(tid: int, archivos: list[UploadFile] = File(...), u: dict = Depends(TARJETA)):
     with db() as c:
         cad = _trabajo(c, tid)["cadena"]
-    res, errores = [], []
+    res, errores, redirigidos, creadas = [], [], [], []
     for f in archivos:
+        datos = await f.read()
         try:
-            res.append(servicio.guardar_pdf(tid, f.filename, await f.read(), cad, u["id"]))
+            res.append(servicio.guardar_pdf(tid, f.filename, datos, cad, u["id"]))
+        except servicio.OtroPaso:
+            # imágenes (o un .zip de imágenes) soltadas en el paso de PDF: van al paso de capturas
+            try:
+                nuevas = servicio.guardar_capturas(tid, f.filename, datos, u["id"], cad)
+                creadas += nuevas
+                redirigidos.append({"archivo": f.filename, "capturas": len(nuevas), "paso": "capturas"})
+            except Exception as e:
+                errores.append({"archivo": f.filename, "error": str(e)})
         except Exception as e:
             errores.append({"archivo": f.filename, "error": str(e)})
-    seg.auditar(u, "subir_zip", str(tid), ", ".join(r["archivo"] for r in res))
-    return {"cargados": res, "errores": errores}
+    seg.auditar(u, "subir_zip", str(tid), ", ".join(r["archivo"] for r in res)
+                + (f" · {len(redirigidos)} fueron al paso de capturas" if redirigidos else "")
+                + (f" · errores: " + "; ".join(f"{e['archivo']}: {e['error']}" for e in errores[:4]) if errores else ""))
+    return {"cargados": res, "errores": errores, "redirigidos": redirigidos, "creadas": creadas}
 
 
 class EligeMatriz(BaseModel):

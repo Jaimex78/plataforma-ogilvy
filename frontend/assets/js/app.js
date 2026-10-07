@@ -217,10 +217,19 @@ function conectar(id, subir) {
 async function subir(ruta, files) {
   if (!files.length) return;
   const fd = new FormData(); files.forEach(f => fd.append('archivos', f));
-  toast('Subiendo…');
+  toast('Subiendo ' + files.length + (files.length > 1 ? ' archivos…' : ' archivo…'));
   try {
     const r = await api(`/trabajos/${J.id}/${ruta}`, { method: 'POST', form: fd });
     (r.errores || []).forEach(e => toast(`${e.archivo}: ${e.error}`, true));
+    // Siempre se dice qué se recibió, también cuando fue nada: antes un .zip sin imágenes se perdía en silencio.
+    const caps = (r.creadas || []).length, pdfs = (r.cargados || []).reduce((t, x) => t + (x.paginas || 0), 0);
+    const aPdf = (r.redirigidos || []).filter(x => x.paso === 'pdf').reduce((t, x) => t + (x.paginas || 0), 0);
+    const aCap = (r.redirigidos || []).filter(x => x.paso === 'capturas').reduce((t, x) => t + (x.capturas || 0), 0);
+    if (caps) toast(`${caps} captura${caps > 1 ? 's' : ''} recibida${caps > 1 ? 's' : ''}.`);
+    if (pdfs) toast(`${pdfs} página${pdfs > 1 ? 's' : ''} en PDF recibida${pdfs > 1 ? 's' : ''}.`);
+    if (aPdf) toast(`Eso eran PDF: lo puse en el paso 2 (${aPdf} página${aPdf > 1 ? 's' : ''}).`);
+    if (aCap) toast(`Eso eran imágenes: las puse en el paso 1 (${aCap}).`);
+    if (!caps && !pdfs && !aPdf && !aCap && !(r.errores || []).length) toast('No encontré nada que guardar en lo que subiste.', true);
     J = await api('/trabajos/' + J.id); pantallaPreparar();
   } catch (x) { toast(x.message, true); }
 }
