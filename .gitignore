@@ -22,3 +22,6 @@ docs/styles-ogilvy-respaldo.css
 
 # Logo de Ogilvy: material de la empresa, se sube al servidor por aparte
 frontend/assets/ogilvy/
+
+# Material del cliente (plan de medios de Jumbo): no se versiona
+samples/jumbo-plan-medios/*

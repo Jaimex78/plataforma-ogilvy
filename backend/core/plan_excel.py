@@ -1,0 +1,335 @@
+"""Lectura y limpieza del Excel de plan de medios que manda el cliente (Jumbo).
+
+El archivo trae una hoja por canal (Comercial, Cuña, Digital, Mail FDS, SMS...) con la misma estructura de
+columnas y mezcla filas de Jumbo, Metro y otras marcas. Aquí se hace lo primero del proceso:
+  1. detectar la fila de encabezados de cada hoja y sus columnas por el texto (no por la letra);
+  2. quedarse solo con las filas de Jumbo;
+  3. pegar las filas de apoyo (la barra de sonido de un TV, los colores de un celular) a su dinámica;
+  4. normalizar precios y fechas;
+  5. agrupar en piezas: lo que se redacta y se dibuja (un spot, una cuña, una dinámica digital, un mail).
+No toca el copy: eso lo hace plan_ia."""
+from __future__ import annotations
+import re
+from pathlib import Path
+
+import openpyxl
+
+from .texto import norm
+
+MARCA = "jumbo"
+
+# Campos de una fila, en el orden en que salen en el Excel de entrega: (clave, encabezado de salida).
+CAMPOS = [
+    ("no", "No."), ("agrupado", "Agrupado"), ("seccion", "Sección"), ("codigo", "Código EAN/SAP"),
+    ("desc_sistema", "Descripción EAN/SAP Sistema"), ("desc_folleto", "Descripción Folleto"), ("marca", "Logo Marca"),
+    ("dimensiones", "Dimensiones del producto (Alto, Ancho, Profundidad) / Bullets"),
+    ("caracteristicas", "Observaciones / Características"), ("obs_agencia", "Observaciones para agencia"),
+    ("foto", "Foto"), ("unidades", "Unid. Disp."), ("vigencia", "Vigencia"),
+    ("pvp_regular", "PVP Regular"), ("pvp_oferta", "PVP Oferta"), ("pvp_tmc", "PVP TMC"), ("garantia", "Garantía"),
+]
+PRECIOS = ("pvp_regular", "pvp_oferta", "pvp_tmc")
+
+# Cómo se reconoce cada columna por su encabezado (ya sin tildes ni mayúsculas). El orden importa:
+# lo más específico primero.
+_ENCABEZADOS = [
+    ("obs_agencia", r"observaciones? para agencia"),
+    ("caracteristicas", r"observaciones?\s*/|caracteristicas"),
+    ("desc_folleto", r"descripcion folleto"),
+    ("desc_sistema", r"descripcion (ean|sistema)|descripcion$"),
+    ("dimensiones", r"dimensiones|bullets"),
+    ("marca", r"logo|^marca"),
+    ("codigo", r"codigo|ean"),
+    ("seccion", r"seccion"),
+    ("agrupado", r"agrupado"),
+    ("no", r"^no\.?$|^n[o°º]\.?$|^numero"),
+    ("foto", r"^foto"),
+    ("unidades", r"unid"),
+    ("vigencia", r"vigencia"),
+    ("pvp_regular", r"pvp regular"),
+    ("pvp_oferta", r"pvp oferta"),
+    ("pvp_tmc", r"pvp tmc"),
+    ("garantia", r"garantia"),
+]
+
+TIPOS = {
+    "spot": "Spot de TV", "cuna": "Cuña de radio", "digital": "Digital", "mail": "Mail",
+    "sms": "SMS", "whatsapp": "WhatsApp", "radio_digital": "Radio digital", "otro": "Otro (solo limpiar)",
+}
+# Los tipos para los que la plataforma propone copy.
+CON_COPY = ("spot", "cuna", "digital", "mail")
+
+
+def _t(v) -> str:
+    """Texto limpio de una celda: sin saltos raros ni espacios dobles."""
+    if v is None:
+        return ""
+    if isinstance(v, float) and v.is_integer():
+        v = int(v)
+    s = str(v).replace("\xa0", " ").replace("\r", "")
+    s = re.sub(r"[ \t]+", " ", s)
+    s = re.sub(r"\n\s*\n+", "\n", s)
+    return s.strip()
+
+
+def detectar_tipo(nombre_hoja: str, etiquetas: list[str] | None = None) -> str:
+    """Tipo de canal por el nombre de la hoja; si no dice nada, por las etiquetas de sus filas ('Spot Jumbo')."""
+    for texto in [nombre_hoja] + list(etiquetas or [])[:3]:
+        n = norm(texto)
+        if "radio" in n and "digital" in n:
+            return "radio_digital"
+        if re.search(r"\bcu[nñ]a|\bcuna", n):
+            return "cuna"
+        if "whats" in n or "wapp" in n:
+            return "whatsapp"
+        if re.search(r"\bsms\b", n):
+            return "sms"
+        if re.search(r"mail|correo|emailing|\bfds\b", n):
+            return "mail"
+        if "digital" in n:
+            return "digital"
+        if re.search(r"comercial|spot|\btv\b|televis", n):
+            return "spot"
+    return "otro"
+
+
+# ---------------------------------------------------------------------------- precios
+def precio(v) -> tuple[int | None, str]:
+    """Convierte lo que venga en una celda de precio a pesos enteros.
+    Devuelve (valor, aviso). El cliente mezcla '$ 2.099.900', 849.9 (en miles) y 2199899.9999999995."""
+    if v is None or (isinstance(v, str) and not v.strip()):
+        return None, ""
+    if isinstance(v, str):
+        s = v.replace("$", "").replace(" ", "").replace("'", "")
+        if re.fullmatch(r"\d{1,3}(\.\d{3})+(,\d+)?", s):          # 2.099.900 o 2.099.900,50
+            s = s.replace(".", "").replace(",", ".")
+        elif re.fullmatch(r"\d{1,3}(,\d{3})+(\.\d+)?", s):        # 2,099,900
+            s = s.replace(",", "")
+        else:
+            s = s.replace(",", ".")
+        try:
+            v = float(s)
+        except ValueError:
+            return None, f"No pude leer el precio «{_t(v)}»."
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        return None, ""
+    if v <= 0:
+        return None, ""
+    if v < 10000:   # 849.9 quiere decir $849.900: el cliente lo escribe en miles
+        return round(v * 1000), f"El precio {v:g} lo leí como ${round(v * 1000):,} (venía en miles).".replace(",", ".")
+    return round(v), ""
+
+
+def pesos(v: int | None, apostrofe=True) -> str:
+    """$2'079.900 (como lo escribe Jumbo en sus piezas) o $779.900."""
+    if not v:
+        return ""
+    v = int(v)
+    if apostrofe and v >= 1_000_000:
+        return f"${v // 1_000_000}'{(v % 1_000_000) // 1000:03d}.{v % 1000:03d}"
+    return "$" + f"{v:,}".replace(",", ".")
+
+
+def vigencia_corta(v: str) -> str:
+    """'08 AL 14 DE OCTUBRE ' -> 'del 8 al 14 de octubre' (para locución y texto corrido)."""
+    s = _t(v).lower()
+    if not s:
+        return ""
+    s = re.sub(r"\b0(\d)\b", r"\1", s)
+    return s if re.match(r"(del|desde|hasta)\b", s) else "del " + s
+
+
+def vigencia_franja(v: str) -> str:
+    """'08 AL 14 DE OCTUBRE' -> 'VÁLIDO DEL 08 AL 14 DE OCTUBRE' (franja de las piezas)."""
+    s = _t(v).upper()
+    if not s:
+        return ""
+    return "VÁLIDO " + (s if re.match(r"(DEL|DESDE|HASTA)\b", s) else "DEL " + s)
+
+
+# ---------------------------------------------------------------------------- lectura de hojas
+def _columnas(fila) -> dict[str, int]:
+    """Encabezado -> {campo: índice}. Vacío si la fila no parece encabezado."""
+    cols: dict[str, int] = {}
+    for i, c in enumerate(fila):
+        n = re.sub(r"\s+", " ", norm(c)).strip()
+        if not n:
+            continue
+        for campo, pat in _ENCABEZADOS:
+            if campo not in cols and re.search(pat, n):
+                cols[campo] = i
+                break
+    return cols
+
+
+def _buscar_encabezado(ws) -> tuple[int, dict[str, int], list] | None:
+    for r_idx, fila in enumerate(ws.iter_rows(min_row=1, max_row=40, values_only=True), 1):
+        cols = _columnas(fila)
+        if len(cols) >= 8 and "codigo" in cols and "vigencia" in cols:
+            return r_idx, cols, list(fila)
+    return None
+
+
+def _es_numero_de_orden(v) -> bool:
+    return v is not None and re.fullmatch(r"\d{1,3}(\.0)?", _t(v)) is not None
+
+
+def _tiene_letras(v) -> bool:
+    return re.search(r"[A-Za-zÁÉÍÓÚáéíóúñÑ]", _t(v)) is not None
+
+
+def leer_hoja(ws) -> dict | None:
+    """Filas de una hoja como dicts, con su etiqueta de marca. None si no es una hoja de plan."""
+    enc = _buscar_encabezado(ws)
+    if not enc:
+        return None
+    h_idx, cols, fila_enc = enc
+    conocidas = set(cols.values())
+    extras = {i: _t(c) for i, c in enumerate(fila_enc) if i not in conocidas and _t(c)}
+    filas = []
+    for r_idx, fila in enumerate(ws.iter_rows(min_row=h_idx + 1, values_only=True), h_idx + 1):
+        get = lambda k: fila[cols[k]] if k in cols and cols[k] < len(fila) else None  # noqa: E731
+        d = {k: get(k) for k, _ in CAMPOS}
+        d["extras"] = {extras[i]: fila[i] for i in extras if i < len(fila) and fila[i] not in (None, "")}
+        # Los rótulos "Agrupado" y "No." vienen cruzados en algunos archivos: se decide por el contenido
+        # (la etiqueta es lo que tiene letras; el número de orden, lo que es un entero corto).
+        vals = [_t(d["agrupado"]), _t(d["no"])]
+        d["agrupado"] = next((v for v in vals if _tiene_letras(v)), "")
+        d["no"] = next((v for v in vals if _es_numero_de_orden(v)), "").removesuffix(".0")
+        # Una fila sin ningún dato de producto ni de precio es relleno del formato.
+        util = any(_t(d[k]) for k in ("codigo", "desc_sistema", "desc_folleto", "marca", "dimensiones", "caracteristicas")) \
+            or any(d[k] not in (None, "") for k in PRECIOS)
+        if not util:
+            continue
+        d["fila_origen"] = r_idx
+        filas.append(d)
+    return {"filas": filas}
+
+
+def _es_llamado(d: dict) -> bool:
+    return norm(_t(d["codigo"])).strip() == "llamado"
+
+
+def _normalizar_fila(d: dict, avisos: list[str], hoja: str):
+    """Precios a pesos enteros, textos limpios y el tipo de dinámica (llamado o producto)."""
+    for k, _ in CAMPOS:
+        if k in PRECIOS:
+            v, av = precio(d[k])
+            d[k] = v
+            if av:
+                avisos.append(f"{hoja}, fila {d['fila_origen']}: {av}")
+        elif k in ("no", "agrupado"):
+            continue
+        elif k == "unidades":
+            t = _t(d[k])
+            d[k] = int(float(t)) if re.fullmatch(r"\d+(\.0+)?", t) else t
+        else:
+            d[k] = _t(d[k])
+    d["llamado"] = _es_llamado(d)
+    if d["llamado"]:
+        # En un llamado el texto de la dinámica viene en «Descripción sistema» y los EAN en «Descripción folleto».
+        d["texto_llamado"] = d["desc_sistema"]
+        d["eans"] = [e for e in re.split(r"[\s/;,]+", d["desc_folleto"]) if re.fullmatch(r"\d{6,}", e)]
+    d["extras"] = {k: (_t(v) if isinstance(v, str) else v) for k, v in d["extras"].items()}
+
+
+def agrupar_dinamicas(filas: list[dict]) -> list[list[dict]]:
+    """Cada dinámica = una fila con número + las filas de apoyo que le siguen sin número."""
+    grupos: list[list[dict]] = []
+    for d in filas:
+        if d["no"] or not grupos:
+            grupos.append([d])
+        else:
+            d["agrupado"] = d["agrupado"] or grupos[-1][0]["agrupado"]
+            d["apoyo"] = True
+            grupos[-1].append(d)
+    return grupos
+
+
+def limpiar(ruta: Path) -> dict:
+    """Lee el libro y devuelve las hojas ya filtradas a Jumbo:
+    {hojas: [{nombre, tipo, tipo_detectado, total, jumbo, dinamicas: [[fila, ...], ...]}],
+     descartadas: [{hoja, agrupado, detalle}], avisos: [...], ignoradas: [nombres de hojas sin tabla]}"""
+    try:
+        wb = openpyxl.load_workbook(ruta, data_only=True)
+    except Exception as e:  # archivo dañado, protegido o no es xlsx
+        raise ValueError("No pude abrir el Excel. Guárdalo como .xlsx (Libro de Excel) y vuelve a subirlo.") from e
+    hojas, descartadas, avisos, ignoradas = [], [], [], []
+    for ws in wb.worksheets:
+        if ws.sheet_state != "visible":
+            avisos.append(f"La hoja «{ws.title}» está oculta en el Excel del cliente: no la incluí.")
+            continue
+        leida = leer_hoja(ws)
+        if leida is None:
+            ignoradas.append(ws.title)
+            continue
+        filas = leida["filas"]
+        etiquetas = [d["agrupado"] for d in filas if d["agrupado"]]
+        # Encabezado de la hoja sin ninguna fila útil: se muestra vacía, no se pierde.
+        # Filas de apoyo heredan la marca de la fila anterior antes de filtrar.
+        previa = ""
+        for d in filas:
+            if not d["agrupado"] and not d["no"]:
+                d["agrupado"] = previa
+            previa = d["agrupado"] or previa
+        for d in filas:
+            _normalizar_fila(d, avisos, ws.title)
+        sin_marca = not etiquetas
+        if sin_marca and filas:
+            avisos.append(f"{ws.title}: las filas no dicen de qué marca son; las conservé todas.")
+        jumbo = [d for d in filas if sin_marca or MARCA in norm(d["agrupado"])]
+        for d in filas:
+            if d not in jumbo:
+                descartadas.append({"hoja": ws.title, "agrupado": d["agrupado"],
+                                    "detalle": (d["desc_sistema"] or d["desc_folleto"])[:90]})
+        tipo = detectar_tipo(ws.title, etiquetas)
+        hojas.append({"nombre": ws.title, "tipo": tipo, "tipo_detectado": tipo, "total": len(filas), "jumbo": len(jumbo),
+                      "dinamicas": agrupar_dinamicas(jumbo)})
+    if not hojas:
+        raise ValueError("No encontré ninguna hoja con la tabla del plan (columnas Código, Vigencia, PVP...). ¿Es el archivo correcto?")
+    return {"hojas": hojas, "descartadas": descartadas, "avisos": avisos, "ignoradas": ignoradas}
+
+
+# ---------------------------------------------------------------------------- piezas
+def armar_piezas(hojas: list[dict]) -> list[dict]:
+    """De las hojas limpias a las piezas que se redactan:
+    spot, cuña y digital: una pieza por dinámica; mail: una sola con todas las dinámicas de la hoja;
+    el resto (SMS, WhatsApp, radio digital, otro): una por dinámica, sin copy."""
+    piezas = []
+    for h in hojas:
+        if not h["dinamicas"]:
+            continue
+        if h["tipo"] == "mail":
+            piezas.append({"hoja": h["nombre"], "tipo": "mail", "dinamicas": h["dinamicas"]})
+        else:
+            for g in h["dinamicas"]:
+                piezas.append({"hoja": h["nombre"], "tipo": h["tipo"], "dinamicas": [g]})
+    for i, p in enumerate(piezas):
+        p["orden"] = i
+    return piezas
+
+
+def datos_para_ia(grupo: list[dict]) -> dict:
+    """Lo que la IA necesita saber de una dinámica, en limpio y sin campos vacíos. La IA no ve nada más."""
+    base = grupo[0]
+    out: dict = {}
+    if base["llamado"]:
+        out["tipo_de_dinamica"] = "llamado (varios productos o marcas, el texto base lo escribió el cliente)"
+        out["texto_del_cliente"] = base["texto_llamado"]
+        if base["marca"]:
+            out["marca"] = base["marca"]
+    else:
+        out["tipo_de_dinamica"] = "producto"
+        out["productos"] = [
+            {k: v for k, v in {
+                "nombre_en_folleto": p["desc_folleto"], "nombre_en_sistema": p["desc_sistema"], "marca": p["marca"],
+                "dimensiones": p["dimensiones"], "caracteristicas": p["caracteristicas"],
+            }.items() if v} for p in grupo]
+    for k, rot in (("pvp_regular", "precio_regular"), ("pvp_oferta", "precio_oferta"), ("pvp_tmc", "precio_con_tarjeta_cencosud")):
+        if base[k]:
+            out[rot] = pesos(base[k], apostrofe=False)
+    for k, rot in (("unidades", "unidades_disponibles"), ("garantia", "garantia"), ("obs_agencia", "nota_para_la_agencia")):
+        if base[k] not in ("", None):
+            out[rot] = base[k]
+    if base["vigencia"]:
+        out["vigencia"] = base["vigencia"]
+    return out

@@ -1,0 +1,429 @@
+"""Plan de medios de Jumbo: limpieza del Excel, copys (con IA simulada), edición, wireframes y Excel de entrega.
+Corre con un Excel armado aquí mismo (no usa datos del cliente). Si existe el real en samples/jumbo-plan-medios/, también lo prueba."""
+import io
+import os
+import tempfile
+import time
+from pathlib import Path
+
+TMP = tempfile.mkdtemp()
+os.environ["TARJETA_DATA"] = TMP
+os.environ.pop("OPENAI_API_KEY", None)
+
+import openpyxl  # noqa: E402
+import pytest  # noqa: E402
+from fastapi.testclient import TestClient  # noqa: E402
+from backend.core import plan_excel as X, plan_ia as IA  # noqa: E402
+from backend.main import app  # noqa: E402
+
+H = {"X-PP": "1"}
+CLAVE = "Ogilvy-Prueba-2026x"
+ENC = ["Agrupado", "No.", "Sección", "Código EAN/SAP", "Descripción EAN/SAP Sistema", "Descripción Folleto", "Logo Marca",
+       "Dimensiones del producto (Alto, Acho, Profundidad) (und) / Bullets", "Observaciones/ Caracteristicas (% Dcto)",
+       "Observaciones para agencia", "Foto", "Unid\nDisp.", "Vigencia", "PVP Regular", "PVP OFERTA", "PVP TMC", "Garantía"]
+
+
+def _libro() -> bytes:
+    """Un plan como el del cliente: rótulos Agrupado/No. cruzados, filas de Metro, precios en miles y como texto."""
+    wb = openpyxl.Workbook()
+
+    def hoja(nombre, titulo, filas):
+        ws = wb.create_sheet(nombre)
+        ws["F2"] = titulo
+        for j, t in enumerate(ENC, 2):
+            ws.cell(row=7, column=j, value=t)
+        for i, f in enumerate(filas, 8):
+            for j, v in enumerate(f, 2):
+                ws.cell(row=i, column=j, value=v)
+    wb.remove(wb.active)
+    hoja("Comercial", "Comercial Metro | Jumbo", [
+        [1, "Spot Jumbo", 40, "LLAMADO", "¡En Jumbo, renueva tu hogar con descuentos! Del 08 al 14 de octubre, hasta 60% con TMC.", None, "MULTIMARCA", None, None, None, "ADJUNTA", 200, "08 AL 14 DE OCTUBRE", None, None, None, "1 AÑO"],
+        [2, "Spot Jumbo", 42, "7709562439206", "Smart Tv QLED 4K 43 CAIXUN + BARRA AWEI", "Smart Tv FHD 43\" + Barra", "CAIXUN", "43\" 110 CM", "Ref tv: C43", None, "ADJUNTA", 300, "08 AL 14 DE OCTUBRE", "$ 2.099.900", 849.9, 779.9, "2 AÑOS"],
+        [None, None, None, "6954284026741", "Barra de sonido AWEI KA51", None, "AWEI", "NO TIENE MEDIDAS", None, None, None, None, None, None, None, None, None],
+        [1, "Tv Metro", 40, "7704353458428", "Nevera HACEB 404lt", "Nevera No Frost", "HACEB", None, None, None, "ADJUNTA", 200, "08 AL 14 DE OCTUBRE", 2878900, 1789900, 1609900, "1 AÑO"],
+    ])
+    hoja("Cuña", "Cuña Metro | Jumbo", [
+        [1, "Cuña Jumbo", 40, "LLAMADO", "¡En Jumbo, renueva tu hogar! Del 08 al 14 de octubre, hasta el 40% de descuento con TMC.", None, "MULTIMARCA", None, None, None, "ADJUNTA", 200, "08 AL 14 DE OCTUBRE", None, None, None, "1 AÑO"],
+        [1, "Cuña Metro", 41, "53891178594", "Cafetera OSTER", "Cafetera", "OSTER", None, None, None, "ADJUNTA", 250, "08 AL 14 DE OCTUBRE", 119900, 95900, 69900, "2 AÑOS"],
+    ])
+    hoja("Digital", "Digital Metro | Jumbo", [
+        [1, "Digital Jumbo", 40, "8806096525166", "Lavadora LG 23kg", "Lavadora Carga Superior", "LG", "65,1 x 106 x 68 cm", "Capacidad:23kg//Ref:wt23egtx6", "PRECIO SOLO VALIDO EN TIENDAS", "ADJUNTA", 90, "08 AL 14 DE OCTUBRE", 4459900, 2199899.9999999995, 1979900, "1 AÑO"],
+        [1, "Digital Metro", 42, "8806097978374", "Smart TV 70 SAMSUNG", "Smart Tv 70", "SAMSUNG", "70\"", None, None, "ADJUNTA", 300, "08 AL 14 DE OCTUBRE", "$ 4.499.900", "$ 2.399.900", "$ 2.249.900", "1 AÑO"],
+    ])
+    hoja("Mail FDS", "Mail Metro | Jumbo", [
+        [1, "Mail Jumbo", 40, "757638435765", "Nevecon MABE 480 lt", "Nevecon Side by Side", "MABE", "91 x 177 x 58 cm", "Capacidad:480 lt", None, "ADJUNTA", 90, "08 AL 14 DE OCTUBRE", 4402900, 2469900, 2199900, "1 AÑO"],
+        [2, "Mail Jumbo", 41, "LLAMADO", "¡RENUEVA TU HOGAR! Hasta 50% de descuento pagando con TMC y 40% con cualquier medio de pago.", "50875820029/6936718340487", None, None, None, "PONER TARIMAS Y UN FONDO LLAMATIVO", "ADJUNTA", 250, "08 AL 14 DE OCTUBRE", None, None, None, "1 AÑO"],
+        [1, "Mail Metro", 40, "7704712714813", "Nevera MABE 313", "Nevera", "MABE", None, None, None, "ADJUNTA", 200, "08 AL 14 DE OCTUBRE", 2621900, 1669900, 1479900, "1 AÑO"],
+    ])
+    hoja("SMS", "SMS Jumbo", [[1, "SMS Metro", 42, "8806096903704", "Smart TV 55 LG", "Smart Tv 55", "LG", "55\"", None, None, "ADJUNTA", 300, "08 AL 12 DE OCTUBRE", 3699900, 1899900, 1699900, "1 AÑO"]])
+    hoja("Whatssapp", "Whatsapp Jumbo/Metro", [[1, "Whatsapp Metro"] + [None] * 15])
+    wb.create_sheet("Notas").append(["esto no es una hoja del plan"])
+    b = io.BytesIO()
+    wb.save(b)
+    return b.getvalue()
+
+
+# ----------------------------------------------------------------------------- limpieza (sin servidor)
+def test_limpieza(tmp_path):
+    f = tmp_path / "plan.xlsx"
+    f.write_bytes(_libro())
+    r = X.limpiar(f)
+    por = {h["nombre"]: h for h in r["hojas"]}
+    assert {n: (h["tipo"], h["jumbo"], len(h["dinamicas"])) for n, h in por.items()} == {
+        "Comercial": ("spot", 3, 2), "Cuña": ("cuna", 1, 1), "Digital": ("digital", 1, 1), "Mail FDS": ("mail", 2, 2),
+        "SMS": ("sms", 0, 0), "Whatssapp": ("whatsapp", 0, 0)}
+    assert r["ignoradas"] == ["Notas"]
+    # la barra de sonido se pega a la dinámica del TV
+    tv = por["Comercial"]["dinamicas"][1]
+    assert [d["codigo"] for d in tv] == ["7709562439206", "6954284026741"] and tv[1].get("apoyo")
+    # precios: en miles, con signo y con decimales flotantes
+    assert (tv[0]["pvp_regular"], tv[0]["pvp_oferta"], tv[0]["pvp_tmc"]) == (2099900, 849900, 779900)
+    assert por["Digital"]["dinamicas"][0][0]["pvp_oferta"] == 2199900
+    assert any("849.9" in a for a in r["avisos"])
+    # rótulos cruzados: el número queda en No. y la etiqueta en Agrupado
+    assert tv[0]["no"] == "2" and tv[0]["agrupado"] == "Spot Jumbo"
+    # llamado: el texto está en la descripción de sistema y los EAN en la de folleto
+    ll = por["Mail FDS"]["dinamicas"][1][0]
+    assert ll["llamado"] and ll["texto_llamado"].startswith("¡RENUEVA") and ll["eans"] == ["50875820029", "6936718340487"]
+    assert len(r["descartadas"]) == 5 and all("jumbo" not in d["agrupado"].lower() for d in r["descartadas"])
+
+
+def test_formatos():
+    assert X.pesos(2099900) == "$2'099.900" and X.pesos(779900) == "$779.900" and X.pesos(1039900) == "$1'039.900"
+    assert X.pesos(779900, apostrofe=False) == "$779.900" and X.pesos(2099900, apostrofe=False) == "$2.099.900"
+    assert X.vigencia_corta("08 AL 14 DE OCTUBRE ") == "del 8 al 14 de octubre"
+    assert X.vigencia_franja("08 AL 14 DE OCTUBRE") == "VÁLIDO DEL 08 AL 14 DE OCTUBRE"
+    assert X.precio("$ 2.099.900")[0] == 2099900 and X.precio(2199899.9999999995)[0] == 2199900 and X.precio("")[0] is None
+    assert X.detectar_tipo("Mail FDS") == "mail" and X.detectar_tipo("Radio Digital") == "radio_digital" and X.detectar_tipo("Whatssapp") == "whatsapp"
+    assert X.detectar_tipo("Hoja1", ["Cuña Jumbo"]) == "cuna" and X.detectar_tipo("Hoja1") == "otro"
+
+
+def test_bomba_zip_y_archivos_raros(admin):
+    import zipfile
+    c = _usuario(admin, "plan7", {"jumbo": ["plan_medios"]})
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("xl/relleno.bin", b"\0" * (210 * 1024 * 1024))     # pesa unos KB comprimido y 210 MB descomprimido
+    assert len(buf.getvalue()) < 2 * 1024 * 1024
+    r = c.post("/api/plan", files={"archivo": ("bomba.xlsx", buf.getvalue(), "application/octet-stream")}, headers=H)
+    assert r.status_code == 422 and "demasiado grande por dentro" in r.json()["detail"]
+    r = c.post("/api/plan", files={"archivo": ("falso.xlsx", b"PK\x03\x04 esto no es un zip", "application/octet-stream")}, headers=H)
+    assert r.status_code == 422
+
+
+def test_no_es_excel():
+    with pytest.raises(ValueError):
+        X.limpiar(Path(__file__))
+
+
+def test_validacion_de_cifras():
+    din = [[{"codigo": "x", "pvp_tmc": 779900, "vigencia": "08 AL 14 DE OCTUBRE", "unidades": 300, "extras": {}}]]
+    ok = {"locucion": "¡En Jumbo! Del 8 al 14 de octubre, TV a $779.900. ¡Te esperamos!"}
+    assert IA.validar("spot", ok, din, {}) == []
+    mal = {"locucion": "¡En Jumbo! Hasta 70% de descuento, TV a $699.900."}
+    av = IA.validar("spot", mal, din, {})
+    assert any("70" in a for a in av) and any("699900" in a for a in av)
+    largo = {"locucion": " ".join(["palabra"] * 60)}
+    assert any("palabras" in a for a in IA.validar("spot", largo, din, {"duracion_spot": 10}))
+
+
+# ----------------------------------------------------------------------------- servidor
+def entrar(usuario, clave, nueva=None):
+    c = TestClient(app)
+    r = c.post("/api/login", json={"usuario": usuario, "clave": clave}, headers=H)
+    assert r.status_code == 200, r.text
+    c.headers["Authorization"] = "Bearer " + r.json()["token"]
+    if r.json()["debe_cambiar"]:
+        rc = c.post("/api/cambiar-clave", json={"actual": clave, "nueva": nueva or CLAVE}, headers=H)
+        assert rc.status_code == 200
+        c.headers["Authorization"] = "Bearer " + rc.json()["token"]
+    return c
+
+
+@pytest.fixture(scope="module")
+def admin():
+    with TestClient(app):
+        pass
+    tmp = next(l.split(":", 1)[1].strip() for l in (Path(TMP) / "ADMIN-INICIAL.txt").read_text().splitlines() if l.startswith("Contraseña"))
+    return entrar("admin", tmp)
+
+
+def _usuario(admin, nombre, acceso):
+    r = admin.post("/api/usuarios", json={"usuario": nombre, "nombre": nombre.title(), "clave": "Temporal-2026a", "acceso": acceso}, headers=H)
+    assert r.status_code == 200, r.text
+    return entrar(nombre, "Temporal-2026a")
+
+
+def _esperar(c, pid, hasta=("listo", "error"), seg_max=30):
+    t0 = time.time()
+    while time.time() - t0 < seg_max:
+        e = c.get(f"/api/plan/{pid}/estado").json()
+        if e["estado"] in hasta:
+            return e
+        time.sleep(0.2)
+    raise AssertionError("se quedó generando")
+
+
+def test_jumbo_trae_el_modulo(admin):
+    jumbo = next(c for c in admin.get("/api/clientes").json() if c["slug"] == "jumbo")
+    assert "plan_medios" in jumbo["modulos"]
+
+
+def test_permisos(admin):
+    sin = _usuario(admin, "sinplan", {"tarjeta": ["generar"]})
+    assert sin.get("/api/plan").status_code == 403
+    assert sin.post("/api/plan", files={"archivo": ("a.xlsx", b"PK\x03\x04", "application/octet-stream")}, headers=H).status_code == 403
+    con = _usuario(admin, "conplan", {"jumbo": ["plan_medios"]})
+    assert con.get("/api/plan").status_code == 200
+    assert con.get("/api/ia").status_code == 403                       # la configuración de la IA es solo de administración
+    assert con.put("/api/ia", json={"clave": "x" * 30}, headers=H).status_code == 403
+
+
+def test_flujo_completo_sin_llave(admin):
+    c = _usuario(admin, "plan1", {"jumbo": ["plan_medios"]})
+    # archivos que no son Excel
+    assert c.post("/api/plan", files={"archivo": ("a.xlsx", b"hola", "application/octet-stream")}, headers=H).status_code == 422
+    r = c.post("/api/plan", files={"archivo": ("Medios electro 08 Octubre.xlsx", _libro(), "application/octet-stream")}, headers=H)
+    assert r.status_code == 200, r.text
+    d = r.json()
+    pid = d["id"]
+    assert d["estado"] == "limpio" and d["descartadas"] == 5
+    assert [(p["tipo"], p["con_copy"]) for p in d["piezas"]] == [("spot", True), ("spot", True), ("cuna", True), ("digital", True), ("mail", True)]
+    # sin llave el copy es de muestra, y se dice
+    assert c.post(f"/api/plan/{pid}/generar", json={}, headers=H).status_code == 200
+    e = _esperar(c, pid)
+    assert e["estado"] == "listo", e
+    d = c.get(f"/api/plan/{pid}").json()
+    assert all(p["estado"] == "listo" and p["origen"] == "muestra" for p in d["piezas"])
+    spot = d["piezas"][1]
+    assert "$779.900" in spot["copy"]["locucion"]
+    digital = next(p for p in d["piezas"] if p["tipo"] == "digital")
+    mail = next(p for p in d["piezas"] if p["tipo"] == "mail")
+    assert digital["wireframe"] and mail["wireframe"] and not spot["wireframe"]
+    assert digital["copy"]["ci_url"] == ""                              # "precio solo válido en tiendas": sin botón a la web
+    assert {"b1_titular", "b2_texto"} <= set(mail["copy"])
+    # wireframes
+    for p in (digital, mail):
+        w = c.get(f"/api/plan/{pid}/piezas/{p['id']}/wireframe.png?v={p['version']}")
+        assert w.status_code == 200 and w.headers["content-type"] == "image/png" and w.content[:8] == b"\x89PNG\r\n\x1a\n"
+    assert c.get(f"/api/plan/{pid}/piezas/{spot['id']}/wireframe.png").status_code == 404
+    # edición: queda como editado y avisa de una cifra que no está en el Excel
+    r = c.put(f"/api/plan/{pid}/piezas/{spot['id']}", json={"campos": {"locucion": "¡En Jumbo! Hasta 70% de descuento. ¡Te esperamos!"}}, headers=H)
+    assert r.status_code == 200 and r.json()["origen"] == "editado" and any("70" in a for a in r.json()["avisos"])
+    assert c.put(f"/api/plan/{pid}/piezas/{spot['id']}", json={"campos": {"no_existe": "x"}}, headers=H).status_code == 422
+    # regenerar sin llave devuelve muestra y quita lo editado
+    r = c.post(f"/api/plan/{pid}/piezas/{spot['id']}/regenerar", json={"indicacion": "más corto"}, headers=H)
+    assert r.status_code == 200 and r.json()["origen"] == "muestra"
+    # tipo de hoja: se puede cambiar antes de generar; después no
+    assert c.put(f"/api/plan/{pid}/hojas", json={"hoja": "Digital", "tipo": "mail"}, headers=H).status_code == 409
+    # Excel de entrega
+    assert c.get(f"/api/plan/{pid}/excel").status_code == 404
+    assert c.post(f"/api/plan/{pid}/exportar", headers=H).status_code == 200
+    x = c.get(f"/api/plan/{pid}/excel")
+    assert x.status_code == 200 and "Plan%20Jumbo" in x.headers["content-disposition"].replace(" ", "%20")
+    wb = openpyxl.load_workbook(io.BytesIO(x.content))
+    assert wb.sheetnames == ["Plan Jumbo", "Textos del mail", "Limpieza"]
+    ws = wb["Plan Jumbo"]
+    enc = [c_.value for c_ in ws[1]]
+    assert enc[0] == "Hoja" and enc[-3:] == ["Propuesta copy", "Origen del copy", "Wireframe"] and "PVP TMC" in enc
+    hojas = [ws.cell(row=r_, column=1).value for r_ in range(2, ws.max_row + 1)]
+    assert set(hojas) == {"Comercial", "Cuña", "Digital", "Mail FDS"}       # SMS, WhatsApp: sin filas de Jumbo
+    assert len(ws._images) == 2                                             # una imagen digital y una de mail
+    assert not any("metro" in str(ws.cell(row=r_, column=3).value or "").lower() for r_ in range(2, ws.max_row + 1))
+    # el mail: una sola imagen anclada a su primera fila y unida sobre las filas del mail
+    assert any(str(m).startswith(f"{openpyxl.utils.get_column_letter(len(enc))}") for m in ws.merged_cells.ranges)
+
+
+def test_tipo_de_hoja_se_corrige_antes_de_generar(admin):
+    c = _usuario(admin, "plan2", {"jumbo": ["plan_medios"]})
+    pid = c.post("/api/plan", files={"archivo": ("p.xlsx", _libro(), "application/octet-stream")}, headers=H).json()["id"]
+    r = c.put(f"/api/plan/{pid}/hojas", json={"hoja": "SMS", "tipo": "digital"}, headers=H)
+    assert r.status_code == 200
+    assert [p["tipo"] for p in r.json()["piezas"]].count("digital") == 1        # SMS no tiene filas de Jumbo: sigue sin piezas
+    r = c.put(f"/api/plan/{pid}/hojas", json={"hoja": "Cuña", "tipo": "otro"}, headers=H)
+    assert any(p["tipo"] == "otro" and not p["con_copy"] for p in r.json()["piezas"])
+    assert c.put(f"/api/plan/{pid}/hojas", json={"hoja": "Cuña", "tipo": "inventado"}, headers=H).status_code == 422
+    assert c.put(f"/api/plan/{pid}/opciones", json={"duracion_spot": 15, "duracion_cuna": 30}, headers=H).status_code == 200
+    assert c.put(f"/api/plan/{pid}/opciones", json={"duracion_spot": 1, "duracion_cuna": 30}, headers=H).status_code == 422
+    assert c.get(f"/api/plan/{pid}").json()["opciones"] == {"duracion_spot": 15, "duracion_cuna": 30}
+
+
+# ----------------------------------------------------------------------------- IA simulada
+def test_llave_nunca_vuelve_a_la_pantalla(admin):
+    r = admin.put("/api/ia", json={"clave": "sk-proj-" + "a" * 40, "modelo": "gpt-4.1"}, headers=H)
+    assert r.status_code == 200 and r.json()["configurada"] and r.json()["final"] == "…" + "a" * 4
+    assert "sk-proj" not in admin.get("/api/ia").text and "sk-proj" not in admin.get("/api/configuracion").text
+    assert admin.put("/api/ia", json={"clave": "con espacios y raro"}, headers=H).status_code == 422
+    assert admin.put("/api/ia", json={"modelo": "mi modelo!"}, headers=H).status_code == 422
+    log = admin.get("/api/auditoria").text
+    assert "sk-proj" not in log
+
+
+def test_con_llave_usa_el_modelo_y_valida(admin, monkeypatch):
+    admin.put("/api/ia", json={"clave": "sk-test-" + "b" * 40}, headers=H)
+    llamadas = []
+
+    def falso(ruta, cuerpo, k, timeout=90, metodo="POST"):
+        llamadas.append((ruta, cuerpo, k))
+        props = cuerpo["response_format"]["json_schema"]["schema"]["properties"]
+        import json as j
+        texto = {c: "" for c in props}
+        if "locucion" in props:
+            texto["locucion"] = "¡En Jumbo! Hasta el 14 de octubre, TV a $779.900. ¡Te esperamos!"
+        else:
+            texto.update(ap_titular="¡Renueva tu hogar!", pr_titular="Lavadora LG", ci_texto="Visítanos", asunto="Ahorra en grande", hero_titular="Ahorra", cta="¡Visítanos!") \
+                if "ap_titular" in props or "asunto" in props else None
+            if "b1_texto" in props:
+                texto["b2_titular"] = "Hasta 99% de descuento"                  # cifra inventada: debe avisar
+        return {"choices": [{"message": {"content": j.dumps(texto)}}]}
+    monkeypatch.setattr(IA, "_post", falso)
+    c = _usuario(admin, "plan3", {"jumbo": ["plan_medios"]})
+    pid = c.post("/api/plan", files={"archivo": ("p.xlsx", _libro(), "application/octet-stream")}, headers=H).json()["id"]
+    c.post(f"/api/plan/{pid}/generar", json={}, headers=H)
+    assert _esperar(c, pid)["estado"] == "listo"
+    d = c.get(f"/api/plan/{pid}").json()
+    assert all(p["origen"] == "ia" for p in d["piezas"])
+    assert all(k.startswith("sk-test-") for _, _, k in llamadas) and all(c_["model"] == "gpt-4.1" for _, c_, _ in llamadas)
+    # el prompt lleva los datos de la fila y la referencia, nunca filas de Metro
+    prompts = " ".join(c_["messages"][1]["content"] for _, c_, _ in llamadas)
+    assert "779.900" in prompts and "Nevera HACEB" not in prompts and "OSTER" not in prompts
+    mail = next(p for p in d["piezas"] if p["tipo"] == "mail")
+    assert any("99" in a for a in mail["avisos"])
+    # un error de la IA se le explica a la persona
+    def roto(*a, **k):
+        raise IA.ErrorIA("OpenAI no aceptó la llave.")
+    monkeypatch.setattr(IA, "_post", roto)
+    z = d["piezas"][0]["id"]
+    r = c.post(f"/api/plan/{pid}/piezas/{z}/regenerar", json={}, headers=H)
+    assert r.status_code == 502 and "llave" in r.json()["detail"]
+    # un intento fallido no esconde el copy que ya había
+    d2 = c.get(f"/api/plan/{pid}").json()["piezas"][0]
+    assert d2["estado"] == "listo" and d2["copy"] and d2["origen"] == "ia"
+    admin.put("/api/ia", json={"clave": ""}, headers=H)
+
+
+def test_reinicio_en_medio_de_la_redaccion(admin):
+    from backend.core import plan_servicio
+    from backend.db.conexion import db
+    c = _usuario(admin, "plan4", {"jumbo": ["plan_medios"]})
+    pid = c.post("/api/plan", files={"archivo": ("p.xlsx", _libro(), "application/octet-stream")}, headers=H).json()["id"]
+    with db() as k:
+        k.execute("UPDATE plan SET estado='generando' WHERE id=?", (pid,))   # el servidor murió con el plan a medias
+    with db() as k:
+        plan_servicio.al_arrancar(k)
+    e = c.get(f"/api/plan/{pid}/estado").json()
+    assert e["estado"] == "error" and "reinici" in e["mensaje"]
+    assert c.post(f"/api/plan/{pid}/generar", json={}, headers=H).status_code == 200      # se puede reintentar
+    assert _esperar(c, pid)["estado"] == "listo"
+
+
+def test_wireframes_con_textos_enormes():
+    from backend.core import plan_wire as W
+    din = [[{"llamado": False, "desc_folleto": "N" * 300, "desc_sistema": "", "marca": "M" * 80, "pvp_regular": 4459900, "pvp_oferta": 2199900, "pvp_tmc": 1979900,
+             "unidades": "<img src=x onerror=1>", "garantia": "1 AÑO", "vigencia": "08 AL 14 DE OCTUBRE", "seccion": "40", "foto": "ADJUNTA",
+             "caracteristicas": "//".join(["Característica muy larga " * 6] * 10), "dimensiones": "1 x 2", "obs_agencia": "NOTA " * 80, "no": "1", "agrupado": "x", "extras": {}}]]
+    gigante = "palabra " * 120
+    c = {"ap_titular": gigante, "ap_apoyo": gigante, "pr_titular": gigante, "pr_oferta": gigante, "pr_detalle": gigante, "pr_nota": gigante,
+         "ci_texto": gigante, "ci_url": "u" * 300, "asunto": gigante, "preheader": gigante, "hero_titular": gigante, "hero_apoyo": gigante, "cta": gigante,
+         "b1_titular": gigante, "b1_texto": gigante}
+    assert W.digital_png(c, din[0], "T" * 400)[:4] == b"\x89PNG"
+    assert W.mail_png(c, din, "T" * 400)[:4] == b"\x89PNG"
+
+
+def test_word_del_spot(admin):
+    import re
+    import zipfile
+    import xml.etree.ElementTree as ET
+    c = _usuario(admin, "plan5", {"jumbo": ["plan_medios"]})
+    pid = c.post("/api/plan", files={"archivo": ("p.xlsx", _libro(), "application/octet-stream")}, headers=H).json()["id"]
+    assert c.put(f"/api/plan/{pid}/opciones", json={"duracion_spot": 10, "duracion_cuna": 20}, headers=H).status_code == 200
+    d = c.get(f"/api/plan/{pid}").json()
+    spot = d["piezas"][1]
+    assert c.get(f"/api/plan/{pid}/piezas/{spot['id']}/word").status_code == 422          # todavía sin locución
+    c.post(f"/api/plan/{pid}/generar", json={}, headers=H)
+    assert _esperar(c, pid)["estado"] == "listo"
+    c.put(f"/api/plan/{pid}/piezas/{spot['id']}", json={"campos": {"locucion": "¡Aniversario <Jumbo>! Hasta el 14 de octubre, TV a $779.900.\n¡Te esperamos!"}}, headers=H)
+    r = c.get(f"/api/plan/{pid}/piezas/{spot['id']}/word")
+    assert r.status_code == 200 and "wordprocessingml" in r.headers["content-type"] and "Spot%20Jumbo" in r.headers["content-disposition"]
+    z = zipfile.ZipFile(io.BytesIO(r.content))
+    assert {"[Content_Types].xml", "_rels/.rels", "word/document.xml", "word/styles.xml"} <= set(z.namelist())
+    for n in z.namelist():
+        ET.fromstring(z.read(n))                                  # todo el XML es válido, también con «<» en el texto
+    texto = re.sub(r"<[^>]+>", "|", z.read("word/document.xml").decode())
+    for esperado in ("CLIENTE:", "CENCOSUD", "MARCA:", "JUMBO", "MEDIO:", "SPOT TV", "REF.:", "DURACIÓN:", "10 SEG", "FECHA:", "LOCUCIÓN",
+                     "¡Aniversario <Jumbo>! Hasta el 14 de octubre, TV a $779.900.", "¡Te esperamos!", "08 AL 14 DE OCTUBRE", "300 unidades"):
+        assert esperado.replace("<", "&lt;").replace(">", "&gt;") in texto, esperado
+    # la cuña lleva su propio medio y duración; digital y mail no tienen Word
+    cuna = next(p for p in d["piezas"] if p["tipo"] == "cuna")
+    rc = c.get(f"/api/plan/{pid}/piezas/{cuna['id']}/word")
+    assert rc.status_code == 200 and b"CU\xc3\x91A RADIO" in zipfile.ZipFile(io.BytesIO(rc.content)).read("word/document.xml") and b"20 SEG" in zipfile.ZipFile(io.BytesIO(rc.content)).read("word/document.xml")
+    mail = next(p for p in d["piezas"] if p["tipo"] == "mail")
+    assert c.get(f"/api/plan/{pid}/piezas/{mail['id']}/word").status_code == 404
+    sin = _usuario(admin, "sinplan5", {"tarjeta": ["generar"]})
+    assert sin.get(f"/api/plan/{pid}/piezas/{spot['id']}/word").status_code == 403
+
+
+def test_backup_de_los_excel(admin):
+    from backend import config
+    from backend.core import plan_servicio
+    from backend.db.conexion import db
+    c = _usuario(admin, "plan6", {"jumbo": ["plan_medios"]})
+    nuevo = c.post("/api/plan", files={"archivo": ("reciente.xlsx", _libro(), "application/octet-stream")}, headers=H).json()["id"]
+    viejo = c.post("/api/plan", files={"archivo": ("Medios viejo.xlsx", _libro(), "application/octet-stream")}, headers=H).json()["id"]
+    colgado = c.post("/api/plan", files={"archivo": ("colgado.xlsx", _libro(), "application/octet-stream")}, headers=H).json()["id"]
+    c.post(f"/api/plan/{viejo}/generar", json={}, headers=H)
+    assert _esperar(c, viejo)["estado"] == "listo"
+    assert c.post(f"/api/plan/{viejo}/exportar", headers=H).status_code == 200
+    salida = config.EXPORTS / f"plan-{viejo}.xlsx"
+    origen = next((config.UPLOADS / "plan").glob("*Medios viejo.xlsx"))
+    assert salida.exists() and origen.exists()
+    # volver a armar reemplaza el archivo, no acumula copias
+    assert c.post(f"/api/plan/{viejo}/exportar", headers=H).status_code == 200
+    assert len(list(config.EXPORTS.glob(f"plan-{viejo}*.xlsx"))) == 1
+    hace_40 = time.time() - 40 * 86400
+    with db() as k:
+        k.execute("UPDATE plan SET creado_en=? WHERE id IN (?,?)", (hace_40, viejo, colgado))
+        k.execute("UPDATE plan SET estado='generando' WHERE id=?", (colgado,))      # a este no se le toca nada mientras se redacta
+    # permisos y ajuste
+    assert c.get("/api/plan-backup").status_code == 403 and c.post("/api/plan-backup/ejecutar", headers=H).status_code == 403
+    assert admin.get("/api/plan-backup").json()["dias"] == 30 and admin.get("/api/plan-backup").json()["pendientes"] == 1
+    assert admin.put("/api/plan-backup", json={"dias": -1}, headers=H).status_code == 422
+    assert admin.put("/api/plan-backup", json={"dias": 0}, headers=H).status_code == 200
+    assert admin.post("/api/plan-backup/ejecutar", headers=H).status_code == 422            # apagado
+    assert plan_servicio.mover_a_backup(0) == {"planes": 0, "archivos": 0}
+    assert admin.put("/api/plan-backup", json={"dias": 30}, headers=H).status_code == 200
+    r = admin.post("/api/plan-backup/ejecutar", headers=H)
+    assert r.status_code == 200 and r.json()["planes"] == 1 and r.json()["archivos"] == 2 and r.json()["pendientes"] == 0
+    # los archivos se movieron (no se borraron) y el plan nuevo no se tocó
+    assert not salida.exists() and not origen.exists()
+    carpeta = config.DATA / "backup" / "plan" / time.strftime("%Y-%m", time.localtime(hace_40)) / f"plan-{viejo}"
+    assert sorted(f.name.split("-", 1)[-1] if f.name[0].isdigit() else f.name for f in carpeta.iterdir()) == sorted(["Medios viejo.xlsx", f"plan-{viejo}.xlsx"])
+    assert (config.UPLOADS / "plan").exists() and any((config.UPLOADS / "plan").glob("*reciente.xlsx"))
+    d = c.get(f"/api/plan/{viejo}").json()
+    assert d["archivado_en"] and not d["archivo_export"] and c.get(f"/api/plan/{nuevo}").json()["archivado_en"] is None
+    assert c.get(f"/api/plan/{colgado}").json()["archivado_en"] is None
+    # el plan archivado sigue funcionando: se explica por qué no hay Excel y se puede volver a armar
+    x = c.get(f"/api/plan/{viejo}/excel")
+    assert x.status_code == 404 and "backup" in x.json()["detail"]
+    assert c.post(f"/api/plan/{viejo}/exportar", headers=H).status_code == 200
+    assert c.get(f"/api/plan/{viejo}/excel").status_code == 200 and salida.exists()
+    # el Excel rearmado de un plan ya archivado vuelve a ser pendiente y se mueve sin pisar el anterior; el original no se toca otra vez
+    assert admin.get("/api/plan-backup").json()["pendientes"] == 1
+    assert plan_servicio.mover_a_backup(30) == {"planes": 1, "archivos": 1}
+    assert len(list(carpeta.iterdir())) == 3 and not salida.exists()
+    # y repetirlo no mueve nada más
+    assert plan_servicio.mover_a_backup(30) == {"planes": 0, "archivos": 0}
+    assert admin.get("/api/plan-backup").json()["archivados"] == 1
+
+
+# ----------------------------------------------------------------------------- con el archivo real, si está
+REAL = Path(__file__).resolve().parent.parent / "samples" / "jumbo-plan-medios" / "Medios electro 08 Octubre.xlsx"
+
+
+@pytest.mark.skipif(not REAL.exists(), reason="no está el Excel real del cliente en samples/")
+def test_excel_real():
+    r = X.limpiar(REAL)
+    por = {h["nombre"]: (h["jumbo"], len(h["dinamicas"])) for h in r["hojas"]}
+    assert por == {"Comercial": (3, 2), "Cuña": (1, 1), "Digital": (2, 2), "Mail FDS": (5, 5), "SMS": (0, 0)}
+    assert len(r["descartadas"]) == 13
+    assert any("Whatssapp" in a and "oculta" in a for a in r["avisos"]) and any("Radio Digital" in a for a in r["avisos"])

@@ -1,0 +1,475 @@
+"""Wireframes en grises: la guía de armado con los copys ya puestos. No es diseño: marca dónde va cada cosa.
+
+  digital_png  -> 3 pantallas verticales 9:16 (apertura, producto y oferta, cierre) lado a lado.
+  mail_png     -> el mail completo en una sola imagen larga, con notas de armado a la izquierda.
+
+Se dibuja con Pillow a doble resolución para que se vea nítido en pantalla y en el Excel. Los precios, la vigencia,
+las unidades y la garantía salen del Excel del cliente; los textos de gancho salen del copy (IA o editado a mano)."""
+from __future__ import annotations
+import io
+import re
+from functools import lru_cache
+from pathlib import Path
+
+from PIL import Image, ImageDraw, ImageFont
+
+from . import plan_excel as X
+
+S = 2  # factor de resolución
+FUENTE = Path(__file__).resolve().parent.parent / "assets" / "Inter-latin.ttf"
+
+C = dict(
+    pagina="#EEF0F3", blanco="#FFFFFF", panel="#E4E7EB", caja="#D3D7DD", linea="#9097A2", trazo="#B9BEC7",
+    texto="#20242A", suave="#656C77", oscuro="#383D45", claro="#F7F8FA",
+)
+
+
+@lru_cache(maxsize=64)
+def _fuente(px: int, peso: int):
+    f = ImageFont.truetype(str(FUENTE), px)
+    try:
+        f.set_variation_by_axes([peso])
+    except Exception:  # FreeType sin variaciones: queda el peso normal
+        pass
+    return f
+
+
+class Lienzo:
+    """Dibuja en coordenadas lógicas; internamente todo se multiplica por S."""
+
+    def __init__(self, w: int, h: int, fondo: str = C["pagina"]):
+        self.w, self.h = w, h
+        self.im = Image.new("RGB", (w * S, h * S), fondo)
+        self.d = ImageDraw.Draw(self.im)
+
+    # --- formas
+    def rect(self, x, y, w, h, fill=None, line=None, r=0, ancho=1, esquinas=None):
+        box = [x * S, y * S, (x + w) * S - 1, (y + h) * S - 1]
+        kw = dict(fill=fill, outline=line, width=int(ancho * S) if line else 0)
+        if r:
+            if esquinas:
+                kw["corners"] = esquinas  # (arriba-izq, arriba-der, abajo-der, abajo-izq)
+            self.d.rounded_rectangle(box, radius=r * S, **kw)
+        else:
+            self.d.rectangle(box, **kw)
+
+    def circulo(self, cx, cy, r, fill=None, line=None, ancho=1):
+        self.d.ellipse([(cx - r) * S, (cy - r) * S, (cx + r) * S, (cy + r) * S], fill=fill, outline=line,
+                       width=int(ancho * S) if line else 0)
+
+    def linea(self, x1, y1, x2, y2, fill=C["trazo"], ancho=1):
+        self.d.line([x1 * S, y1 * S, x2 * S, y2 * S], fill=fill, width=max(1, int(ancho * S)))
+
+    def foto(self, x, y, w, h, etiqueta="", sub="", r=0, fill=C["caja"]):
+        """Marcador de imagen: caja con las dos diagonales, como en cualquier wireframe."""
+        self.rect(x, y, w, h, fill=fill, line=C["linea"], r=r)
+        self.linea(x + 1, y + 1, x + w - 2, y + h - 2, C["trazo"])
+        self.linea(x + w - 2, y + 1, x + 1, y + h - 2, C["trazo"])
+        if etiqueta:
+            tw = self.ancho_texto(etiqueta, 11, 700) + 16
+            self.rect(x + (w - tw) / 2, y + h / 2 - 11, tw, 22 if not sub else 22, fill=C["claro"], r=4)
+            self.texto(x + (w - tw) / 2, y + h / 2 - 7, etiqueta, 11, 700, C["suave"], ancho=tw, align="center")
+
+    # --- texto
+    def ancho_texto(self, t, px, peso):
+        return _fuente(px * S, peso).getlength(t) / S
+
+    def _lineas(self, t, px, peso, ancho):
+        f = _fuente(px * S, peso)
+        out = []
+        for parrafo in str(t).split("\n"):
+            palabras, actual = parrafo.split(), ""
+            if not palabras:
+                out.append("")
+                continue
+            for p in palabras:
+                prueba = (actual + " " + p).strip()
+                if f.getlength(prueba) / S <= ancho or not actual:
+                    actual = prueba
+                else:
+                    out.append(actual)
+                    actual = p
+            out.append(actual)
+        return out
+
+    def alto_texto(self, t, px, peso, ancho, inter=1.28, max_lineas=None):
+        n = len(self._lineas(t, px, peso, ancho)) if t else 0
+        if max_lineas:
+            n = min(n, max_lineas)
+        return n * px * inter
+
+    def texto(self, x, y, t, px, peso=500, fill=C["texto"], ancho=None, align="left", inter=1.28, max_lineas=None,
+              tachado=False, mayus=False):
+        """Escribe el texto con salto de línea automático. Devuelve el alto usado."""
+        if not t:
+            return 0
+        t = str(t).upper() if mayus else str(t)
+        f = _fuente(px * S, peso)
+        ancho = ancho or self.w - x
+        lineas = self._lineas(t, px, peso, ancho)
+        if max_lineas and len(lineas) > max_lineas:
+            lineas = lineas[:max_lineas]
+            lineas[-1] = lineas[-1].rstrip(" .,;") + "…"
+        yy = y
+        for ln in lineas:
+            tw = f.getlength(ln) / S
+            xx = x if align == "left" else x + (ancho - tw) / 2 if align == "center" else x + ancho - tw
+            self.d.text((xx * S, yy * S), ln, font=f, fill=fill)
+            if tachado and ln:
+                self.linea(xx, yy + px * 0.62, xx + tw, yy + px * 0.62, fill, 1.2)
+            yy += px * inter
+        return yy - y
+
+    def etiqueta(self, x, y, t, fill=C["oscuro"], color=C["blanco"], px=10, peso=700, r=4):
+        tw = self.ancho_texto(t, px, peso) + 12
+        self.rect(x, y, tw, px + 9, fill=fill, r=r)
+        self.texto(x + 6, y + 4, t, px, peso, color)
+        return tw
+
+    def png(self, recorte_alto: int | None = None) -> bytes:
+        im = self.im if recorte_alto is None else self.im.crop((0, 0, self.w * S, min(self.h, recorte_alto) * S))
+        buf = io.BytesIO()
+        im.save(buf, "PNG", optimize=True)
+        return buf.getvalue()
+
+
+# ---------------------------------------------------------------------------- utilidades de datos
+def _bullets(grupo: list[dict], limite=6) -> list[str]:
+    out = []
+    for i, p in enumerate(grupo):
+        for trozo in re.split(r"//|\n", p.get("caracteristicas", "") or ""):
+            t = trozo.strip(" •-\t")
+            if t:
+                out.append(t)
+        dim = (p.get("dimensiones") or "").strip()
+        if dim and not re.search(r"no tiene", dim, re.I) and (i == 0 or dim not in out):
+            out.append(dim)
+    vistos, res = set(), []
+    for b in out:
+        if b.lower() not in vistos:
+            vistos.add(b.lower())
+            res.append(b)
+    return res[:limite]
+
+
+def _garantia(g: str) -> str:
+    g = (g or "").strip().lower()
+    if not g:
+        return ""
+    g = re.sub(r"\baños\b", "años", g)
+    return g.replace("1 años", "1 año") + " de garantía" if "garant" not in g else g
+
+
+def _unidades(u) -> str:
+    return f"{u} unidades" if str(u).strip() not in ("", "None") else ""
+
+
+def _nombre(grupo: list[dict]) -> str:
+    b = grupo[0]
+    return b["desc_folleto"] or b["desc_sistema"] if not b["llamado"] else (b["texto_llamado"] or "").split("\n")[0]
+
+
+def _solo_tiendas(grupo: list[dict]) -> bool:
+    return any(re.search(r"solo\s+v[aá]lido\s+en\s+tienda", (p.get("obs_agencia") or ""), re.I) for p in grupo)
+
+
+def _nota_diseno(grupo: list[dict]) -> str:
+    """Instrucciones del cliente para la agencia, menos la que ya se muestra como condición del precio."""
+    n = (grupo[0].get("obs_agencia") or "").strip()
+    return "" if re.fullmatch(r"precio\s+solo\s+v[aá]lido\s+en\s+tiendas?\.?", n, re.I) else n
+
+
+# ---------------------------------------------------------------------------- DIGITAL
+FW, FH = 360, 640
+
+
+def _marco(L: Lienzo, x, y, n: int, titulo: str):
+    L.circulo(x + 10, y + 10, 10, fill=C["oscuro"])
+    L.texto(x, y + 3, str(n), 11, 800, C["blanco"], ancho=20, align="center")
+    L.texto(x + 28, y + 2, titulo, 12, 800, C["oscuro"])
+
+
+def _pantalla_apertura(L: Lienzo, x, y, copy: dict, grupo: list[dict]):
+    L.rect(x, y, FW, FH, fill=C["panel"], line=C["linea"], r=14)
+    L.foto(x + 1, y + 1, FW - 2, FH - 2, "FOTO DE AMBIENTACIÓN", r=14)
+    t, a = copy.get("ap_titular", ""), copy.get("ap_apoyo", "")
+    alto = L.alto_texto(t, 27, 800, FW - 80, max_lineas=4) + (L.alto_texto(a, 15, 500, FW - 80, max_lineas=3) + 8 if a else 0)
+    L.rect(x + 22, y + 42, FW - 44, alto + 32, fill=C["blanco"], line=C["linea"], r=12)
+    h = L.texto(x + 40, y + 58, t, 27, 800, C["texto"], ancho=FW - 80, align="center", max_lineas=4)
+    if a:
+        L.texto(x + 40, y + 58 + h + 8, a, 15, 500, C["suave"], ancho=FW - 80, align="center", max_lineas=3)
+    # sello de campaña
+    L.circulo(x + 62, y + FH - 62, 44, fill=C["oscuro"])
+    L.texto(x + 22, y + FH - 82, "SELLO DE\nCAMPAÑA", 10, 800, C["blanco"], ancho=80, align="center", inter=1.3)
+
+
+def _pantalla_producto(L: Lienzo, x, y, copy: dict, grupo: list[dict]):
+    b = grupo[0]
+    L.rect(x, y, FW, FH, fill=C["claro"], line=C["linea"], r=14)
+    cy = y + 22
+    marca = b["marca"] if b["marca"] and "multimarca" not in b["marca"].lower() else ""
+    if marca:
+        L.foto(x + 20, cy, 96, 28, f"LOGO {marca.upper()[:12]}", r=6)
+        cy += 38
+    cy += L.texto(x + 20, cy, copy.get("pr_titular", ""), 28, 800, C["texto"], ancho=FW - 40, align="center", inter=1.12, max_lineas=3) + 8
+    if copy.get("pr_oferta"):
+        h = L.alto_texto(copy["pr_oferta"], 15, 700, FW - 76, max_lineas=2)
+        L.rect(x + 24, cy, FW - 48, h + 18, fill=C["oscuro"], r=10)
+        L.texto(x + 38, cy + 9, copy["pr_oferta"], 15, 700, C["blanco"], ancho=FW - 76, align="center", max_lineas=2)
+        cy += h + 28
+    if b["pvp_oferta"] or b["pvp_tmc"]:
+        # bloque de precios, igual que en las piezas de Jumbo: precio ahora, precio regular y precio con tarjeta
+        L.rect(x + 20, cy, FW - 40, 98, fill=C["blanco"], line=C["trazo"], r=10)
+        L.texto(x + 32, cy + 10, "Precio ahora", 11, 500, C["suave"])
+        L.texto(x + 32, cy + 24, X.pesos(b["pvp_oferta"] or b["pvp_regular"]), 24, 800, C["texto"], ancho=160)
+        if b["pvp_regular"] and b["pvp_oferta"]:
+            L.texto(x + 32, cy + 56, "Precio regular", 10, 500, C["suave"])
+            L.texto(x + 32, cy + 70, X.pesos(b["pvp_regular"]), 14, 600, C["suave"], tachado=True)
+        if b["pvp_tmc"]:
+            L.rect(x + FW - 160, cy + 16, 128, 66, fill=C["oscuro"], r=10)
+            L.texto(x + FW - 160, cy + 24, X.pesos(b["pvp_tmc"]), 20, 800, C["blanco"], ancho=128, align="center")
+            L.texto(x + FW - 156, cy + 54, "Pagando con\nTarjeta Cencosud", 9, 600, C["caja"], ancho=120, align="center", inter=1.2)
+        cy += 110
+    if copy.get("pr_detalle"):
+        cy += L.texto(x + 24, cy, copy["pr_detalle"], 14, 600, C["oscuro"], ancho=FW - 48, align="center", max_lineas=5) + 8
+    if not marca and not (b["pvp_oferta"] or b["pvp_tmc"]):
+        # varias marcas: la fila de logos
+        for i in range(8):
+            L.foto(x + 24 + (i % 4) * 78, cy + (i // 4) * 32, 70, 26, "logo", r=5)
+        cy += 70
+    base = y + FH - 28 - 4
+    extra = " · ".join(t for t in (copy.get("pr_nota", ""), _unidades(b["unidades"]), _garantia(b["garantia"])) if t)
+    if _solo_tiendas(grupo):
+        base -= 16
+        L.texto(x + 20, base + 2, "Precio solo válido en tiendas", 10, 600, C["suave"], ancho=FW - 40, align="center")
+    if extra:
+        base -= L.alto_texto(extra, 11, 600, FW - 40, max_lineas=2) + 8
+        L.texto(x + 20, base + 4, extra, 11, 600, C["oscuro"], ancho=FW - 40, align="center", max_lineas=2)
+    alto_foto = max(110, base - cy - 12)
+    L.foto(x + 40, cy + 4, FW - 80, alto_foto - 22, "FOTO DEL PRODUCTO", r=10)
+    L.rect(x + 56, cy + alto_foto - 14, FW - 112, 10, fill=C["trazo"], r=5)
+    L.rect(x, y + FH - 28, FW, 28, fill=C["oscuro"], r=14, esquinas=(False, False, True, True))
+    L.texto(x + 8, y + FH - 21, X.vigencia_franja(b["vigencia"]), 11, 800, C["blanco"], ancho=FW - 16, align="center")
+
+
+def _pantalla_cierre(L: Lienzo, x, y, copy: dict, grupo: list[dict]):
+    b = grupo[0]
+    L.rect(x, y, FW, FH, fill=C["oscuro"], line=C["linea"], r=14)
+    L.circulo(x + FW / 2, y + 170, 82, fill=C["caja"], line=C["linea"])
+    L.texto(x + FW / 2 - 60, y + 160, "LOGO JUMBO", 13, 800, C["suave"], ancho=120, align="center")
+    h = L.texto(x + 24, y + 282, copy.get("ci_texto", ""), 19, 700, C["blanco"], ancho=FW - 48, align="center", max_lineas=3)
+    url = copy.get("ci_url", "")
+    if url:   # si la oferta es solo en tienda no hay botón: el texto de cierre invita a ir a la tienda
+        L.rect(x + 28, y + 282 + h + 12, FW - 56, 44, fill=C["caja"], r=22)
+        L.texto(x + 28, y + 282 + h + 25, url, 15, 800, C["texto"], ancho=FW - 56, align="center")
+    ly = y + FH - 190
+    L.texto(x + 24, ly - 18, "LEGALES · texto fijo del cliente", 9, 700, C["linea"])
+    for i, w in enumerate((1, .96, 1, .9, .98, .7)):
+        L.rect(x + 24, ly + i * 13, (FW - 48) * w, 6, fill=C["suave"], r=3)
+    L.texto(x + 16, y + FH - 52, X.vigencia_franja(b["vigencia"]), 12, 800, C["blanco"], ancho=FW - 32, align="center")
+
+
+def digital_png(copy: dict, grupo: list[dict], titulo: str = "") -> bytes:
+    """Las 3 pantallas de una dinámica digital, con la nota de armado debajo."""
+    gap, mx = 28, 28
+    nota = _nota_diseno(grupo)
+    w = mx * 2 + FW * 3 + gap * 2
+    pie = 70 if nota else 28
+    h = 92 + FH + pie
+    L = Lienzo(w, h)
+    L.texto(mx, 20, "DIGITAL", 11, 800, C["suave"])
+    L.texto(mx, 36, titulo or _nombre(grupo), 17, 800, C["texto"], ancho=w - mx * 2, max_lineas=1)
+    top = 92
+    for i, (nombre, fn) in enumerate((("APERTURA", _pantalla_apertura), ("PRODUCTO Y OFERTA", _pantalla_producto), ("CIERRE", _pantalla_cierre))):
+        x = mx + i * (FW + gap)
+        _marco(L, x, top - 24, i + 1, nombre)
+        fn(L, x, top, copy, grupo)
+        if i < 2:
+            L.texto(x + FW + 4, top + FH / 2 - 12, "›", 22, 800, C["linea"], ancho=gap - 8, align="center")
+    if nota:
+        L.rect(mx, top + FH + 14, w - mx * 2, 44, fill=C["blanco"], line=C["trazo"], r=8)
+        L.etiqueta(mx + 10, top + FH + 25, "NOTA PARA DISEÑO")
+        L.texto(mx + 134, top + FH + 25, nota, 12, 600, C["oscuro"], ancho=w - mx * 2 - 150, max_lineas=2)
+    return L.png()
+
+
+# ---------------------------------------------------------------------------- MAIL
+MW, GUT, MARG = 600, 190, 24
+
+
+def _franja_vigencia(L: Lienzo, x, y, w, b):
+    L.rect(x, y, w, 26, fill=C["oscuro"], r=12, esquinas=(False, False, True, True))
+    L.texto(x + 6, y + 7, X.vigencia_franja(b["vigencia"]), 11, 800, C["blanco"], ancho=w - 12, align="center")
+    return 26
+
+
+def _bloque_llamado(L: Lienzo, x, y, grupo: list[dict], copy: dict, n: int) -> int:
+    b, w = grupo[0], MW - 32
+    x0 = x + 16
+    titular, texto = copy.get(f"b{n}_titular", ""), copy.get(f"b{n}_texto", "")
+    h_t = L.alto_texto(titular, 24, 800, w - 40, inter=1.12, max_lineas=3)
+    h_x = L.alto_texto(texto, 14, 500, w - 60, max_lineas=6)
+    alto = 18 + h_t + 10 + h_x + 14 + 32 + 14 + 120 + 14
+    L.rect(x0, y, w, alto + 26, fill=C["claro"], line=C["linea"], r=12)
+    cy = y + 18
+    cy += L.texto(x0 + 20, cy, titular, 24, 800, C["texto"], ancho=w - 40, align="center", inter=1.12, max_lineas=3) + 10
+    cy += L.texto(x0 + 30, cy, texto, 14, 500, C["oscuro"], ancho=w - 60, align="center", max_lineas=6) + 14
+    for i in range(6):
+        L.foto(x0 + 20 + i * ((w - 40 - 5 * 8) / 6 + 8), cy, (w - 40 - 5 * 8) / 6, 28, "logo", r=5)
+    cy += 42
+    L.foto(x0 + 20, cy, w - 40, 120, "FOTO DE PRODUCTOS · MULTIMARCA", r=8)
+    _franja_vigencia(L, x0, y + alto, w, b)
+    return alto + 26
+
+
+def _caja_producto_fondo(L, x0, y, w, grupo, copy, n) -> int:
+    """Calcula el alto del bloque de producto sin dibujar (se usa para pintar el fondo antes del contenido)."""
+    b = grupo[0]
+    izq = 296
+    h = 14
+    if copy.get(f"b{n}_titular"):
+        h += L.alto_texto(copy[f"b{n}_titular"], 13, 700, izq, max_lineas=2) + 4
+    ys = h
+    if b["pvp_oferta"] or b["pvp_regular"]:
+        h += 14 + 30 * 1.1 + 4
+        if b["pvp_regular"] and b["pvp_oferta"]:
+            h += 24
+    h += L.alto_texto(_nombre(grupo), 16, 800, izq, max_lineas=3) + 4
+    if copy.get(f"b{n}_texto"):
+        h += L.alto_texto(copy[f"b{n}_texto"], 13, 500, izq, max_lineas=3) + 4
+    for t in _bullets(grupo) + [t for t in (_unidades(b["unidades"]), _garantia(b["garantia"])) if t]:
+        h += L.alto_texto("• " + t, 12, 500, izq, max_lineas=2, inter=1.3)
+    if _solo_tiendas(grupo):
+        h += 12 + 3
+    izquierda = h
+    derecha = ys + 142 + (60 if b["pvp_tmc"] else 0)
+    if (b["marca"] and "multimarca" not in b["marca"].lower()):
+        derecha = max(derecha, 38 + 142 + (60 if b["pvp_tmc"] else 0))
+    return int(max(izquierda, derecha) + 12)
+
+
+def mail_png(copy: dict, dinamicas: list[list[dict]], titulo: str = "") -> bytes:
+    """El mail completo: portada, un bloque por dinámica, botón, beneficios y pie. Notas de armado a la izquierda."""
+    ancho = MARG + GUT + MW + MARG
+    est = 900 + sum(520 if not g[0]["llamado"] else 420 for g in dinamicas)
+    L = Lienzo(ancho, est)
+    mx = MARG + GUT
+    # encabezado informativo
+    L.texto(MARG, 18, "MAIL", 11, 800, C["suave"])
+    L.texto(MARG, 34, titulo or "Mail del fin de semana", 17, 800, C["texto"], ancho=ancho - 2 * MARG, max_lineas=1)
+    L.rect(MARG, 66, ancho - 2 * MARG, 64, fill=C["blanco"], line=C["trazo"], r=8)
+    L.etiqueta(MARG + 10, 76, "ASUNTO")
+    L.texto(MARG + 98, 76, copy.get("asunto", ""), 13, 700, C["texto"], ancho=ancho - 2 * MARG - 112, max_lineas=1)
+    L.etiqueta(MARG + 10, 102, "PREHEADER")
+    L.texto(MARG + 98, 102, copy.get("preheader", ""), 13, 500, C["oscuro"], ancho=ancho - 2 * MARG - 112, max_lineas=1)
+    y = 150
+    top_mail = y
+    # portada
+    L.rect(mx, y, MW, 270, fill=C["blanco"], line=C["linea"])
+    L.foto(mx, y, MW, 270, "FOTO / FONDO DE PORTADA")
+    ht = L.alto_texto(copy.get("hero_titular", ""), 30, 800, MW - 160, inter=1.1, max_lineas=3)
+    ha = L.alto_texto(copy.get("hero_apoyo", ""), 15, 500, MW - 160, max_lineas=2)
+    caja = ht + (ha + 8 if ha else 0) + 32
+    L.rect(mx + 40, y + 24, MW - 80, caja, fill=C["blanco"], line=C["linea"], r=12)
+    h = L.texto(mx + 60, y + 40, copy.get("hero_titular", ""), 30, 800, C["texto"], ancho=MW - 120, align="center", inter=1.1, max_lineas=3)
+    if copy.get("hero_apoyo"):
+        L.texto(mx + 60, y + 40 + h + 8, copy["hero_apoyo"], 15, 500, C["suave"], ancho=MW - 120, align="center", max_lineas=2)
+    L.circulo(mx + MW - 62, y + 270 - 56, 40, fill=C["oscuro"])
+    L.texto(mx + MW - 96, y + 270 - 70, "SELLO DE\nCAMPAÑA", 9, 800, C["blanco"], ancho=68, align="center", inter=1.3)
+    y += 270 + 14
+    L.texto(MARG, top_mail + 4, "PORTADA", 11, 800, C["oscuro"])
+    L.texto(MARG, top_mail + 20, "Foto de fondo + titular.\nEl sello de campaña va\nsobre la foto.", 11, 500, C["suave"], ancho=GUT - 16, inter=1.35)
+    # bloques
+    for i, g in enumerate(dinamicas, 1):
+        b = g[0]
+        y0 = y
+        if b["llamado"]:
+            alto = _bloque_llamado(L, mx, y, g, copy, i)
+        else:
+            altura = _caja_producto_fondo(L, mx + 16, y, MW - 32, g, copy, i)
+            L.rect(mx + 16, y, MW - 32, altura + 26, fill=C["claro"], line=C["linea"], r=12)
+            _contenido_producto(L, mx, y, g, copy, i)
+            _franja_vigencia(L, mx + 16, y + altura, MW - 32, b)
+            alto = altura + 26
+        # nota lateral
+        L.etiqueta(MARG, y0 + 2, f"BLOQUE {i}")
+        L.texto(MARG, y0 + 24, "Llamado · varias marcas" if b["llamado"] else "Producto", 12, 800, C["oscuro"], ancho=GUT - 16)
+        meta = " · ".join(t for t in (f"Sección {b['seccion']}" if b["seccion"] else "", f"Foto: {b['foto']}" if b["foto"] else "") if t)
+        yy = y0 + 42
+        if meta:
+            yy += L.texto(MARG, yy, meta, 11, 500, C["suave"], ancho=GUT - 16, inter=1.35) + 4
+        nota = _nota_diseno(g)
+        if nota:
+            alto_n = L.alto_texto(nota, 11, 600, GUT - 36, inter=1.3)
+            L.rect(MARG, yy, GUT - 16, alto_n + 28, fill=C["blanco"], line=C["linea"], r=6)
+            L.etiqueta(MARG + 8, yy + 7, "NOTA PARA DISEÑO", px=8, peso=800)
+            L.texto(MARG + 8, yy + 25, nota, 11, 600, C["oscuro"], ancho=GUT - 32, inter=1.3)
+        y += alto + 16
+    # botón
+    y += 6
+    L.rect(mx + 150, y, 300, 46, fill=C["oscuro"], r=23)
+    L.texto(mx + 150, y + 14, copy.get("cta", "¡Visítanos!"), 17, 800, C["blanco"], ancho=300, align="center")
+    L.texto(MARG, y + 4, "BOTÓN", 11, 800, C["oscuro"])
+    L.texto(MARG, y + 20, "Lleva al sitio de Jumbo.", 11, 500, C["suave"], ancho=GUT - 16)
+    y += 46 + 22
+    # beneficios
+    L.rect(mx, y, MW, 62, fill=C["blanco"], line=C["trazo"])
+    for i, t in enumerate(("Calidad", "Fácil y seguro", "Exclusividad", "Entrega en tu ciudad")):
+        cx = mx + MW / 8 + i * MW / 4
+        L.circulo(cx, y + 20, 11, fill=C["caja"], line=C["linea"])
+        L.texto(cx - 60, y + 38, t, 11, 700, C["oscuro"], ancho=120, align="center")
+    L.texto(MARG, y + 4, "BENEFICIOS", 11, 800, C["oscuro"])
+    L.texto(MARG, y + 20, "Franja fija de Jumbo.", 11, 500, C["suave"], ancho=GUT - 16)
+    y += 62
+    # pie
+    L.rect(mx, y, MW, 190, fill=C["panel"], line=C["trazo"])
+    L.texto(mx, y + 14, "Síguenos en", 12, 700, C["oscuro"], ancho=MW, align="center")
+    for i, t in enumerate(("Facebook", "TikTok", "Instagram", "YouTube")):
+        cx = mx + MW / 2 - 135 + i * 90
+        L.circulo(cx, y + 54, 15, fill=C["caja"], line=C["linea"])
+        L.texto(cx - 40, y + 74, t, 9, 600, C["suave"], ancho=80, align="center")
+    L.texto(mx + 20, y + 100, "LEGALES Y CONTACTO · texto fijo del cliente", 9, 700, C["linea"])
+    for i, w in enumerate((1, .97, 1, .92, 1, .6)):
+        L.rect(mx + 20, y + 116 + i * 12, (MW - 40) * w, 6, fill=C["suave"], r=3)
+    L.texto(MARG, y + 4, "PIE", 11, 800, C["oscuro"])
+    L.texto(MARG, y + 20, "Redes y legales: texto\nfijo del cliente.", 11, 500, C["suave"], ancho=GUT - 16, inter=1.35)
+    y += 190 + 28
+    return L.png(recorte_alto=y)
+
+
+def _contenido_producto(L: Lienzo, x, y, grupo: list[dict], copy: dict, n: int):
+    """Dibuja el contenido del bloque de producto sobre su fondo (mismas medidas que _caja_producto_fondo)."""
+    b, w = grupo[0], MW - 32
+    x0, izq = x + 16, 296
+    cy = y + 14
+    kicker = copy.get(f"b{n}_titular", "")
+    if kicker:
+        cy += L.texto(x0 + 14, cy, kicker, 13, 700, C["suave"], ancho=izq, max_lineas=2) + 4
+    ys = cy
+    if b["pvp_oferta"] or b["pvp_regular"]:
+        L.texto(x0 + 14, cy, "Precio ahora", 11, 500, C["suave"])
+        cy += 14
+        cy += L.texto(x0 + 14, cy, X.pesos(b["pvp_oferta"] or b["pvp_regular"]), 30, 800, C["texto"], ancho=izq, inter=1.1) + 4
+        if b["pvp_regular"] and b["pvp_oferta"]:
+            L.texto(x0 + 14, cy + 1, "Precio regular", 11, 500, C["suave"])
+            L.texto(x0 + 94, cy, X.pesos(b["pvp_regular"]), 14, 600, C["suave"], tachado=True)
+            cy += 24
+    cy += L.texto(x0 + 14, cy, _nombre(grupo), 16, 800, C["texto"], ancho=izq, max_lineas=3) + 4
+    if copy.get(f"b{n}_texto"):
+        cy += L.texto(x0 + 14, cy, copy[f"b{n}_texto"], 13, 500, C["oscuro"], ancho=izq, max_lineas=3) + 4
+    for t in _bullets(grupo) + [t for t in (_unidades(b["unidades"]), _garantia(b["garantia"])) if t]:
+        cy += L.texto(x0 + 14, cy, "• " + t, 12, 500, C["oscuro"], ancho=izq, max_lineas=2, inter=1.3)
+    if _solo_tiendas(grupo):
+        L.texto(x0 + 14, cy + 3, "Precio solo válido en tiendas", 10, 600, C["suave"], ancho=izq)
+    rx, rw = x0 + izq + 28, w - izq - 42
+    marca = b["marca"] if b["marca"] and "multimarca" not in b["marca"].lower() else ""
+    ry = ys
+    if marca:
+        L.foto(x0 + w - 14 - 84, y + 10, 84, 22, f"LOGO {marca.upper()[:9]}", r=5)
+        ry = max(ry, y + 38)
+    L.foto(rx, ry, rw, 132, "FOTO DEL PRODUCTO", r=8)
+    ry += 142
+    if b["pvp_tmc"]:
+        L.rect(rx, ry, rw, 52, fill=C["oscuro"], r=10)
+        L.texto(rx, ry + 8, X.pesos(b["pvp_tmc"]), 20, 800, C["blanco"], ancho=rw, align="center")
+        L.texto(rx, ry + 33, "Pagando con Tarjeta Cencosud", 9, 600, C["caja"], ancho=rw, align="center")

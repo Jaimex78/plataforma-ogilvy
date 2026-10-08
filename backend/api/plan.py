@@ -1,0 +1,234 @@
+"""Rutas del plan de medios de Jumbo y de la configuración de la IA."""
+from __future__ import annotations
+from urllib.parse import quote
+
+from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import FileResponse
+from pydantic import BaseModel
+
+from .. import ajustes
+from ..auth import seguridad as seg
+from ..core import plan_ia as IA, plan_servicio as S
+
+router = APIRouter()
+PLAN = seg.requiere_modulo("plan_medios", cliente="jumbo")
+ADMIN = seg.requiere_rol()
+CSRF = [Depends(seg.anti_csrf)]
+
+
+def _err(e: S.ErrorPlan):
+    raise HTTPException(e.codigo, str(e))
+
+
+class TipoHoja(BaseModel):
+    hoja: str
+    tipo: str
+
+
+class Opciones(BaseModel):
+    duracion_spot: int
+    duracion_cuna: int
+
+
+class Edicion(BaseModel):
+    campos: dict[str, str]
+
+
+class Regenerar(BaseModel):
+    indicacion: str = ""
+
+
+class Generar(BaseModel):
+    incluir_editadas: bool = False
+
+
+@router.get("/api/plan")
+def lista(u: dict = Depends(PLAN)):
+    return S.listar()
+
+
+@router.post("/api/plan", dependencies=CSRF)
+async def subir(archivo: UploadFile = File(...), u: dict = Depends(PLAN)):
+    datos = await archivo.read()
+    try:
+        pid = await run_in_threadpool(S.crear, archivo.filename or "plan.xlsx", datos, u["id"])
+    except S.ErrorPlan as e:
+        _err(e)
+    seg.auditar(u, "plan_subir", str(pid), archivo.filename or "")
+    return S.detalle(pid)
+
+
+@router.get("/api/plan/{pid}")
+def ver(pid: int, u: dict = Depends(PLAN)):
+    try:
+        return S.detalle(pid)
+    except S.ErrorPlan as e:
+        _err(e)
+
+
+@router.put("/api/plan/{pid}/hojas", dependencies=CSRF)
+def tipo_hoja(pid: int, d: TipoHoja, u: dict = Depends(PLAN)):
+    try:
+        S.cambiar_tipo(pid, d.hoja, d.tipo)
+    except S.ErrorPlan as e:
+        _err(e)
+    seg.auditar(u, "plan_tipo_hoja", str(pid), f"{d.hoja} -> {d.tipo}")
+    return S.detalle(pid)
+
+
+@router.put("/api/plan/{pid}/opciones", dependencies=CSRF)
+def opciones(pid: int, d: Opciones, u: dict = Depends(PLAN)):
+    try:
+        S.cambiar_opciones(pid, d.duracion_spot, d.duracion_cuna)
+    except S.ErrorPlan as e:
+        _err(e)
+    return {"ok": True}
+
+
+@router.post("/api/plan/{pid}/generar", dependencies=CSRF)
+def generar(pid: int, d: Generar | None = None, u: dict = Depends(PLAN)):
+    try:
+        S.lanzar(pid, bool(d and d.incluir_editadas))
+    except S.ErrorPlan as e:
+        _err(e)
+    seg.auditar(u, "plan_generar", str(pid), "con IA" if IA.clave() else "copy de muestra")
+    return {"ok": True}
+
+
+@router.get("/api/plan/{pid}/estado")
+def estado(pid: int, u: dict = Depends(PLAN)):
+    try:
+        return S.estado(pid)
+    except S.ErrorPlan as e:
+        _err(e)
+
+
+@router.put("/api/plan/{pid}/piezas/{zid}", dependencies=CSRF)
+def editar(pid: int, zid: int, d: Edicion, u: dict = Depends(PLAN)):
+    try:
+        r = S.guardar_copy(pid, zid, d.campos)
+    except S.ErrorPlan as e:
+        _err(e)
+    seg.auditar(u, "plan_editar", f"{pid}/{zid}", ", ".join(d.campos.keys())[:200])
+    return r
+
+
+@router.post("/api/plan/{pid}/piezas/{zid}/regenerar", dependencies=CSRF)
+def regenerar(pid: int, zid: int, d: Regenerar | None = None, u: dict = Depends(PLAN)):
+    try:
+        r = S.regenerar(pid, zid, d.indicacion if d else "")
+    except S.ErrorPlan as e:
+        _err(e)
+    seg.auditar(u, "plan_regenerar", f"{pid}/{zid}", (d.indicacion if d else "")[:200])
+    return r
+
+
+@router.get("/api/plan/{pid}/piezas/{zid}/wireframe.png")
+def wireframe(pid: int, zid: int, v: int = 0, u: dict = Depends(PLAN)):
+    try:
+        png = S.wireframe(pid, zid)
+    except S.ErrorPlan as e:
+        _err(e)
+    return Response(png, media_type="image/png", headers={"Cache-Control": "private, max-age=3600"})
+
+
+@router.get("/api/plan/{pid}/piezas/{zid}/word")
+def word(pid: int, zid: int, u: dict = Depends(PLAN)):
+    try:
+        datos, nombre = S.word_spot(pid, zid)
+    except S.ErrorPlan as e:
+        _err(e)
+    seg.auditar(u, "descargar", nombre)
+    return Response(datos, media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                    headers={"Content-Disposition": "attachment; filename*=utf-8''" + quote(nombre)})
+
+
+@router.post("/api/plan/{pid}/exportar", dependencies=CSRF)
+def exportar(pid: int, u: dict = Depends(PLAN)):
+    try:
+        ruta = S.exportar(pid)
+    except S.ErrorPlan as e:
+        _err(e)
+    seg.auditar(u, "plan_excel", str(pid), ruta.name)
+    return {"ok": True}
+
+
+@router.get("/api/plan/{pid}/excel")
+def excel(pid: int, u: dict = Depends(PLAN)):
+    try:
+        ruta, nombre = S.ruta_excel(pid)
+    except S.ErrorPlan as e:
+        _err(e)
+    seg.auditar(u, "descargar", nombre)
+    return FileResponse(ruta, filename=nombre, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+
+# ---------------------------------------------------------------- configuración de la IA (solo administración)
+class ConfigIA(BaseModel):
+    clave: str | None = None       # None = no tocar; "" = borrar
+    modelo: str | None = None
+    guia: str | None = None
+
+
+@router.get("/api/ia")
+def ia_estado(u: dict = Depends(ADMIN)):
+    a = ajustes.todo()
+    return {**ajustes.estado_clave_openai(), "modelo": a["openai_modelo"], "guia": a["plan_guia"], "guia_defecto": IA.GUIA_DEFECTO}
+
+
+@router.put("/api/ia", dependencies=CSRF)
+def ia_guardar(d: ConfigIA, u: dict = Depends(ADMIN)):
+    try:
+        cambios = {}
+        if d.modelo is not None:
+            cambios["openai_modelo"] = d.modelo
+        if d.guia is not None:
+            cambios["plan_guia"] = d.guia
+        if cambios:
+            ajustes.guardar(cambios)
+        if d.clave is not None:
+            ajustes.guardar_clave_openai(d.clave)
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    # En la auditoría queda qué se cambió, nunca la llave.
+    seg.auditar(u, "configuracion", "", "ia: " + ", ".join(k for k, v in (("llave", d.clave), ("modelo", d.modelo), ("guia", d.guia)) if v is not None))
+    return ia_estado(u)
+
+
+@router.post("/api/ia/probar", dependencies=CSRF)
+def ia_probar(u: dict = Depends(ADMIN)):
+    try:
+        return IA.probar_conexion()
+    except IA.ErrorIA as e:
+        raise HTTPException(502, str(e))
+
+
+# ---------------------------------------------------------------- backup de los Excel del plan (solo administración)
+class ConfigBackup(BaseModel):
+    dias: int
+
+
+@router.get("/api/plan-backup")
+def backup_estado(u: dict = Depends(ADMIN)):
+    return S.resumen_backup(int(ajustes.obtener("plan_backup_dias")))
+
+
+@router.put("/api/plan-backup", dependencies=CSRF)
+def backup_guardar(d: ConfigBackup, u: dict = Depends(ADMIN)):
+    try:
+        ajustes.guardar({"plan_backup_dias": d.dias})
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    seg.auditar(u, "configuracion", "", f"plan_backup_dias={d.dias}")
+    return S.resumen_backup(int(ajustes.obtener("plan_backup_dias")))
+
+
+@router.post("/api/plan-backup/ejecutar", dependencies=CSRF)
+def backup_ahora(u: dict = Depends(ADMIN)):
+    dias = int(ajustes.obtener("plan_backup_dias"))
+    if not dias:
+        raise HTTPException(422, "El backup está en 0 días (apagado). Define los días primero.")
+    r = S.mover_a_backup(dias)
+    seg.auditar(u, "plan_backup_manual", "", f"{r['planes']} planes, {r['archivos']} archivos")
+    return {**r, **S.resumen_backup(dias)}

@@ -1,0 +1,154 @@
+"""Prueba de humo del plan de medios de Jumbo, para verificar un despliegue.
+
+Levanta una instancia TEMPORAL de la plataforma con una base vacía en una carpeta aparte (no toca datos reales ni cuentas reales),
+entra con el administrador que ella misma crea, sube un Excel armado aquí (sin datos del cliente) y recorre el flujo completo:
+limpieza, copys de muestra, wireframes, Word, Excel de salida, configuración de la IA y backup. Al terminar la apaga y borra todo.
+
+    python -m tools.prueba_humo_plan            # desde la carpeta de la plataforma, con su entorno virtual
+
+Nunca usa la llave de OpenAI: la variable OPENAI_API_KEY se quita del entorno de la instancia temporal."""
+from __future__ import annotations
+import io
+import json
+import os
+import secrets
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+import zipfile
+from pathlib import Path
+
+import openpyxl
+
+RAIZ = Path(__file__).resolve().parent.parent
+ENC = ["Agrupado", "No.", "Sección", "Código EAN/SAP", "Descripción EAN/SAP Sistema", "Descripción Folleto", "Logo Marca", "Dimensiones (Alto, Ancho, Prof.) / Bullets",
+       "Observaciones/ Caracteristicas", "Observaciones para agencia", "Foto", "Unid\nDisp.", "Vigencia", "PVP Regular", "PVP OFERTA", "PVP TMC", "Garantía"]
+
+
+def libro() -> bytes:
+    wb = openpyxl.Workbook()
+    wb.remove(wb.active)
+
+    def hoja(nombre, filas):
+        ws = wb.create_sheet(nombre)
+        for j, t in enumerate(ENC, 2):
+            ws.cell(row=7, column=j, value=t)
+        for i, f in enumerate(filas, 8):
+            for j, v in enumerate(f, 2):
+                ws.cell(row=i, column=j, value=v)
+    hoja("Comercial", [[1, "Spot Jumbo", 42, "7700000000001", "Smart TV 43 MARCA + BARRA", "Smart TV 43", "MARCA", '43"', "Ref: X1", None, "ADJUNTA", 300, "08 AL 14 DE OCTUBRE", "$ 2.099.900", 849.9, 779.9, "2 AÑOS"],
+                       [1, "Tv Metro", 40, "7700000000002", "Nevera de Metro", "Nevera", "OTRA", None, None, None, "ADJUNTA", 10, "08 AL 14 DE OCTUBRE", 1000000, 900000, 800000, "1 AÑO"]])
+    hoja("Digital", [[1, "Digital Jumbo", 40, "7700000000003", "Lavadora 23kg", "Lavadora carga superior", "LG", "65 x 106 cm", "Capacidad:23kg", "PRECIO SOLO VALIDO EN TIENDAS", "ADJUNTA", 90, "08 AL 14 DE OCTUBRE", 4459900, 2199899.9999999995, 1979900, "1 AÑO"]])
+    hoja("Mail FDS", [[1, "Mail Jumbo", 40, "7700000000004", "Nevecon 480 lt", "Nevecon Side by Side", "MABE", "91 x 177 cm", "Capacidad:480 lt", None, "ADJUNTA", 90, "08 AL 14 DE OCTUBRE", 4402900, 2469900, 2199900, "1 AÑO"],
+                      [2, "Mail Jumbo", 41, "LLAMADO", "¡RENUEVA TU HOGAR! Hasta 50% con TMC.", None, None, None, None, None, "ADJUNTA", 250, "08 AL 14 DE OCTUBRE", None, None, None, "1 AÑO"]])
+    b = io.BytesIO()
+    wb.save(b)
+    return b.getvalue()
+
+
+class Cliente:
+    def __init__(self, base: str):
+        self.base, self.token = base, ""
+
+    def pedir(self, metodo, ruta, cuerpo=None, archivo=None, crudo=False):
+        cab = {"X-PP": "1"}
+        if self.token:
+            cab["Authorization"] = "Bearer " + self.token
+        datos = None
+        if archivo:
+            limite = "----humo" + secrets.token_hex(8)
+            nombre, contenido = archivo
+            datos = (f"--{limite}\r\nContent-Disposition: form-data; name=\"archivo\"; filename=\"{nombre}\"\r\nContent-Type: application/octet-stream\r\n\r\n").encode() \
+                + contenido + f"\r\n--{limite}--\r\n".encode()
+            cab["Content-Type"] = f"multipart/form-data; boundary={limite}"
+        elif cuerpo is not None:
+            datos = json.dumps(cuerpo).encode()
+            cab["Content-Type"] = "application/json"
+        req = urllib.request.Request(self.base + ruta, data=datos, headers=cab, method=metodo)
+        try:
+            with urllib.request.urlopen(req, timeout=60) as r:
+                cuerpo_r = r.read()
+                return (r.status, cuerpo_r) if crudo else (r.status, json.loads(cuerpo_r or b"{}"))
+        except urllib.error.HTTPError as e:
+            cuerpo_r = e.read()
+            return (e.code, cuerpo_r) if crudo else (e.code, json.loads(cuerpo_r or b"{}"))
+
+
+def paso(nombre, ok, detalle=""):
+    print(("  ok   " if ok else "  FALLA") + f" {nombre}" + (f" ({detalle})" if detalle else ""))
+    if not ok:
+        raise SystemExit(f"Falló: {nombre} {detalle}")
+
+
+def main():
+    tmp = Path(tempfile.mkdtemp(prefix="humo-plan-"))
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    puerto = s.getsockname()[1]
+    s.close()
+    env = {k: v for k, v in os.environ.items() if k != "OPENAI_API_KEY"}
+    env.update(TARJETA_DATA=str(tmp), TARJETA_PUERTO=str(puerto))
+    proc = subprocess.Popen([sys.executable, "-m", "backend.main"], cwd=RAIZ, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    try:
+        c = Cliente(f"http://127.0.0.1:{puerto}")
+        for _ in range(60):
+            try:
+                if c.pedir("GET", "/api/yo")[0] == 401:
+                    break
+            except Exception:
+                time.sleep(0.5)
+        else:
+            raise SystemExit("La instancia temporal no arrancó: " + proc.stderr.read().decode()[-800:])
+        print(f"Instancia temporal en el puerto {puerto} (base vacía en {tmp})")
+        temporal = next(l.split(":", 1)[1].strip() for l in (tmp / "ADMIN-INICIAL.txt").read_text().splitlines() if l.startswith("Contraseña"))
+        st, r = c.pedir("POST", "/api/login", {"usuario": "admin", "clave": temporal})
+        c.token = r["token"]
+        nueva = secrets.token_urlsafe(12) + "Aa1"
+        st, r = c.pedir("POST", "/api/cambiar-clave", {"actual": temporal, "nueva": nueva})
+        c.token = r["token"]
+        jumbo = next((k for k in c.pedir("GET", "/api/yo")[1]["clientes"] if k["slug"] == "jumbo"), None)
+        paso("Jumbo tiene el módulo plan_medios", bool(jumbo) and [m["id"] for m in jumbo["modulos"]] == ["plan_medios"])
+        paso("La configuración de la IA responde y no hay llave", c.pedir("GET", "/api/ia")[1].get("configurada") is False)
+        paso("El backup está en 30 días", c.pedir("GET", "/api/plan-backup")[1]["dias"] == 30)
+        st, r = c.pedir("POST", "/api/plan", archivo=("humo.xlsx", libro()))
+        paso("Sube el Excel y lo limpia", st == 200 and [p["tipo"] for p in r["piezas"]] == ["spot", "digital", "mail"] and r["descartadas"] == 1, f"{st}")
+        pid = r["id"]
+        paso("El archivo no es un Excel: se rechaza", c.pedir("POST", "/api/plan", archivo=("falso.xlsx", b"hola"))[0] == 422)
+        paso("Genera los copys (de muestra, sin llave)", c.pedir("POST", f"/api/plan/{pid}/generar", {})[0] == 200)
+        for _ in range(60):
+            e = c.pedir("GET", f"/api/plan/{pid}/estado")[1]
+            if e["estado"] in ("listo", "error"):
+                break
+            time.sleep(0.5)
+        paso("La redacción termina bien", e["estado"] == "listo", e["estado"])
+        d = c.pedir("GET", f"/api/plan/{pid}")[1]
+        paso("Todas las piezas con copy son de muestra", all(p["origen"] == "muestra" for p in d["piezas"]))
+        for p in d["piezas"]:
+            if p["wireframe"]:
+                st, png = c.pedir("GET", f"/api/plan/{pid}/piezas/{p['id']}/wireframe.png", crudo=True)
+                paso(f"Wireframe {p['tipo']}", st == 200 and png[:8] == b"\x89PNG\r\n\x1a\n", f"{len(png) // 1024} KB")
+        spot = next(p for p in d["piezas"] if p["tipo"] == "spot")
+        st, w = c.pedir("GET", f"/api/plan/{pid}/piezas/{spot['id']}/word", crudo=True)
+        paso("Word del spot", st == 200 and "CLIENTE:" in zipfile.ZipFile(io.BytesIO(w)).read("word/document.xml").decode(), f"{len(w)} bytes")
+        paso("Arma el Excel", c.pedir("POST", f"/api/plan/{pid}/exportar", {})[0] == 200)
+        st, x = c.pedir("GET", f"/api/plan/{pid}/excel", crudo=True)
+        wb = openpyxl.load_workbook(io.BytesIO(x))
+        paso("Excel de salida", st == 200 and wb.sheetnames[0] == "Plan Jumbo" and "Limpieza" in wb.sheetnames and len(wb["Plan Jumbo"]._images) == 2, ", ".join(wb.sheetnames))
+        paso("Backup: nada que mover en un plan nuevo", c.pedir("POST", "/api/plan-backup/ejecutar", {})[1].get("planes") == 0)
+        print("\nTodo bien.")
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(10)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    main()

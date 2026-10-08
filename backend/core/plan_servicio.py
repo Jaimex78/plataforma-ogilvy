@@ -1,0 +1,446 @@
+"""Plan de medios de Jumbo: de un Excel del cliente a un Excel limpio con copys y wireframes.
+
+Un «plan» es una subida. Se limpia al instante (solo Jumbo, una sola lista) y se parte en «piezas»: un spot, una cuña,
+una dinámica digital, un mail. El copy de cada pieza se redacta aparte (generar) y se puede editar o regenerar."""
+from __future__ import annotations
+import io
+import json
+import re
+import threading
+import time
+import zipfile
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+from .. import config
+from ..db.conexion import db
+from . import plan_excel as X, plan_export as XE, plan_ia as IA, plan_wire as W, plan_word as WD
+
+ESQUEMA = """
+CREATE TABLE IF NOT EXISTS plan(
+  id INTEGER PRIMARY KEY, cliente TEXT NOT NULL DEFAULT 'jumbo', nombre TEXT NOT NULL, ruta TEXT NOT NULL,
+  creado_por INTEGER NOT NULL, creado_en REAL NOT NULL, estado TEXT NOT NULL DEFAULT 'limpio',
+  progreso REAL NOT NULL DEFAULT 0, mensaje TEXT NOT NULL DEFAULT '', meta TEXT NOT NULL DEFAULT '{}',
+  archivo_export TEXT, exportado_en REAL, archivado_en REAL);
+CREATE TABLE IF NOT EXISTS plan_pieza(
+  id INTEGER PRIMARY KEY, plan_id INTEGER NOT NULL REFERENCES plan(id) ON DELETE CASCADE, orden INTEGER NOT NULL,
+  hoja TEXT NOT NULL, tipo TEXT NOT NULL, filas TEXT NOT NULL, copy TEXT, origen TEXT,
+  avisos TEXT NOT NULL DEFAULT '[]', estado TEXT NOT NULL DEFAULT 'pendiente', mensaje TEXT NOT NULL DEFAULT '',
+  actualizado REAL);
+CREATE INDEX IF NOT EXISTS ix_plan_pieza ON plan_pieza(plan_id, orden);
+"""
+OPCIONES_DEFECTO = {"duracion_spot": 10, "duracion_cuna": 20}
+LIMITE_MB = 15
+LIMITE_DESCOMPRIMIDO_MB = 200
+_vivos: set[int] = set()   # planes que se están redactando ahora (evita lanzar dos veces)
+
+
+class ErrorPlan(Exception):
+    def __init__(self, msg: str, codigo: int = 422):
+        super().__init__(msg)
+        self.codigo = codigo
+
+
+def al_arrancar(c):
+    """Si el servidor se reinició mientras se redactaba, el hilo murió: el plan no puede quedar «generando» para siempre."""
+    c.execute("UPDATE plan SET estado='error', progreso=1, mensaje='La redacción se interrumpió porque el servidor se reinició. Pulsa Reintentar.' WHERE estado='generando'")
+
+
+# ---------------------------------------------------------------------------- lectura
+def _meta(r) -> dict:
+    return json.loads(r["meta"] or "{}")
+
+
+def _plan_row(c, pid: int):
+    r = c.execute("SELECT p.*, u.nombre AS autor FROM plan p LEFT JOIN usuario u ON u.id=p.creado_por WHERE p.id=?", (pid,)).fetchone()
+    if not r:
+        raise ErrorPlan("No encuentro ese plan.", 404)
+    return r
+
+
+def _titulo(dinamicas: list[list[dict]], tipo: str, hoja: str) -> str:
+    if tipo == "mail":
+        return f"Mail · {len(dinamicas)} dinámicas"
+    b = dinamicas[0][0]
+    t = (b["texto_llamado"] if b["llamado"] else (b["desc_folleto"] or b["desc_sistema"])) or hoja
+    t = re.sub(r"\s+", " ", t).strip()
+    return ("Llamado: " if b["llamado"] else "") + (t[:72] + "…" if len(t) > 72 else t)
+
+
+def _resumen_dinamica(g: list[dict]) -> dict:
+    b = g[0]
+    return {"llamado": b["llamado"], "no": b["no"], "seccion": b["seccion"], "marca": b["marca"],
+            "nombre": W._nombre(g), "texto": b.get("texto_llamado", ""), "bullets": W._bullets(g),
+            "pvp_regular": b["pvp_regular"], "pvp_oferta": b["pvp_oferta"], "pvp_tmc": b["pvp_tmc"],
+            "unidades": b["unidades"], "garantia": b["garantia"], "vigencia": b["vigencia"],
+            "obs_agencia": b["obs_agencia"], "foto": b["foto"], "apoyo": [p["desc_sistema"] for p in g[1:]]}
+
+
+def pieza_json(r) -> dict:
+    din = json.loads(r["filas"])
+    tipo = r["tipo"]
+    n_bl = len(din) if tipo == "mail" else 0
+    copy = json.loads(r["copy"]) if r["copy"] else None
+    return {"id": r["id"], "orden": r["orden"], "hoja": r["hoja"], "tipo": tipo, "tipo_nombre": X.TIPOS.get(tipo, tipo),
+            "con_copy": tipo in X.CON_COPY, "titulo": _titulo(din, tipo, r["hoja"]), "estado": r["estado"], "mensaje": r["mensaje"],
+            "origen": r["origen"], "avisos": json.loads(r["avisos"] or "[]"), "copy": copy,
+            "campos": IA.campos_de(tipo, n_bl), "wireframe": tipo in ("digital", "mail"), "version": int((r["actualizado"] or 0) * 1000),
+            "dinamicas": [_resumen_dinamica(g) for g in din]}
+
+
+def detalle(pid: int) -> dict:
+    with db() as c:
+        p = _plan_row(c, pid)
+        piezas = [pieza_json(r) for r in c.execute("SELECT * FROM plan_pieza WHERE plan_id=? ORDER BY orden", (pid,))]
+    m = _meta(p)
+    return {"id": p["id"], "nombre": p["nombre"], "autor": p["autor"], "creado_en": p["creado_en"], "estado": p["estado"],
+            "progreso": p["progreso"], "mensaje": p["mensaje"], "archivo_export": bool(p["archivo_export"]), "exportado_en": p["exportado_en"],
+            "archivado_en": p["archivado_en"],
+            "hojas": m.get("hojas", []), "descartadas": len(m.get("descartadas", [])), "descartadas_detalle": m.get("descartadas", [])[:60],
+            "avisos": m.get("avisos", []), "ignoradas": m.get("ignoradas", []), "opciones": {**OPCIONES_DEFECTO, **m.get("opciones", {})},
+            "tipos": X.TIPOS, "piezas": piezas}
+
+
+def listar() -> list[dict]:
+    with db() as c:
+        out = []
+        for p in c.execute("SELECT p.*, u.nombre AS autor FROM plan p LEFT JOIN usuario u ON u.id=p.creado_por ORDER BY p.creado_en DESC LIMIT 100"):
+            n = c.execute("SELECT COUNT(*) FROM plan_pieza WHERE plan_id=?", (p["id"],)).fetchone()[0]
+            out.append({"id": p["id"], "nombre": p["nombre"], "autor": p["autor"], "creado_en": p["creado_en"], "estado": p["estado"],
+                        "piezas": n, "exportado_en": p["exportado_en"]})
+    return out
+
+
+# ---------------------------------------------------------------------------- creación
+def _guardar_piezas(c, pid: int, piezas: list[dict]):
+    c.execute("DELETE FROM plan_pieza WHERE plan_id=?", (pid,))
+    for p in piezas:
+        c.execute("INSERT INTO plan_pieza(plan_id,orden,hoja,tipo,filas,estado,actualizado) VALUES(?,?,?,?,?,?,?)",
+                  (pid, p["orden"], p["hoja"], p["tipo"], json.dumps(p["dinamicas"], ensure_ascii=False, default=str),
+                   "pendiente" if p["tipo"] in X.CON_COPY else "sin_copy", time.time()))
+
+
+def _leer_con_tipos(ruta: Path, tipos: dict) -> tuple[dict, list[dict]]:
+    r = X.limpiar(ruta)
+    for h in r["hojas"]:
+        if h["nombre"] in tipos and tipos[h["nombre"]] in X.TIPOS:
+            h["tipo"] = tipos[h["nombre"]]
+    return r, X.armar_piezas(r["hojas"])
+
+
+def _meta_de(r: dict, tipos: dict, opciones: dict) -> dict:
+    return {"hojas": [{k: h[k] for k in ("nombre", "tipo", "tipo_detectado", "total", "jumbo")} for h in r["hojas"]],
+            "descartadas": r["descartadas"], "avisos": r["avisos"], "ignoradas": r["ignoradas"], "tipos": tipos, "opciones": opciones}
+
+
+def crear(nombre: str, contenido: bytes, usuario_id: int) -> int:
+    if not contenido[:4] == b"PK\x03\x04":
+        raise ErrorPlan("Ese archivo no es un Excel .xlsx. Si es un .xls antiguo, ábrelo en Excel y guárdalo como .xlsx.")
+    if len(contenido) > LIMITE_MB * 1024 * 1024:
+        raise ErrorPlan(f"El archivo pesa más de {LIMITE_MB} MB. Un plan de medios no debería pesar tanto.")
+    # Un .xlsx es un zip: se mira cuánto ocupa descomprimido antes de abrirlo (una «bomba zip» pesa poco y se expande a gigas).
+    try:
+        with zipfile.ZipFile(io.BytesIO(contenido)) as z:
+            piezas = z.infolist()
+            if len(piezas) > 2000 or sum(i.file_size for i in piezas) > LIMITE_DESCOMPRIMIDO_MB * 1024 * 1024:
+                raise ErrorPlan("Ese Excel es demasiado grande por dentro para un plan de medios. Revisa que sea el archivo correcto.")
+    except zipfile.BadZipFile:
+        raise ErrorPlan("Ese archivo no es un Excel .xlsx válido. Si es un .xls antiguo, ábrelo en Excel y guárdalo como .xlsx.")
+    carpeta = config.UPLOADS / "plan"
+    carpeta.mkdir(parents=True, exist_ok=True)
+    seguro = re.sub(r"[^\w\-. ]+", "", Path(nombre).name, flags=re.U).strip() or "plan.xlsx"
+    ruta = carpeta / f"{int(time.time())}-{seguro}"
+    ruta.write_bytes(contenido)
+    try:
+        r, piezas = _leer_con_tipos(ruta, {})
+    except ValueError as e:
+        ruta.unlink(missing_ok=True)
+        raise ErrorPlan(str(e))
+    with db() as c:
+        cur = c.execute("INSERT INTO plan(nombre,ruta,creado_por,creado_en,meta) VALUES(?,?,?,?,?)",
+                        (Path(nombre).name, str(ruta), usuario_id, time.time(),
+                         json.dumps(_meta_de(r, {}, dict(OPCIONES_DEFECTO)), ensure_ascii=False, default=str)))
+        pid = cur.lastrowid
+        _guardar_piezas(c, pid, piezas)
+    return pid
+
+
+def cambiar_tipo(pid: int, hoja: str, tipo: str):
+    if tipo not in X.TIPOS:
+        raise ErrorPlan("Tipo de hoja no válido.")
+    with db() as c:
+        p = _plan_row(c, pid)
+        if p["estado"] != "limpio":
+            raise ErrorPlan("El tipo de hoja solo se cambia antes de generar. Sube el archivo de nuevo si necesitas otro.", 409)
+        m = _meta(p)
+        tipos = {**m.get("tipos", {}), hoja: tipo}
+        r, piezas = _leer_con_tipos(Path(p["ruta"]), tipos)
+        if hoja not in {h["nombre"] for h in r["hojas"]}:
+            raise ErrorPlan("Esa hoja no existe en el archivo.", 404)
+        c.execute("UPDATE plan SET meta=? WHERE id=?", (json.dumps(_meta_de(r, tipos, m.get("opciones", dict(OPCIONES_DEFECTO))), ensure_ascii=False, default=str), pid))
+        _guardar_piezas(c, pid, piezas)
+
+
+def cambiar_opciones(pid: int, spot: int, cuna: int):
+    for v, lo, hi, n in ((spot, 5, 60, "del spot"), (cuna, 5, 90, "de la cuña")):
+        if not isinstance(v, int) or not lo <= v <= hi:
+            raise ErrorPlan(f"La duración {n} debe estar entre {lo} y {hi} segundos.")
+    with db() as c:
+        p = _plan_row(c, pid)
+        m = _meta(p)
+        m["opciones"] = {"duracion_spot": spot, "duracion_cuna": cuna}
+        c.execute("UPDATE plan SET meta=? WHERE id=?", (json.dumps(m, ensure_ascii=False, default=str), pid))
+
+
+# ---------------------------------------------------------------------------- redacción
+def _opciones(c, pid: int) -> dict:
+    return {**OPCIONES_DEFECTO, **_meta(_plan_row(c, pid)).get("opciones", {})}
+
+
+def _redactar(pid: int, zid: int, indicacion: str = ""):
+    """Redacta una pieza y guarda el resultado. Deja el error en la pieza si falla."""
+    with db() as c:
+        r = c.execute("SELECT * FROM plan_pieza WHERE id=? AND plan_id=?", (zid, pid)).fetchone()
+        if not r:
+            raise ErrorPlan("No encuentro esa pieza.", 404)
+        opciones = _opciones(c, pid)
+    din = json.loads(r["filas"])
+    try:
+        copy, origen = IA.generar(r["tipo"], din, opciones, indicacion)
+        avisos = IA.validar(r["tipo"], copy, din, opciones)
+        estado, msg = "listo", ""
+    except IA.ErrorIA as e:
+        copy, origen, avisos, estado, msg = None, None, [], "error", str(e)
+    with db() as c:
+        if estado == "listo":
+            c.execute("UPDATE plan_pieza SET copy=?, origen=?, avisos=?, estado='listo', mensaje='', actualizado=? WHERE id=?",
+                      (json.dumps(copy, ensure_ascii=False), origen, json.dumps(avisos, ensure_ascii=False), time.time(), zid))
+        elif not r["copy"]:   # si ya había un copy, un intento fallido no lo esconde: solo se avisa
+            c.execute("UPDATE plan_pieza SET estado='error', mensaje=?, actualizado=? WHERE id=?", (msg, time.time(), zid))
+    if estado == "error":
+        raise IA.ErrorIA(msg)
+
+
+def regenerar(pid: int, zid: int, indicacion: str = "") -> dict:
+    with db() as c:
+        _plan_row(c, pid)
+    try:
+        _redactar(pid, zid, indicacion[:400])
+    except IA.ErrorIA as e:
+        raise ErrorPlan(str(e), 502)
+    with db() as c:
+        c.execute("UPDATE plan SET estado='listo', mensaje='' WHERE id=? AND estado IN ('limpio','error')", (pid,))
+        return pieza_json(c.execute("SELECT * FROM plan_pieza WHERE id=?", (zid,)).fetchone())
+
+
+def _correr(pid: int, incluir_editadas: bool):
+    try:
+        with db() as c:
+            zs = [r["id"] for r in c.execute("SELECT id, origen, copy FROM plan_pieza WHERE plan_id=? AND tipo IN ('spot','cuna','digital','mail') ORDER BY orden", (pid,))
+                  if incluir_editadas or r["origen"] != "editado"]
+        total, hechas, fallos = len(zs), 0, []
+        lock = threading.Lock()
+
+        def una(zid):
+            nonlocal hechas
+            try:
+                _redactar(pid, zid)
+            except IA.ErrorIA as e:
+                with lock:
+                    fallos.append(str(e))
+            finally:
+                with lock:
+                    hechas += 1
+                    with db() as c:
+                        c.execute("UPDATE plan SET progreso=?, mensaje=? WHERE id=?", (hechas / max(total, 1), f"Redactando {hechas} de {total}", pid))
+        with ThreadPoolExecutor(max_workers=3) as ex:
+            list(ex.map(una, zs))
+        with db() as c:
+            if fallos and len(fallos) == total:
+                c.execute("UPDATE plan SET estado='error', progreso=1, mensaje=? WHERE id=?", (fallos[0], pid))
+            else:
+                msg = f"{len(fallos)} pieza(s) no se pudieron redactar: regenéralas una por una." if fallos else "Listo"
+                c.execute("UPDATE plan SET estado='listo', progreso=1, mensaje=? WHERE id=?", (msg, pid))
+    except Exception as e:  # nada debe dejar el plan «generando» para siempre
+        with db() as c:
+            c.execute("UPDATE plan SET estado='error', mensaje=? WHERE id=?", (f"Error inesperado: {e}", pid))
+    finally:
+        _vivos.discard(pid)
+
+
+def lanzar(pid: int, incluir_editadas: bool = False):
+    with db() as c:
+        p = _plan_row(c, pid)
+        if pid in _vivos:
+            raise ErrorPlan("Ya se están redactando las propuestas.", 409)
+        n = c.execute("SELECT COUNT(*) FROM plan_pieza WHERE plan_id=? AND tipo IN ('spot','cuna','digital','mail')", (pid,)).fetchone()[0]
+        if not n:
+            raise ErrorPlan("En este archivo no hay piezas de Jumbo que lleven copy (spot, cuña, digital o mail).")
+        c.execute("UPDATE plan SET estado='generando', progreso=0, mensaje='Empezando…' WHERE id=?", (pid,))
+    _vivos.add(pid)
+    threading.Thread(target=_correr, args=(pid, incluir_editadas), daemon=True).start()
+
+
+def estado(pid: int) -> dict:
+    with db() as c:
+        p = _plan_row(c, pid)
+        piezas = [{"id": r["id"], "estado": r["estado"], "version": int((r["actualizado"] or 0) * 1000)}
+                  for r in c.execute("SELECT id, estado, actualizado FROM plan_pieza WHERE plan_id=? ORDER BY orden", (pid,))]
+    return {"estado": p["estado"], "progreso": p["progreso"], "mensaje": p["mensaje"], "piezas": piezas}
+
+
+# ---------------------------------------------------------------------------- edición
+def guardar_copy(pid: int, zid: int, nuevo: dict) -> dict:
+    with db() as c:
+        _plan_row(c, pid)
+        r = c.execute("SELECT * FROM plan_pieza WHERE id=? AND plan_id=?", (zid, pid)).fetchone()
+        if not r:
+            raise ErrorPlan("No encuentro esa pieza.", 404)
+        din = json.loads(r["filas"])
+        campos = {f["clave"]: f for f in IA.campos_de(r["tipo"], len(din) if r["tipo"] == "mail" else 0)}
+        if not campos:
+            raise ErrorPlan("Esta pieza no lleva copy.")
+        actual = json.loads(r["copy"]) if r["copy"] else IA.vacio(r["tipo"], len(din) if r["tipo"] == "mail" else 0)
+        cambio = False
+        for k, v in (nuevo or {}).items():
+            if k not in campos:
+                raise ErrorPlan(f"Campo desconocido: {k}")
+            v = str(v or "").strip()
+            if len(v) > campos[k]["max"] * 3:
+                raise ErrorPlan(f"«{campos[k]['etiqueta']}» es demasiado largo.")
+            if actual.get(k, "") != v:
+                actual[k] = v
+                cambio = True
+        opciones = _opciones(c, pid)
+        avisos = IA.validar(r["tipo"], actual, din, opciones)
+        if cambio:
+            c.execute("UPDATE plan_pieza SET copy=?, origen='editado', avisos=?, estado='listo', mensaje='', actualizado=? WHERE id=?",
+                      (json.dumps(actual, ensure_ascii=False), json.dumps(avisos, ensure_ascii=False), time.time(), zid))
+            c.execute("UPDATE plan SET estado='listo' WHERE id=? AND estado='limpio'", (pid,))
+        return pieza_json(c.execute("SELECT * FROM plan_pieza WHERE id=?", (zid,)).fetchone())
+
+
+# ---------------------------------------------------------------------------- wireframe y Excel
+def wireframe(pid: int, zid: int) -> bytes:
+    with db() as c:
+        _plan_row(c, pid)
+        r = c.execute("SELECT * FROM plan_pieza WHERE id=? AND plan_id=?", (zid, pid)).fetchone()
+    if not r or r["tipo"] not in ("digital", "mail"):
+        raise ErrorPlan("Esta pieza no tiene wireframe.", 404)
+    din = json.loads(r["filas"])
+    copy = json.loads(r["copy"]) if r["copy"] else IA.vacio(r["tipo"], len(din) if r["tipo"] == "mail" else 0)
+    if r["tipo"] == "digital":
+        return W.digital_png(copy, din[0], _titulo(din, "digital", r["hoja"]))
+    return W.mail_png(copy, din, f"Mail · {r['hoja']}")
+
+
+def exportar(pid: int) -> Path:
+    with db() as c:
+        p = _plan_row(c, pid)
+        filas = c.execute("SELECT * FROM plan_pieza WHERE plan_id=? ORDER BY orden", (pid,)).fetchall()
+    if not any(r["copy"] for r in filas if r["tipo"] in X.CON_COPY) and any(r["tipo"] in X.CON_COPY for r in filas):
+        raise ErrorPlan("Primero genera las propuestas de copy.")
+    piezas = [{"hoja": r["hoja"], "tipo": r["tipo"], "dinamicas": json.loads(r["filas"]), "copy": json.loads(r["copy"]) if r["copy"] else None,
+               "origen": r["origen"], "avisos": json.loads(r["avisos"] or "[]")} for r in filas]
+    destino = config.EXPORTS / f"plan-{pid}.xlsx"   # un solo archivo por plan: volver a armar lo reemplaza
+    XE.construir({"meta": _meta(p), "nombre": p["nombre"]}, piezas, destino)
+    with db() as c:
+        c.execute("UPDATE plan SET archivo_export=?, exportado_en=? WHERE id=?", (destino.name, time.time(), pid))
+    return destino
+
+
+def ruta_excel(pid: int) -> tuple[Path, str]:
+    with db() as c:
+        p = _plan_row(c, pid)
+    if not p["archivo_export"]:
+        raise ErrorPlan("El Excel pasó al backup. Pulsa «Volver a armar el Excel» para generarlo de nuevo." if p["archivado_en"]
+                        else "Todavía no se ha armado el Excel.", 404)
+    ruta = config.EXPORTS / Path(p["archivo_export"]).name
+    if not ruta.exists():
+        raise ErrorPlan("El archivo ya no está en el servidor. Vuelve a armarlo.", 404)
+    return ruta, XE.nombre_descarga(p["nombre"])
+
+
+# ---------------------------------------------------------------------------- Word del spot
+def word_spot(pid: int, zid: int) -> tuple[bytes, str]:
+    with db() as c:
+        p = _plan_row(c, pid)
+        r = c.execute("SELECT * FROM plan_pieza WHERE id=? AND plan_id=?", (zid, pid)).fetchone()
+        opciones = {**OPCIONES_DEFECTO, **_meta(p).get("opciones", {})}
+    if not r or r["tipo"] not in ("spot", "cuna"):
+        raise ErrorPlan("El Word solo existe para spots y cuñas.", 404)
+    copy = json.loads(r["copy"]) if r["copy"] else {}
+    if not (copy.get("locucion") or "").strip():
+        raise ErrorPlan("Esta pieza todavía no tiene locución.")
+    g = json.loads(r["filas"])[0]
+    b = g[0]
+    ref = ("LLAMADO: " + re.sub(r"\s+", " ", b["texto_llamado"]).strip()) if b["llamado"] else W._nombre(g)
+    ref = ref.upper()
+    ref = ref[:70].rstrip() + "…" if len(ref) > 70 else ref
+    productos = [f["desc_sistema"] or f["desc_folleto"] for f in g] if not b["llamado"] else ["Llamado multimarca"]
+    unidades = " ".join(t for t in (f"{b['unidades']} unidades" if str(b["unidades"]).strip() not in ("", "None") else "",) if t)
+    if b["garantia"]:
+        unidades = (unidades + "\n" if unidades else "") + "Garantía: " + b["garantia"].lower()
+    tipo = r["tipo"]
+    seg = int(opciones["duracion_spot" if tipo == "spot" else "duracion_cuna"])
+    datos = WD.spot_docx(medio="SPOT TV" if tipo == "spot" else "CUÑA RADIO", ref=ref, segundos=seg, locucion=copy["locucion"],
+                         productos=productos, vigencia=(b["vigencia"] or "").upper(), unidades=unidades)
+    base = re.sub(r"\s+", " ", re.sub(r"[^\w\- ]+", " ", W._nombre(g) if not b["llamado"] else "Llamado", flags=re.U)).strip()[:50] or "pieza"
+    return datos, f"{'Spot' if tipo == 'spot' else 'Cuña'} Jumbo - {base}.docx"
+
+
+# ---------------------------------------------------------------------------- backup de los Excel
+def _meses_dir(ts: float) -> str:
+    return time.strftime("%Y-%m", time.localtime(ts))
+
+
+def _por_mover(c, dias: int) -> list:
+    """Planes con más de `dias` días que todavía tienen algún archivo fuera del backup: el Excel armado, o el original si no se movió.
+    Un plan archivado al que se le vuelve a armar el Excel vuelve a quedar pendiente (solo se mueve el archivo nuevo)."""
+    return c.execute("""SELECT id, ruta, archivo_export, creado_en FROM plan
+                        WHERE creado_en<? AND estado!='generando' AND (archivo_export IS NOT NULL OR ruta NOT LIKE '%/backup/plan/%')""",
+                     (time.time() - dias * 86400,)).fetchall()
+
+
+def pendientes_backup(dias: int) -> int:
+    if dias <= 0:
+        return 0
+    with db() as c:
+        return len(_por_mover(c, dias))
+
+
+def mover_a_backup(dias: int) -> dict:
+    """Pasa a data/backup/plan/AAAA-MM/plan-N los archivos de los planes con más de `dias` días: el Excel que subió el cliente
+    y el que armó la plataforma. No se borra nada. El plan sigue abierto (vive en la base) y el Excel se puede volver a armar."""
+    import shutil
+    if dias <= 0:
+        return {"planes": 0, "archivos": 0}
+    raiz = config.DATA / "backup" / "plan"
+    n_planes = n_archivos = 0
+    with db() as c:
+        viejos = _por_mover(c, dias)
+    for p in viejos:
+        if p["id"] in _vivos:
+            continue
+        carpeta = raiz / _meses_dir(p["creado_en"]) / f"plan-{p['id']}"
+        carpeta.mkdir(parents=True, exist_ok=True)
+        nueva_ruta = p["ruta"]
+        for origen in (Path(p["ruta"]), (config.EXPORTS / Path(p["archivo_export"]).name) if p["archivo_export"] else None):
+            if origen and origen.exists() and raiz not in origen.parents:   # lo que ya está en el backup no se vuelve a mover
+                destino = carpeta / origen.name
+                if destino.exists():
+                    destino = carpeta / f"{int(time.time())}-{origen.name}"
+                shutil.move(str(origen), str(destino))
+                n_archivos += 1
+                if str(origen) == p["ruta"]:
+                    nueva_ruta = str(destino)
+        with db() as c:
+            c.execute("UPDATE plan SET ruta=?, archivo_export=NULL, archivado_en=? WHERE id=?", (nueva_ruta, time.time(), p["id"]))
+        n_planes += 1
+    return {"planes": n_planes, "archivos": n_archivos}
+
+
+def resumen_backup(dias: int) -> dict:
+    with db() as c:
+        archivados = c.execute("SELECT COUNT(*) FROM plan WHERE archivado_en IS NOT NULL").fetchone()[0]
+    return {"dias": dias, "carpeta": "data/backup/plan", "pendientes": pendientes_backup(dias), "archivados": archivados}

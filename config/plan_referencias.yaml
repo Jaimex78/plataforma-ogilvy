@@ -1,0 +1,44 @@
+# Referencias de cómo escribe Jumbo, sacadas del material que mandó el equipo (spot de TV del 6 de octubre,
+# pantallas digitales de marzo y septiembre, mail de septiembre). Sirven solo de guía de tono y de estructura:
+# la IA no debe copiar sus datos. Se pueden editar aquí sin tocar código.
+
+spot:
+  entrada:
+    tipo_de_dinamica: producto
+    productos:
+      - {nombre_en_folleto: "Smart TV QLED Caixun 43 pulgadas", marca: CAIXUN, caracteristicas: "Ref tv: C43KAFZQ"}
+      - {nombre_en_sistema: "Barra de sonido AWEI KA51", marca: AWEI}
+    precio_con_tarjeta_cencosud: "$779.900"
+    vigencia: "08 AL 14 DE OCTUBRE"
+  salida:
+    locucion: "¡Aniversario Jumbo! Hasta el 14 de octubre, Smart TV QLED Caixun de 43 pulgadas más barra de sonido Awei KA51 a $779.900. ¡Te esperamos!"
+  nota: "Esa semana la campaña era de aniversario. No menciones aniversario si el dato de la pieza no lo dice."
+
+digital:
+  - nombre: "Electrodomésticos (llamado de varias marcas)"
+    salida:
+      ap_titular: "¡Experiencias que se renuevan en casa!"
+      ap_apoyo: ""
+      pr_titular: "Hasta 50% dto."
+      pr_oferta: "Pagando con Tarjeta Cencosud, hasta 55% dto."
+      pr_detalle: "En nevecones, neveras, lavadoras y estufas de las marcas LG, Samsung, Whirlpool, Mabe, Haceb, Midea, Challenger y Abba."
+      pr_nota: ""
+      ci_texto: "Visítanos o compra en"
+      ci_url: "www.jumbocolombia.com"
+  - nombre: "Cuidado personal (lleva y paga)"
+    salida:
+      ap_titular: "¡Rutinas de cuidado para brillar!"
+      ap_apoyo: ""
+      pr_titular: "Lleva 3 paga 2 o lleva 4 paga 2"
+      pr_oferta: "Lleva 4 paga 2 pagando con Tarjeta Cencosud"
+      pr_detalle: "En jabones tocador Palmolive, higiene personal Listerine, Lubriderm, Sedal, Ego y Axe, cremas corporales y cuidado facial Nivea y desodorantes Dove y Rexona."
+      pr_nota: "2.000 unidades · Combínalos como quieras"
+      ci_texto: "Visítanos o compra en"
+      ci_url: "www.jumbocolombia.com"
+
+mail:
+  hero_titular: "Ahorra en grande con Jumbo todos los días"
+  llamado:
+    titular: "¡Renueva tu hogar con los mejores descuentos!"
+    texto: "Encuentra pequeños electrodomésticos de tus marcas favoritas. Hasta 45% de descuento con cualquier medio de pago y hasta 55% pagando con Tarjeta Cencosud, en referencias seleccionadas. ¡Aprovecha y llévate tus favoritos al mejor precio!"
+  cta: "¡Visítanos!"
