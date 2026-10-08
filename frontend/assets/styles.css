@@ -454,3 +454,8 @@ input[type=checkbox]{width:18px;height:18px;accent-color:var(--primario);margin:
 .dlg-wf .dlg-img{max-height:78vh;overflow:auto;border-radius:12px;background:var(--g050)}
 .dlg-wf img{display:block;width:100%;height:auto}
 @media(max-width:1000px){.pz-cols{grid-template-columns:1fr}.pz-der{position:static}}
+
+/* ---------- selector de perfiles: la entrada de Administración va aparte de los clientes ---------- */
+.menu-clientes button[data-cli="__admin"]{border-top:1px solid var(--g150);margin-top:6px;padding-top:12px}
+.menu-clientes button.admin-on{font-weight:700}
+@media(max-width:900px){.side{overflow:visible}.menu-clientes{z-index:60}}

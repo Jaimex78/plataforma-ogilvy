@@ -1,5 +1,6 @@
 // Plataforma Tarjeta Cencosud · interfaz. Sin dependencias ni paso de compilación.
 const $app = document.getElementById('app');
+const V = new URL(import.meta.url).search;   // ?v=<huella de los archivos>: cada despliegue cambia la dirección y nada queda viejo en la caché
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const MESES = ['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'];
 const I = { check: '<svg class="i" viewBox="0 0 24 24"><path d="M4 12l5 5 11-11"/></svg>' };
@@ -112,7 +113,12 @@ const ctxModulo = () => ({ api, toast, esc, shell, tit, $, go, fecha, I, pedirBl
 
 // ----------------------------------------------------------------- tema y cliente
 let clienteSlug = '';
-const clienteActual = () => (yo.clientes || []).find(c => c.slug === clienteSlug) || (yo.clientes || [])[0] || null;
+// Además de cada cliente hay un perfil aparte, «Administración», con lo que vale para toda la plataforma. Solo lo ve quien administra.
+const ADMIN = '__admin';
+const enAdmin = () => !!yo && yo.admin && clienteSlug === ADMIN;
+const clienteActual = () => clienteSlug === ADMIN ? null : (yo.clientes || []).find(c => c.slug === clienteSlug) || (yo.clientes || [])[0] || null;
+// Clientes que tienen ajustes propios (el detalle de cada apartado vive en config.js).
+const CLIENTES_CON_AJUSTES = ['tarjeta', 'jumbo'];
 function elegirCliente(slug) {
   clienteSlug = slug; try { sessionStorage.setItem('pp_cliente', slug); } catch {}
 }
@@ -145,13 +151,17 @@ const IC = {
 const ico = k => `<svg class="ic" viewBox="0 0 24 24">${IC[k] || IC.inicio}</svg>`;
 const logoCliente = c => c && c.logo ? `<img src="${esc(c.logo)}" alt="${esc(c.nombre)}">` : `<span class="sin-logo">${esc(c ? c.nombre : 'Ogilvy')}</span>`;
 function shell(contenido, activo = '') {
-  const cli = clienteActual(), muchos = (yo.clientes || []).length > 1;
+  const cli = clienteActual(), admin = enAdmin(), muchos = (yo.clientes || []).length > 1 || yo.admin;
   aplicarTema(cli);
+  if (admin) document.title = 'Administración · Plataforma Ogilvy';
   const ini = ((yo.nombre || '?').match(/\p{L}+/gu) || ['?']).slice(0, 2).map(w => w[0]).join('').toUpperCase();
   const it = (h, t, k, extra = '', icono = k) => `<a class="it ${activo === k ? 'on' : ''}" href="${h}">${ico(icono)}<span>${t}</span>${extra}</a>`;
   // módulos del cliente, agrupados
   let nav = '';
-  if (cli) {
+  if (admin) {
+    nav += `<div class="grupo">Administración</div>${it('#/', 'Inicio', 'inicio')}${it('#/usuarios', 'Usuarios', 'usuarios')}${it('#/clientes', 'Clientes', 'clientes')}${it('#/actividad', 'Actividad', 'actividad')}`
+      + `<div class="grupo">Ajustes</div>${it('#/configuracion', 'Configuración general', 'config')}`;
+  } else if (cli) {
     nav += `<div class="grupo">${esc(cli.nombre)}</div>${it('#/', 'Inicio', 'inicio')}`;
     const grupos = {};
     cli.modulos.forEach(m => (grupos[m.grupo] = grupos[m.grupo] || []).push(m));
@@ -163,14 +173,15 @@ function shell(contenido, activo = '') {
         } else nav += it(m.vista, esc(m.nombre), ACTIVO_DE[m.id] || ('m-' + m.id), m.listo ? '' : '<span class="dev">En proceso</span>', m.icono);
       });
     });
+    // los ajustes propios del cliente van dentro de su espacio, solo para quien administra
+    if (yo.admin && CLIENTES_CON_AJUSTES.includes(cli.slug)) nav += `<div class="grupo">Ajustes</div>${it('#/ajustes/' + cli.slug, 'Configuración', 'ajustes-' + cli.slug, '', 'config')}`;
   }
-  if (yo.admin) nav += `<div class="grupo">Administración</div>${it('#/usuarios', 'Usuarios', 'usuarios', '')}${it('#/clientes', 'Clientes', 'clientes')}${it('#/actividad', 'Actividad', 'actividad')}${it('#/configuracion', 'Configuración', 'config')}`;
   $app.innerHTML = `
   <div class="app">
     <aside class="side">
       <div class="marca">
-        ${muchos ? `<button class="logo-cli" id="cambiaCli" aria-haspopup="true">${logoCliente(cli)}<span class="cambia">⌄</span></button>` : `<div class="logo-cli">${logoCliente(cli)}</div>`}
-        <div class="menu-clientes hide" id="menuCli">${(yo.clientes || []).map(c => `<button data-cli="${esc(c.slug)}"><i style="background:${esc(c.primario)}"></i>${c.logo ? `<img src="${esc(c.logo)}" alt="">` : ''}<span>${esc(c.nombre)}</span></button>`).join('')}</div>
+        ${muchos ? `<button class="logo-cli" id="cambiaCli" aria-haspopup="true">${admin ? '<span class="sin-logo">Administración</span>' : logoCliente(cli)}<span class="cambia">⌄</span></button>` : `<div class="logo-cli">${logoCliente(cli)}</div>`}
+        <div class="menu-clientes hide" id="menuCli">${(yo.clientes || []).map(c => `<button data-cli="${esc(c.slug)}"><i style="background:${esc(c.primario)}"></i>${c.logo ? `<img src="${esc(c.logo)}" alt="">` : ''}<span>${esc(c.nombre)}</span></button>`).join('')}${yo.admin ? `<button data-cli="${ADMIN}" class="${admin ? 'admin-on' : ''}"><i style="background:#1C1C1E"></i><span>Administración</span></button>` : ''}</div>
       </div>
       <nav>${nav || '<div class="grupo">Sin módulos</div>'}</nav>
       <div class="yo"><div class="ava">${esc(ini)}</div><button class="quien" id="miCuenta" title="Mi cuenta"><b>${esc(yo.nombre)}</b><span>${esc(yo.cargo || ROL[yo.rol] || 'Usuario')}</span></button><button class="salir" id="salir">Salir</button></div>
@@ -286,7 +297,7 @@ function vistaCambiar() {
 function iniciarSesion() {
   let g = ''; try { g = sessionStorage.getItem('pp_cliente') || ''; } catch {}
   const mios = (yo.clientes || []).map(c => c.slug);
-  clienteSlug = mios.includes(g) ? g : (mios[0] || '');
+  clienteSlug = mios.includes(g) || (yo.admin && g === ADMIN) ? g : (mios[0] || (yo.admin ? ADMIN : ''));
 }
 
 // ------------------------------------------------------------------ inicio
@@ -892,69 +903,13 @@ async function vistaActividad() {
   pintar();
 }
 
-// ------------------------------------------------------------ configuración
-const listaRespaldos = items => items.length ? `<table class="t"><tr><th>Respaldo</th><th>Cuándo</th><th>Tamaño</th><th></th></tr>${items.map(r => `<tr><td class="xs">${esc(r.nombre)}</td><td class="xs">${fecha(r.ts, true)}</td><td class="xs">${r.mb} MB</td><td><a class="btn sm ghost" href="/api/respaldos/${encodeURIComponent(r.nombre)}">Descargar</a></td></tr>`).join('')}</table>` : '<p class="muted sm">Todavía no hay respaldos.</p>';
-async function vistaConfig() {
-  const d = await api('/configuracion'), sis = await api('/sistema'), resp = await api('/respaldos');
-  const A = d.ajustes; const cols = { jumbo: [...A.columnas_jumbo], metro: [...A.columnas_metro] };
-  const N = (k, t, ayuda, paso = 1) => `<div><label>${t}</label><input type="text" class="num-in" data-k="${k}" value="${A[k]}"><small>${ayuda} (${d.limites[k][0]} a ${d.limites[k][1]})</small></div>`;
-  const colPanel = ch => `<div><h2 class="s" style="text-transform:capitalize">${ch}</h2><div id="cl-${ch}"></div>
-    <div style="display:flex;gap:8px;margin-top:10px"><select id="ad-${ch}" style="flex:1"></select><button class="btn sm" id="ag-${ch}">Agregar</button></div>
-    <button class="btn sm ghost" id="rs-${ch}" style="margin-top:8px">Restablecer a lo definido</button></div>`;
-  shell(`${tit('Administración', '<b>Configuración</b>', 'engranaje')}
-    <div class="panel" style="margin-top:26px"><h2>Seguridad</h2><p class="sm muted">Sesión, bloqueo y contraseñas.</p>
-      <div class="fila-inputs">${N('sesion_horas', 'Horas de sesión', 'Pasado este tiempo se vuelve a iniciar sesión')}${N('intentos_max', 'Intentos fallidos', 'Antes de bloquear la cuenta')}${N('bloqueo_min', 'Minutos de bloqueo', 'Cuánto dura')}${N('clave_min', 'Largo mínimo de contraseña', 'Caracteres')}</div>
-      <button class="btn k" data-g="seg">Guardar seguridad</button></div>
-    <div class="panel"><h2>Verificación</h2><p class="sm muted">Cuánta seguridad exige la plataforma para confirmar sola una dinámica. Más alto = te pregunta más veces.</p>
-      <div class="fila-inputs">${N('umbral_seguro', 'Umbral de seguridad', 'Puntaje mínimo')}${N('margen_seguro', 'Ventaja sobre la segunda opción', 'Diferencia mínima')}</div>
-      <button class="btn k" data-g="ver">Guardar verificación</button></div>
-    <div class="panel"><h2>Texto de la dinámica</h2><p class="sm muted" style="margin-bottom:12px">La columna <b>descripcion_folleto</b> arma la dinámica completa, por ejemplo «40% Tarjeta Cencosud En pollo fresco y congelado». Aquí cambias cómo se nombra el medio de pago.</p>
-      <div class="field" style="max-width:340px"><label>Nombre del medio de pago</label><input type="text" id="etq" value="${esc(A.etiqueta_medio)}" maxlength="40"></div>
-      <button class="btn k" id="gtmc">Guardar texto</button></div>
-    <div class="panel"><h2>Columnas del Excel</h2><p class="sm muted" style="margin-bottom:14px">Lo que recibe el equipo de Tarjeta en cada cadena. Ordena con las flechas.</p>
-      <div class="cols">${colPanel('jumbo')}${colPanel('metro')}</div>
-      <button class="btn k" id="gcols" style="margin-top:18px">Guardar columnas</button></div>
-    <div class="panel"><h2>Retención de archivos</h2><p class="sm muted">Borra del disco las capturas, PDF y Excel de generaciones con más de cierto tiempo. 0 = no borrar nunca.</p>
-      <div class="fila-inputs">${N('retencion_dias', 'Días a conservar', 'Después se borran')}</div>
-      <button class="btn k" data-g="ret">Guardar retención</button> <button class="btn" id="purgar">Borrar ahora lo antiguo</button></div>
-    <div class="panel"><h2>Respaldos</h2><p class="sm muted">Copia de la base de datos (personas, generaciones, biblioteca y ajustes). Las capturas, los PDF y los Excel no entran: viven en carpetas aparte.</p>
-      <div class="fila-inputs">${N('respaldo_auto_horas', 'Respaldo automático cada (horas)', 'Se hace solo. 0 lo apaga')}${N('respaldos_max', 'Respaldos a conservar', 'Los más viejos se borran solos')}</div>
-      <button class="btn k" data-g="resp">Guardar respaldos</button> <button class="btn" id="respaldar">Respaldar ahora</button>
-      <div id="listaResp" style="margin-top:14px">${listaRespaldos(resp.items)}</div></div>
-    <div id="panelIA"></div>
-    <div class="panel"><h2>Sistema</h2><table class="t" style="margin-top:10px"><tr><th>Dato</th><th>Valor</th></tr>
-      <tr><td>Usuarios · generaciones · capturas · matrices</td><td>${sis.conteos.usuario} · ${sis.conteos.campana} · ${sis.conteos.captura} · ${sis.conteos.biblioteca}</td></tr>
-      <tr><td>Espacio usado: cargas · Excel · biblioteca</td><td>${sis.uploads_mb} MB · ${sis.exports_mb} MB · ${sis.biblioteca_mb} MB</td></tr>
-      <tr><td>Disco libre</td><td>${sis.disco_libre_gb} GB</td></tr>
-      <tr><td>Lectura de capturas (OCR local)</td><td>${sis.ocr ? 'Disponible' : '<b>No disponible</b>: el cruce usa solo el PDF y la matriz'}</td></tr>
-      <tr><td>Sesión</td><td>Por token en la pestaña, sin cookies</td></tr></table></div>`, 'config');
-  import('./plan.js').then(m => m.panelIA(ctxModulo(), $('panelIA'))).catch(x => { $('panelIA').innerHTML = ''; toast(x.message, true); });
-  const pintarCols = ch => {
-    $('cl-' + ch).innerHTML = cols[ch].map((c, i) => `<div class="colitem"><span>${esc(d.columnas_disponibles[c] || c)}</span>
-      <button data-u="${ch}:${i}" ${i === 0 ? 'disabled' : ''}>▲</button><button data-d="${ch}:${i}" ${i === cols[ch].length - 1 ? 'disabled' : ''}>▼</button><button data-x="${ch}:${i}">✕</button></div>`).join('');
-    const libres = Object.keys(d.columnas_disponibles).filter(c => !cols[ch].includes(c));
-    $('ad-' + ch).innerHTML = libres.map(c => `<option value="${c}">${esc(d.columnas_disponibles[c])}</option>`).join('');
-    document.querySelectorAll(`[data-u^="${ch}:"]`).forEach(b => b.onclick = () => { const i = +b.dataset.u.split(':')[1]; [cols[ch][i - 1], cols[ch][i]] = [cols[ch][i], cols[ch][i - 1]]; pintarCols(ch); });
-    document.querySelectorAll(`[data-d^="${ch}:"]`).forEach(b => b.onclick = () => { const i = +b.dataset.d.split(':')[1]; [cols[ch][i + 1], cols[ch][i]] = [cols[ch][i], cols[ch][i + 1]]; pintarCols(ch); });
-    document.querySelectorAll(`[data-x^="${ch}:"]`).forEach(b => b.onclick = () => { cols[ch].splice(+b.dataset.x.split(':')[1], 1); pintarCols(ch); });
-  };
-  ['jumbo', 'metro'].forEach(ch => {
-    pintarCols(ch);
-    $('ag-' + ch).onclick = () => { const v = $('ad-' + ch).value; if (v) { cols[ch].push(v); pintarCols(ch); } };
-    $('rs-' + ch).onclick = () => { cols[ch] = [...d.defecto[ch]]; pintarCols(ch); };
-  });
-  const guardar = async cambios => { try { await api('/configuracion', { method: 'PUT', body: cambios }); toast('Guardado.'); } catch (x) { toast(x.message, true); } };
-  document.querySelectorAll('[data-g]').forEach(b => b.onclick = () => {
-    const grupo = { seg: ['sesion_horas', 'intentos_max', 'bloqueo_min', 'clave_min'], ver: ['umbral_seguro', 'margen_seguro'], ret: ['retencion_dias'], resp: ['respaldo_auto_horas', 'respaldos_max'] }[b.dataset.g];
-    guardar(Object.fromEntries(grupo.map(k => [k, document.querySelector(`[data-k="${k}"]`).value.replace(',', '.')])));
-  });
-  $('respaldar').onclick = async () => { try { await api('/respaldos', { method: 'POST' }); const r = await api('/respaldos'); $('listaResp').innerHTML = listaRespaldos(r.items); toast('Respaldo hecho.'); } catch (x) { toast(x.message, true); } };
-  $('gcols').onclick = () => guardar({ columnas_jumbo: cols.jumbo, columnas_metro: cols.metro });
-  $('gtmc').onclick = () => guardar({ etiqueta_medio: $('etq').value });
-  $('purgar').onclick = async () => {
-    if (!confirm('Se borrarán del disco los archivos de las generaciones con más días que los indicados. ¿Continuar?')) return;
-    try { const r = await api('/configuracion/purgar', { method: 'POST' }); toast(`Borradas ${r.generaciones} generaciones y ${r.excels} Excel.`); } catch (x) { toast(x.message, true); }
-  };
+// ----------------------------------------------------------- inicio del perfil Administración
+function vistaAdminInicio() {
+  const tarjetas = [['#/usuarios', 'Usuarios', 'usuarios', 'Personas, cargos y a qué clientes y módulos entra cada una.'], ['#/clientes', 'Clientes', 'clientes', 'Logo, colores y módulos de cada cliente.'],
+    ['#/actividad', 'Actividad', 'actividad', 'Quién entró, subió y descargó qué.'], ['#/configuracion', 'Configuración general', 'config', 'Seguridad, respaldos de la base y estado del sistema.']];
+  shell(`${tit('Administración', 'Hola, <b>' + esc((yo.nombre || '').split(/[ (]/)[0]) + '</b>')}
+    <p class="muted" style="margin:-8px 0 8px;max-width:46em">Lo que vale para toda la plataforma. Lo propio de cada cliente está en su espacio, en «Configuración».</p>
+    <div class="mods" style="margin-top:18px">${tarjetas.map(([h, t, ic, d]) => `<a class="mod rise" href="${h}"><span class="ic"><svg viewBox="0 0 24 24">${IC[ic] || IC.inicio}</svg></span><b>${t}</b><span class="d">${d}</span></a>`).join('')}</div>`, 'inicio');
 }
 
 // ------------------------------------------------------------------ rutas
@@ -968,11 +923,20 @@ async function route() {
     if (h.startsWith('#/login') || h.startsWith('#/cambiar')) return go('#/');
     const tengo = m => (yo.clientes || []).some(c => c.slug === CLIENTE_DE_VISTA && c.modulos.some(x => x.id === m));
     const enTarjeta = () => { if (clienteSlug !== CLIENTE_DE_VISTA) elegirCliente(CLIENTE_DE_VISTA); };
-    // administración (solo quien administra)
-    if (h.startsWith('#/usuarios')) return yo.admin ? vistaUsuarios() : go('#/');
-    if (h.startsWith('#/clientes')) return yo.admin ? vistaClientes() : go('#/');
-    if (h.startsWith('#/actividad')) return yo.admin ? vistaActividad() : go('#/');
-    if (h.startsWith('#/configuracion')) return yo.admin ? vistaConfig() : go('#/');
+    // perfil Administración (solo quien administra): al entrar a sus pantallas el perfil activo pasa a ser ese
+    const enAdministracion = () => { if (clienteSlug !== ADMIN) elegirCliente(ADMIN); };
+    if (h.startsWith('#/usuarios')) { if (!yo.admin) return go('#/'); enAdministracion(); return vistaUsuarios(); }
+    if (h.startsWith('#/clientes')) { if (!yo.admin) return go('#/'); enAdministracion(); return vistaClientes(); }
+    if (h.startsWith('#/actividad')) { if (!yo.admin) return go('#/'); enAdministracion(); return vistaActividad(); }
+    if (h.startsWith('#/configuracion')) { if (!yo.admin) return go('#/'); enAdministracion(); return (await import('./config.js' + V)).montarGeneral(ctxModulo(), h); }
+    // ajustes propios de un cliente, dentro de su espacio
+    const aj = h.match(/^#\/ajustes\/([\w-]+)/);
+    if (aj) {
+      const cl = (yo.clientes || []).find(c => c.slug === aj[1]);
+      if (!yo.admin || !cl || !CLIENTES_CON_AJUSTES.includes(cl.slug)) return go('#/');
+      if (clienteSlug !== cl.slug) elegirCliente(cl.slug);
+      return (await import('./config.js' + V)).montarCliente(ctxModulo(), h, cl);
+    }
     // módulos del cliente Tarjeta Cencosud
     if (h.startsWith('#/matrices')) { if (!tengo('biblioteca')) return go('#/'); enTarjeta(); return vistaMatrices(); }
     if (h.startsWith('#/reportes')) { if (!tengo('reportes')) return go('#/'); enTarjeta(); return vistaReportes(); }
@@ -982,11 +946,12 @@ async function route() {
     if (h.startsWith('#/plan')) {
       if (!(yo.clientes || []).some(c => c.slug === 'jumbo' && c.modulos.some(x => x.id === 'plan_medios'))) return go('#/');
       if (clienteSlug !== 'jumbo') elegirCliente('jumbo');
-      return (await import('./plan.js')).montar(ctxModulo(), h);
+      return (await import('./plan.js' + V)).montar(ctxModulo(), h);
     }
     const mm = h.match(/^#\/m\/(\w+)/);
     if (mm) return vistaModuloEnDesarrollo(mm[1]);
-    // inicio: el de Tarjeta Cencosud tiene su selector de cadena; los demás muestran sus módulos
+    // inicio: el de Administración muestra sus pantallas; el de Tarjeta Cencosud tiene su selector de cadena; los demás muestran sus módulos
+    if (enAdmin()) return vistaAdminInicio();
     const c = clienteActual();
     if (c && c.slug === CLIENTE_DE_VISTA && c.modulos.some(x => x.id === 'generar')) return vistaInicio();
     return vistaClienteInicio();
