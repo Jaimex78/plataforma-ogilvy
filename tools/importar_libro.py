@@ -1,8 +1,9 @@
-"""Publica en la biblioteca cada hoja de uno o más libros de matrices (cada hoja es una matriz).
-Hace lo mismo que el panel "Subir el libro de matrices": agrega las hojas nuevas, actualiza las que
-cambiaron y deja igual las demás. Respeta TARJETA_DATA (base y carpeta de datos).
+"""Publica en la biblioteca cada hoja de uno o más libros de matrices (cada hoja es una matriz). Acepta .ods (con los nombres
+completos de las hojas, recomendado) y .xlsx.
+Hace lo mismo que el panel "Subir matrices": agrega las hojas nuevas, actualiza las que cambiaron, pone el nombre completo a las que
+estaban con el nombre cortado y deja igual las demás. Respeta TARJETA_DATA (base y carpeta de datos).
 
-  .venv/bin/python -m tools.importar_libro "Copia de Jumbo Matrices 14.xlsx" "Copia de Metro Matrices 14.xlsx"
+  .venv/bin/python -m tools.importar_libro "Copia de Jumbo Matrices 14.ods" "Copia de Metro Matrices 14.ods"
   .venv/bin/python -m tools.importar_libro --solo-ver libro.xlsx     # vista previa, no guarda nada
   .venv/bin/python -m tools.importar_libro --usuario admin libro.xlsx
 """
@@ -31,11 +32,12 @@ def main():
             p = bib.analizar_libro(datos, ruta.name)
             print(f"{ruta.name}: {len(p['hojas'])} hojas")
             for h in p["hojas"]:
-                print(f"  [{h['accion']:9}] {h['cadena']:5} {h['anio']}-{h['mes']:02} {h['filas']:4} filas  {h['nombre']}   ({h['hoja']})")
+                antes = f"   (antes: {h['antes']})" if h.get("antes") else ""
+                print(f"  [{h['accion']:9}] {h['cadena']:5} {h['anio']}-{h['mes']:02} {h['filas']:4} filas  {h['nombre']}{antes}")
             continue
         r = bib.guardar_libro(datos, ruta.name, u["id"])
         print(f"{ruta.name} (autor: {u['usuario']}): {len(r['nuevas'])} nuevas, {len(r['actualizadas'])} actualizadas, "
-              f"{len(r['sin_cambios'])} sin cambios, {len(r['omitidas'])} omitidas")
+              f"{len(r['renombradas'])} con nombre completo, {len(r['sin_cambios'])} sin cambios, {len(r['omitidas'])} omitidas")
         for o in r["omitidas"]:
             print("  omitida:", o["hoja"], "-", o["motivo"])
 

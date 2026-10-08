@@ -326,3 +326,70 @@ def test_ods_en_matriz_suelta(mundo):
     d = ods(datos_ods({"Hoja larga de prueba": filas("OTR", "MIM", "262301", 2, "01 AL 02 NOVIEMBRE")}))
     a = carla.post("/api/biblioteca/analizar", files={"archivo": ("Metro Octavilla.ods", d)}, headers=H)
     assert a.status_code == 200 and a.json()["cadena"] == "metro" and a.json()["filas"] == 2
+
+
+# ----------------------------------------------------------------------------- lo que mostraron los archivos reales de Google
+def _libro_dos_formatos(hojas_xlsx: dict, hojas_ods: dict):
+    return libro(hojas_xlsx), ods(datos_ods(hojas_ods))
+
+
+def test_la_precision_de_google_y_las_celdas_vacias_no_cuentan_como_cambio(mundo):
+    """El .xlsx de Google trae 809.2857142857143 (16 cifras) y su .ods 809.285714285714 (15); una celda vacía en uno es '' y en el otro None."""
+    carla, ana = mundo["carla"], mundo["ana"]
+    f_x = filas("OTR", "MIM", "263001", 3, "01 AL 03 NOVIEMBRE")
+    f_o = [list(f) for f in f_x]
+    f_x[0].append(809.2857142857143); f_o[0].append(809.285714285714)         # una columna más con decimales largos
+    f_x[1].append(""); f_o[1].append(None)
+    f_x[2].append(None); f_o[2].append(None)
+    cols = COLS + ["pum"]
+    xlsx = libro({"Hoja 500": []})  # hoja vacía para tener el tipo; se reemplaza abajo con los encabezados extendidos
+    wb = openpyxl.Workbook(); wb.remove(wb.active); ws = wb.create_sheet("Hoja 500"); ws.append(cols)
+    for f in f_x: ws.append(f)
+    b = io.BytesIO(); wb.save(b)
+    carla.post("/api/biblioteca/libro", files={"archivo": ("Metro Matrices 18.xlsx", b.getvalue())}, data={"aprobada": "1"}, headers=H)
+    largo = "Metro Matriz Biblia Inicial Octavilla 01 al 03 Noviembre 2026"
+    o = ods({largo: [cols] + f_o})
+    j = carla.post("/api/biblioteca/libro/analizar", files={"archivo": ("Metro Matrices 18.ods", o)}, headers=H).json()
+    assert [h["accion"] for h in j["hojas"]] == ["renombra"]                  # el mismo contenido: solo recibe su nombre completo
+
+
+def test_hojas_copiadas_con_el_mismo_codigo_se_distinguen_por_su_tamano(mundo):
+    """«Beauty Fest» (93 filas) y «Anchetas» (25) empiezan con la misma nomenclatura: no deben confundirse ni duplicarse."""
+    carla, ana = mundo["carla"], mundo["ana"]
+    grande = filas("FAJ", "MIJ", "263101", 6, "03 AL 20 DICIEMBRE 2026")
+    chica = filas("FAJ", "MIJ", "263101", 2, "12 AL 29 NOVIEMBRE 2026")            # misma primera nomenclatura, otro tamaño
+    carla.post("/api/biblioteca/libro", files={"archivo": ("Jumbo Matrices 18.xlsx", libro({"Hoja 600": grande, "Hoja 601": chica}))}, data={"aprobada": "1"}, headers=H)
+    antes = {m["nombre"]: m["id"] for m in lista(ana, "jumbo")}
+    grande2 = [list(f) for f in grande]; grande2[0][4] = 99.0                       # la grande cambió de contenido
+    B, C = "Jumbo Matriz Biblia Inicial Folleto Beauty Fest del 03 al 20 diciembre 2026", "Jumbo Matriz Biblia Inicial Folleto Anchetas 12 al 29 de Noviembre 2026"
+    o = ods(datos_ods({C: chica, B: grande2}))                                       # y en el libro vienen en otro orden
+    j = {h["hoja"]: h for h in carla.post("/api/biblioteca/libro/analizar", files={"archivo": ("Jumbo Matrices 18.ods", o)}, headers=H).json()["hojas"]}
+    assert j[B]["accion"] == "actualiza" and j[B]["antes"] == "Hoja 600"
+    assert j[C]["accion"] == "renombra" and j[C]["antes"] == "Hoja 601"
+    r = carla.post("/api/biblioteca/libro", files={"archivo": ("Jumbo Matrices 18.ods", o)}, data={"aprobada": "1"}, headers=H).json()
+    assert not r["nuevas"]
+    despues = {m["nombre"]: m["id"] for m in lista(ana, "jumbo")}
+    assert despues[B] == antes["Hoja 600"] and despues[C] == antes["Hoja 601"] and len(despues) == len(antes)
+    assert "Hoja 600" not in despues and "Hoja 601" not in despues
+
+
+def test_hoja_con_solo_un_espacio_es_celda_vacia(tmp_path):
+    from backend.core import ods as O
+    f = tmp_path / "x.ods"
+    f.write_bytes(ods({"Hoja larga de prueba": [["a", "b"], ["x", " "], [" ", "y"]]}))
+    (h,) = O.leer(f)
+    assert list(h.iter_rows(values_only=True)) == [("a", "b"), ("x", None), (None, "y")]
+
+
+def test_el_sufijo_de_nombre_repetido_no_es_un_cambio(mundo):
+    """Si ya había una matriz con ese nombre, la del libro queda «... (2)»; subir el libro otra vez no debe volver a proponer renombrarla."""
+    carla, ana = mundo["carla"], mundo["ana"]
+    N = "Jumbo Matriz Biblia Inicial Octavilla 18 al 20 Septiembre 2026 prueba de repetido"
+    suelta = libro({"Hoja": filas("FAJ", "MIJ", "263201", 3, "18 AL 20 SEPTIEMBRE")})
+    r = carla.post("/api/biblioteca", files={"archivo": (f"{N}.xlsx", suelta)}, data={"cadena": "jumbo", "mes": "9", "anio": "2026", "aprobada": "1"}, headers=H)
+    assert r.status_code == 200, r.text
+    o = ods(datos_ods({N: filas("FAJ", "MIJ", "263202", 4, "18 AL 20 SEPTIEMBRE")}))
+    res = carla.post("/api/biblioteca/libro", files={"archivo": ("Jumbo Matrices 19.ods", o)}, data={"aprobada": "1"}, headers=H).json()
+    assert res["nuevas"] == [N + " (2)"]
+    j = carla.post("/api/biblioteca/libro/analizar", files={"archivo": ("Jumbo Matrices 19.ods", o)}, headers=H).json()
+    assert [h["accion"] for h in j["hojas"]] == ["igual"] and j["hojas"][0]["antes"] is None
