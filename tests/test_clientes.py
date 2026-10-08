@@ -2,6 +2,7 @@
 import io
 import os
 import tempfile
+import time
 from pathlib import Path
 
 TMP = tempfile.mkdtemp()
@@ -140,3 +141,26 @@ def test_editar_y_eliminar_personas(admin):
     assert all(u["usuario"] != "marta" for u in admin.get("/api/usuarios").json())
     yo_id = next(u["id"] for u in admin.get("/api/usuarios").json() if u["usuario"] == "admin")
     assert admin.delete(f"/api/usuarios/{yo_id}", headers=H).status_code == 422
+
+
+def test_respaldos_de_la_base(admin):
+    antes = [x["nombre"] for x in admin.get("/api/respaldos").json()["items"]]   # al arrancar ya se hizo el respaldo automático
+    assert len(antes) <= 1
+    time.sleep(1.1)
+    r = admin.post("/api/respaldos", headers=H)
+    assert r.status_code == 200 and r.json()["nombre"].startswith("tarjeta-") and r.json()["nombre"].endswith(".sqlite")
+    nombre = r.json()["nombre"]
+    assert nombre in [x["nombre"] for x in admin.get("/api/respaldos").json()["items"]]
+    d = admin.get(f"/api/respaldos/{nombre}")
+    assert d.status_code == 200 and d.content[:15] == b"SQLite format 3"        # es una base real y legible
+    assert admin.get("/api/respaldos/..%2Ftarjeta.sqlite").status_code == 404   # no sale de su carpeta
+    assert admin.get("/api/respaldos/otro.sqlite").status_code == 404
+    # se conservan solo los últimos N
+    admin.put("/api/configuracion", json={"respaldos_max": 2}, headers=H)
+    for _ in range(3):
+        time.sleep(1.1)
+        admin.post("/api/respaldos", headers=H)
+    assert len(admin.get("/api/respaldos").json()["items"]) == 2
+    # solo administración
+    pe = crear(admin, "rita", rol="usuario", acceso={"tarjeta": ["reportes"]})
+    assert pe.get("/api/respaldos").status_code == 403 and pe.post("/api/respaldos", headers=H).status_code == 403

@@ -31,6 +31,8 @@ DEFAULTS = {
     "umbral_seguro": 0.70,      # puntaje mínimo para que la plataforma confíe sin preguntar
     "margen_seguro": 0.12,      # ventaja mínima sobre la segunda candidata
     "retencion_dias": 0,        # 0 = no borrar. Si no, borra archivos de generaciones con más de N días
+    "respaldo_auto_horas": 24,  # cada cuántas horas se respalda la base sola. 0 = apagado
+    "respaldos_max": 14,        # cuántos respaldos se conservan
     "etiqueta_medio": "Tarjeta Cencosud",  # cómo se nombra el medio de pago en la descripción armada
     "columnas_jumbo": None,     # None = usa config/plantilla_jumbo.yaml
     "columnas_metro": None,
@@ -38,6 +40,7 @@ DEFAULTS = {
 LIMITES = {
     "sesion_horas": (1, 72), "intentos_max": (3, 20), "bloqueo_min": (1, 120), "clave_min": (8, 64),
     "umbral_seguro": (0.5, 0.95), "margen_seguro": (0.0, 0.5), "retencion_dias": (0, 3650),
+    "respaldo_auto_horas": (0, 720), "respaldos_max": (1, 60),
 }
 
 
