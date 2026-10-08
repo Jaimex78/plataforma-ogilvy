@@ -11,7 +11,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import ajustes, clientes, config
+from . import ajustes, clientes, config, respaldos
 from .auth import seguridad as seg
 from .core import biblioteca as bib
 from .core import servicio
@@ -40,6 +40,7 @@ def _ciclo_retencion():
 def _arranque():
     iniciar()
     _ciclo_retencion()
+    respaldos.ciclo()
     f = seg.bootstrap_admin()
     if f:
         print(f"\n  Primer arranque: usuario 'admin'. La contraseña temporal quedó en:\n  {f}\n")
@@ -759,6 +760,27 @@ def sistema(u: dict = Depends(ADMIN)):
     return {"conteos": n, "uploads_mb": round(peso(config.UPLOADS) / 1e6, 1), "exports_mb": round(peso(config.EXPORTS) / 1e6, 1),
             "biblioteca_mb": round(peso(config.BIBLIOTECA) / 1e6, 1), "disco_libre_gb": round(sh.disk_usage(config.DATA).free / 1e9, 1),
             "ocr": __import__("backend.core.ocr", fromlist=["DISPONIBLE"]).DISPONIBLE, "https": False}
+
+
+@app.get("/api/respaldos")
+def respaldos_lista(u: dict = Depends(ADMIN)):
+    return {"items": respaldos.listar(), "auto_horas": int(ajustes.obtener("respaldo_auto_horas")), "maximo": int(ajustes.obtener("respaldos_max"))}
+
+
+@app.post("/api/respaldos", dependencies=[Depends(seg.anti_csrf)])
+def respaldos_crear(u: dict = Depends(ADMIN)):
+    r = respaldos.crear()
+    seg.auditar(u, "respaldo_manual", r["nombre"])
+    return r
+
+
+@app.get("/api/respaldos/{nombre}")
+def respaldos_bajar(nombre: str, u: dict = Depends(ADMIN)):
+    p = respaldos.ruta(nombre)
+    if not p:
+        raise HTTPException(404, "No encontré ese respaldo.")
+    seg.auditar(u, "respaldo_descargado", nombre)
+    return FileResponse(p, filename=p.name)
 
 
 # ---------------------------------------------------------------- clientes y módulos

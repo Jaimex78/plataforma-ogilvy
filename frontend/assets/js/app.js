@@ -74,6 +74,39 @@ function enlazarOjos(raiz = document) {
   raiz.querySelectorAll('[data-ojo]').forEach(b => b.onclick = () => { const i = $(b.dataset.ojo), ver = i.type === 'password'; i.type = ver ? 'text' : 'password'; b.classList.toggle('on', ver); i.focus(); });
 }
 
+// Luces del panel del ingreso: siguen al mouse (o al dedo) y cambian de color según por dónde pasa.
+// Sin mouse quedan quietas. La paleta se recorre en círculo; cada luz va un tercio adelantada.
+const PALETA_AZUL = [[10, 132, 255], [94, 92, 230], [191, 90, 242], [90, 200, 250]];
+function lucesInteractivas(panel, paleta = PALETA_AZUL) {
+  if (!panel) return;
+  const st = { x: .5, y: .5, tx: .5, ty: .5, k: 0, tk: 0 };
+  const color = (k, desfase) => {
+    const n = paleta.length, t = ((((k + desfase) % 1) + 1) % 1) * n, i = Math.floor(t) % n, j = (i + 1) % n, f = t - Math.floor(t);
+    return paleta[i].map((v, m) => Math.round(v + (paleta[j][m] - v) * f)).join(',');
+  };
+  const mover = e => {
+    const r = panel.getBoundingClientRect();
+    st.tx = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)); st.ty = Math.min(1, Math.max(0, (e.clientY - r.top) / r.height));
+    st.tk = st.tx * .75 + st.ty * .25;      // el color depende sobre todo de por dónde cruza en horizontal
+  };
+  panel.addEventListener('pointermove', mover); panel.addEventListener('pointerdown', mover);
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const poner = () => {
+    const s = panel.style;
+    s.setProperty('--c1', color(st.k, 0)); s.setProperty('--c2', color(st.k, .34)); s.setProperty('--c3', color(st.k, .67));
+    const dx = st.x - .5, dy = st.y - .5;
+    s.setProperty('--ax', (dx * -150) + 'px'); s.setProperty('--ay', (dy * 130) + 'px');      // la luz de arriba se aparta
+    s.setProperty('--bx', (dx * 170) + 'px'); s.setProperty('--by', (dy * -140) + 'px');      // la de abajo se acerca al otro lado
+    s.setProperty('--cx', (dx * 260) + 'px'); s.setProperty('--cy', (dy * 230) + 'px');       // la del centro sigue al cursor
+  };
+  const lazo = () => {
+    if (!panel.isConnected) return;
+    st.x += (st.tx - st.x) * .07; st.y += (st.ty - st.y) * .07; st.k += (st.tk - st.k) * .035;
+    poner(); requestAnimationFrame(lazo);
+  };
+  poner(); requestAnimationFrame(lazo);
+}
+
 // ----------------------------------------------------------------- tema y cliente
 let clienteSlug = '';
 const clienteActual = () => (yo.clientes || []).find(c => c.slug === clienteSlug) || (yo.clientes || [])[0] || null;
@@ -136,12 +169,13 @@ function shell(contenido, activo = '') {
         <div class="menu-clientes hide" id="menuCli">${(yo.clientes || []).map(c => `<button data-cli="${esc(c.slug)}"><i style="background:${esc(c.primario)}"></i>${c.logo ? `<img src="${esc(c.logo)}" alt="">` : ''}<span>${esc(c.nombre)}</span></button>`).join('')}</div>
       </div>
       <nav>${nav || '<div class="grupo">Sin módulos</div>'}</nav>
-      <div class="yo"><div class="ava">${esc(ini)}</div><div class="quien"><b>${esc(yo.nombre)}</b><span>${esc(ROL[yo.rol] || 'Usuario')}</span></div><button class="salir" id="salir">Salir</button></div>
+      <div class="yo"><div class="ava">${esc(ini)}</div><button class="quien" id="miCuenta" title="Mi cuenta"><b>${esc(yo.nombre)}</b><span>${esc(yo.cargo || ROL[yo.rol] || 'Usuario')}</span></button><button class="salir" id="salir">Salir</button></div>
       <div class="ogilvy"><span>Plataforma</span><img src="${OGILVY}" alt="Ogilvy"></div>
     </aside>
     <div class="content"><main>${contenido}</main></div>
   </div>`;
   $('salir').onclick = async () => { await api('/logout', { method: 'POST' }).catch(() => {}); TOKEN.set(''); yo = null; aplicarTema(null); go('#/login'); };
+  $('miCuenta').onclick = abrirCuenta;
   const cc = $('cambiaCli');
   if (cc) {
     cc.onclick = e => { e.stopPropagation(); $('menuCli').classList.toggle('hide'); };
@@ -151,6 +185,28 @@ function shell(contenido, activo = '') {
   document.querySelectorAll('[data-nueva]').forEach(b => b.onclick = async () => {
     try { const x = await api('/trabajos', { method: 'POST', body: { cadena: b.dataset.nueva } }); go('#/generar/' + x.id); } catch (e) { toast(e.message, true); }
   });
+}
+
+
+// Mi cuenta: mis datos y cambiar mi contraseña.
+function abrirCuenta() {
+  document.getElementById('dlgCuenta')?.remove();
+  const d = document.createElement('dialog'); d.id = 'dlgCuenta';
+  d.innerHTML = `<h3>Mi cuenta</h3>
+    <div class="persona"><b>${esc(yo.nombre)}</b><div class="xs muted">@${esc(yo.usuario)}${yo.cargo ? ' · ' + esc(yo.cargo) : ''}${yo.correo ? ' · ' + esc(yo.correo) : ''}</div>
+    <div class="xs muted" style="margin-top:4px">${yo.admin ? 'Administración' : (yo.clientes || []).map(c => esc(c.nombre)).join(', ') || 'Sin clientes'}</div></div>
+    <h3 style="font-size:15px;margin:18px 0 8px">Cambiar mi contraseña</h3>
+    ${campoClave('ca', 'Contraseña actual', 'current-password')}${campoClave('cn', 'Nueva contraseña', 'new-password')}${campoClave('cr', 'Repite la nueva', 'new-password')}
+    <div class="err" id="cerr"></div><div class="botones"><button class="btn ghost" id="cno">Cerrar</button><button class="btn p" id="csi">Guardar contraseña</button></div>`;
+  document.body.appendChild(d); enlazarOjos(d);
+  $('cno').onclick = () => d.close(); d.addEventListener('close', () => d.remove());
+  $('csi').onclick = async () => {
+    $('cerr').textContent = '';
+    if ($('cn').value !== $('cr').value) { $('cerr').textContent = 'Las contraseñas nuevas no coinciden.'; return; }
+    try { const r = await api('/cambiar-clave', { method: 'POST', body: { actual: $('ca').value, nueva: $('cn').value } }); if (r.token) TOKEN.set(r.token); d.close(); toast('Contraseña actualizada.'); }
+    catch (x) { $('cerr').textContent = x.message; }
+  };
+  d.showModal();
 }
 
 // ----------------------------------------------------------------- ingreso
@@ -186,7 +242,7 @@ function vistaLogin() {
       <div class="par-b"><h2>¿Ya tienes cuenta?</h2><p>Entra con tu usuario y contraseña.</p><button class="btn" type="button" id="irEntrar">Ingresar</button></div>
     </div>
   </div></div>`;
-  const caja = $('caja'); enlazarOjos();
+  const caja = $('caja'); enlazarOjos(); lucesInteractivas(document.querySelector('.ing-panel'));
   $('irPedir').onclick = () => { caja.classList.add('pide'); setTimeout(() => $('sn').focus(), 500); };
   $('irEntrar').onclick = () => { caja.classList.remove('pide'); setTimeout(() => $('u').focus(), 500); };
   $('f').onsubmit = async ev => {
@@ -214,7 +270,7 @@ function vistaCambiar() {
     </form>
     <div class="ing-panel"><span class="luz3"></span><img class="og" src="${OGILVY_B}" alt="Ogilvy"><div class="par-a"><h2>Una contraseña solo tuya</h2><p>Nadie más la conoce. Cada ingreso queda registrado.</p></div></div>
   </div></div>`;
-  enlazarOjos();
+  enlazarOjos(); lucesInteractivas(document.querySelector('.ing-panel'));
   $('f').onsubmit = async ev => {
     ev.preventDefault(); $('e').textContent = '';
     if ($('n').value !== $('r').value) { $('e').textContent = 'Las contraseñas nuevas no coinciden.'; return; }
@@ -769,7 +825,7 @@ function vistaModuloEnDesarrollo(id) {
 
 
 // ---------------------------------------------------------------- actividad
-const ACC = { crear_cliente: 'Creó un cliente', editar_cliente: 'Editó un cliente', logo_cliente: 'Cambió el logo de un cliente', cambiar_acceso: 'Cambió el acceso de una persona', solicitud_acceso: 'Pidió acceso', solicitud_atendida: 'Atendió una solicitud de acceso', login: 'Inició sesión', login_fallido: 'Intento fallido de ingreso', cambio_clave: 'Cambió su contraseña', iniciar_generacion: 'Empezó una generación',
+const ACC = { respaldo_manual: 'Hizo un respaldo', respaldo_descargado: 'Descargó un respaldo', editar_usuario: 'Editó a una persona', eliminar_usuario: 'Eliminó a una persona', crear_cliente: 'Creó un cliente', editar_cliente: 'Editó un cliente', logo_cliente: 'Cambió el logo de un cliente', cambiar_acceso: 'Cambió el acceso de una persona', solicitud_acceso: 'Pidió acceso', solicitud_atendida: 'Atendió una solicitud de acceso', login: 'Inició sesión', login_fallido: 'Intento fallido de ingreso', cambio_clave: 'Cambió su contraseña', iniciar_generacion: 'Empezó una generación',
   subir_capturas: 'Subió capturas', subir_zip: 'Subió el .zip de PDF', elegir_matriz: 'Eligió una matriz', generar: 'Generó la matriz', verificar_dinamica: 'Verificó una dinámica',
   generar_excel: 'Armó el Excel', descargar: 'Descargó', biblioteca_subir: 'Subió una matriz a la biblioteca', biblioteca_editar: 'Editó una matriz', biblioteca_reemplazar: 'Reemplazó una matriz',
   biblioteca_quitar: 'Quitó una matriz', crear_usuario: 'Creó un usuario', restablecer_clave: 'Restableció una contraseña', activar_usuario: 'Activó un usuario', desactivar_usuario: 'Desactivó un usuario',
@@ -794,8 +850,9 @@ async function vistaActividad() {
 }
 
 // ------------------------------------------------------------ configuración
+const listaRespaldos = items => items.length ? `<table class="t"><tr><th>Respaldo</th><th>Cuándo</th><th>Tamaño</th><th></th></tr>${items.map(r => `<tr><td class="xs">${esc(r.nombre)}</td><td class="xs">${fecha(r.ts, true)}</td><td class="xs">${r.mb} MB</td><td><a class="btn sm ghost" href="/api/respaldos/${encodeURIComponent(r.nombre)}">Descargar</a></td></tr>`).join('')}</table>` : '<p class="muted sm">Todavía no hay respaldos.</p>';
 async function vistaConfig() {
-  const d = await api('/configuracion'), sis = await api('/sistema');
+  const d = await api('/configuracion'), sis = await api('/sistema'), resp = await api('/respaldos');
   const A = d.ajustes; const cols = { jumbo: [...A.columnas_jumbo], metro: [...A.columnas_metro] };
   const N = (k, t, ayuda, paso = 1) => `<div><label>${t}</label><input type="text" class="num-in" data-k="${k}" value="${A[k]}"><small>${ayuda} (${d.limites[k][0]} a ${d.limites[k][1]})</small></div>`;
   const colPanel = ch => `<div><h2 class="s" style="text-transform:capitalize">${ch}</h2><div id="cl-${ch}"></div>
@@ -817,6 +874,10 @@ async function vistaConfig() {
     <div class="panel"><h2>Retención de archivos</h2><p class="sm muted">Borra del disco las capturas, PDF y Excel de generaciones con más de cierto tiempo. 0 = no borrar nunca.</p>
       <div class="fila-inputs">${N('retencion_dias', 'Días a conservar', 'Después se borran')}</div>
       <button class="btn k" data-g="ret">Guardar retención</button> <button class="btn" id="purgar">Borrar ahora lo antiguo</button></div>
+    <div class="panel"><h2>Respaldos</h2><p class="sm muted">Copia de la base de datos (personas, generaciones, biblioteca y ajustes). Las capturas, los PDF y los Excel no entran: viven en carpetas aparte.</p>
+      <div class="fila-inputs">${N('respaldo_auto_horas', 'Respaldo automático cada (horas)', 'Se hace solo. 0 lo apaga')}${N('respaldos_max', 'Respaldos a conservar', 'Los más viejos se borran solos')}</div>
+      <button class="btn k" data-g="resp">Guardar respaldos</button> <button class="btn" id="respaldar">Respaldar ahora</button>
+      <div id="listaResp" style="margin-top:14px">${listaRespaldos(resp.items)}</div></div>
     <div class="panel"><h2>Sistema</h2><table class="t" style="margin-top:10px"><tr><th>Dato</th><th>Valor</th></tr>
       <tr><td>Usuarios · generaciones · capturas · matrices</td><td>${sis.conteos.usuario} · ${sis.conteos.campana} · ${sis.conteos.captura} · ${sis.conteos.biblioteca}</td></tr>
       <tr><td>Espacio usado: cargas · Excel · biblioteca</td><td>${sis.uploads_mb} MB · ${sis.exports_mb} MB · ${sis.biblioteca_mb} MB</td></tr>
@@ -839,9 +900,10 @@ async function vistaConfig() {
   });
   const guardar = async cambios => { try { await api('/configuracion', { method: 'PUT', body: cambios }); toast('Guardado.'); } catch (x) { toast(x.message, true); } };
   document.querySelectorAll('[data-g]').forEach(b => b.onclick = () => {
-    const grupo = { seg: ['sesion_horas', 'intentos_max', 'bloqueo_min', 'clave_min'], ver: ['umbral_seguro', 'margen_seguro'], ret: ['retencion_dias'] }[b.dataset.g];
+    const grupo = { seg: ['sesion_horas', 'intentos_max', 'bloqueo_min', 'clave_min'], ver: ['umbral_seguro', 'margen_seguro'], ret: ['retencion_dias'], resp: ['respaldo_auto_horas', 'respaldos_max'] }[b.dataset.g];
     guardar(Object.fromEntries(grupo.map(k => [k, document.querySelector(`[data-k="${k}"]`).value.replace(',', '.')])));
   });
+  $('respaldar').onclick = async () => { try { await api('/respaldos', { method: 'POST' }); const r = await api('/respaldos'); $('listaResp').innerHTML = listaRespaldos(r.items); toast('Respaldo hecho.'); } catch (x) { toast(x.message, true); } };
   $('gcols').onclick = () => guardar({ columnas_jumbo: cols.jumbo, columnas_metro: cols.metro });
   $('gtmc').onclick = () => guardar({ etiqueta_medio: $('etq').value });
   $('purgar').onclick = async () => {
