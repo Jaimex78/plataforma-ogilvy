@@ -520,3 +520,24 @@ input[type=checkbox]{width:18px;height:18px;accent-color:var(--primario);margin:
 /* en cada apartado de configuración el título ya está arriba de la página: no se repite dentro del cuadro */
 #apartado .panel>h2:first-child{display:none}
 #apartado .panel>h2:first-child+p{margin-top:0}
+
+/* ---------- Matrices aprobadas (Tarjeta) ---------- */
+.panel.subir{padding:0;margin-bottom:18px}
+.subir>summary{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:18px 26px;cursor:pointer;list-style:none}
+.subir>summary::-webkit-details-marker{display:none}
+.subir>summary h2{margin:0;font-size:17px;flex:1}
+.subir>summary:after{content:"";width:9px;height:9px;border-right:2px solid var(--g500);border-bottom:2px solid var(--g500);transform:rotate(45deg);flex:none;transition:transform var(--dur) var(--ease)}
+.subir[open]>summary:after{transform:rotate(-135deg)}
+.subir-cuerpo{padding:0 26px 26px}
+.op h3{font-size:15px;margin-bottom:4px}.op .zona{margin-top:12px}
+.biblio-barra{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin:6px 0 14px}
+.biblio-n{font-size:14px;color:var(--g700);flex:1;min-width:180px}
+.biblio-barra input[type=search]{width:min(320px,100%)}
+.item .meta{font-size:12px;color:var(--g700)}
+.item>div:first-child{min-width:0}.item .nm{overflow-wrap:anywhere}
+details.mas{position:relative}
+details.mas>summary{list-style:none;cursor:pointer}details.mas>summary::-webkit-details-marker{display:none}
+.mas-menu{position:absolute;right:0;top:calc(100% + 6px);z-index:40;min-width:210px;background:#fff;border:1px solid var(--g150);border-radius:14px;box-shadow:0 12px 36px rgba(0,0,0,.16);padding:6px}
+.mas-menu button,.mas-menu label{display:block;width:100%;text-align:left;border:0;background:none;padding:10px 12px;border-radius:10px;font-size:13px;font-weight:600;cursor:pointer}
+.mas-menu button:hover,.mas-menu label:hover{background:var(--g050)}.mas-menu button{color:#B3261E}
+@media(max-width:700px){.item{flex-wrap:wrap}.item .acciones{margin-left:0}}

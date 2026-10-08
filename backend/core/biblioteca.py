@@ -72,9 +72,10 @@ def guardar(datos: bytes, nombre: str, cadena: str, mes: int, anio: int, usuario
 
 
 # ------------------------------------------------------------- libros: cada hoja es una matriz
-# Prefijo de la nomenclatura -> cómo se llama ese tipo de pieza. Solo ELE está confirmado (las hojas se llaman
-# "Electro"); el resto se muestra con su código y la persona lo renombra. TODO: verificar OTR, FAJ, FMP, OKT, VOL, BAZ y TXT.
-TIPOS = {"ELE": "Electro"}
+# Cada matriz se llama como su hoja del libro, tal cual («Hoja 317», «Jumbo Matriz Electro Biblia Ini»). La plataforma no inventa
+# nombres. Hasta el 2026-10-08 el nombre se armaba con el prefijo de la nomenclatura y la vigencia («FAJ · 03 al 20 diciembre»);
+# ese armado vive solo en _nombre_automatico_antiguo, para reconocer y corregir las que ya quedaron así.
+TIPOS_ANTIGUOS = {"ELE": "Electro"}
 
 
 def _mes_en_orden(texto: str) -> int | None:
@@ -91,8 +92,23 @@ def _mes_en_orden(texto: str) -> int | None:
     return None
 
 
+def _nombre_automatico_antiguo(filas: list[dict]) -> str:
+    """El nombre que la plataforma armaba antes («FAJ · 03 al 20 diciembre 2026»). Ya no se usa para nombrar: sirve para saber
+    si una matriz publicada todavía tiene ese nombre armado (y se puede cambiar por el de su hoja) o si alguien la renombró."""
+    vig = Counter(re.sub(r"\s+", " ", str(f["vigencia"]).strip()).lower() for f in filas if f.get("vigencia"))
+    vigencia = vig.most_common(1)[0][0] if vig else ""
+    pref = Counter(str(f["nomenclatura"]).split("-")[0].upper() for f in filas).most_common(1)[0][0]
+    fecha = re.search(r"-(\d{2})(\d{2})(\d{2})-", str(filas[0]["nomenclatura"]))
+    tipo = TIPOS_ANTIGUOS.get(pref, pref)
+    if vigencia:
+        return f"{tipo} · {vigencia}"[:150]
+    if fecha:
+        return f"{tipo} · creada el {fecha.group(3)}/{fecha.group(2)}/20{fecha.group(1)}"[:150]
+    return tipo[:150]
+
+
 def _datos_hoja(h: dict, libro: str) -> dict:
-    """Nombre, mes y año sugeridos para una hoja, a partir de lo que trae (nomenclatura y vigencia). Se pueden editar."""
+    """Nombre (el de la hoja), mes y año sugeridos para una hoja. El mes y el año salen de la vigencia y se pueden editar."""
     filas = h["filas"]
     vig = Counter(re.sub(r"\s+", " ", str(f["vigencia"]).strip()).lower() for f in filas if f.get("vigencia"))
     vigencia = vig.most_common(1)[0][0] if vig else ""
@@ -102,17 +118,11 @@ def _datos_hoja(h: dict, libro: str) -> dict:
     mes = _mes_en_orden(vigencia) or (int(fecha.group(2)) if fecha and 1 <= int(fecha.group(2)) <= 12 else None) or date.today().month
     y = re.search(r"\b(20\d\d)\b", " ".join(vig))
     anio = int(y.group(1)) if y else (2000 + int(fecha.group(1)) if fecha else date.today().year)
-    tipo = TIPOS.get(pref, pref)
-    if vigencia:
-        nombre = f"{tipo} · {vigencia}"
-    elif fecha:
-        nombre = f"{tipo} · creada el {fecha.group(3)}/{fecha.group(2)}/20{fecha.group(1)}"
-    else:
-        nombre = tipo
+    nombre = str(h["hoja"]).strip() or "Hoja sin nombre"
     clave = hashlib.sha1(json.dumps(filas, default=str, sort_keys=True).encode()).hexdigest()
     vigencias = sorted({str(f["vigencia"]) for f in filas if f.get("vigencia")})[:6]
     return {"hoja": h["hoja"], "cadena": h["cadena"], "nombre": nombre[:150], "mes": mes, "anio": anio, "filas": len(filas),
-            "vigencias": vigencias, "tiene_estatus": h["tiene_estatus"], "nom_ini": nom_ini, "hash": clave, "tipo": tipo,
+            "vigencias": vigencias, "tiene_estatus": h["tiene_estatus"], "nom_ini": nom_ini, "hash": clave, "codigo": pref,
             "meta": {"archivo": libro, "libro": libro, "hoja": h["hoja"], "total_filas": len(filas), "vigencias": vigencias,
                      "tiene_estatus": h["tiene_estatus"], "nom_ini": nom_ini, "hash": clave}}
 
@@ -162,7 +172,7 @@ def guardar_libro(datos: bytes, nombre: str, usuario_id: int, hojas_elegidas: li
     dest.write_bytes(datos)
     ya = _en_biblioteca()
     with db() as c:
-        usados = {r["nombre"] for r in c.execute("SELECT nombre FROM biblioteca WHERE activa=1")}
+        usados = {(r["cadena"], r["nombre"]) for r in c.execute("SELECT cadena, nombre FROM biblioteca WHERE activa=1")}
     res = {"nuevas": [], "actualizadas": [], "sin_cambios": [], "omitidas": []}
     for h in hojas:
         if hojas_elegidas is not None and h["hoja"] not in hojas_elegidas:
@@ -183,9 +193,9 @@ def guardar_libro(datos: bytes, nombre: str, usuario_id: int, hojas_elegidas: li
                 res["actualizadas"].append(d["nombre"])
             else:
                 n, k = d["nombre"], 2
-                while n in usados:  # dos hojas con la misma vigencia y tipo: se distinguen con un número
+                while (d["cadena"], n) in usados:  # otra matriz de la misma cadena ya se llama así (otro libro con la misma hoja)
                     n, k = f"{d['nombre']} ({k})", k + 1
-                usados.add(n)
+                usados.add((d["cadena"], n))
                 c.execute("""INSERT INTO biblioteca(cadena,anio,mes,nombre,archivo,ruta,filas,meta,subido_por,subido_en)
                              VALUES(?,?,?,?,?,?,?,?,?,?)""",
                           (d["cadena"], d["anio"], d["mes"], n, nombre, str(dest), filas, json.dumps(d["meta"]), usuario_id, time.time()))
@@ -242,3 +252,36 @@ def reemplazar(bid: int, datos: bytes, nombre: str):
     with db() as c:
         c.execute("UPDATE biblioteca SET archivo=?, ruta=?, filas=?, meta=? WHERE id=?",
                   (nombre, str(dest), json.dumps(m["filas"], default=str), json.dumps(m["meta"]), bid))
+
+
+def renombrar_a_hoja(aplicar: bool = False) -> dict:
+    """Pone a cada matriz de un libro el nombre de su hoja, si todavía tiene el nombre que la plataforma le armaba solita.
+    Las que una persona renombró a mano no se tocan. Sin `aplicar` solo dice qué haría."""
+    with db() as c:
+        rows = c.execute("SELECT id,cadena,nombre,meta,filas FROM biblioteca WHERE activa=1 ORDER BY id").fetchall()
+    usados = {(r["cadena"], r["nombre"]) for r in rows}
+    res = {"renombradas": [], "ya_estaban": [], "editadas_a_mano": [], "sin_hoja": []}
+    for r in rows:
+        meta = json.loads(r["meta"])
+        hoja = str(meta.get("hoja") or "").strip()
+        if not (hoja and meta.get("libro")):
+            res["sin_hoja"].append({"id": r["id"], "nombre": r["nombre"]})
+            continue
+        if r["nombre"] == hoja[:150]:
+            res["ya_estaban"].append({"id": r["id"], "nombre": r["nombre"]})
+            continue
+        base = re.sub(r" \(\d+\)$", "", r["nombre"])
+        if base != _nombre_automatico_antiguo(json.loads(r["filas"])):
+            res["editadas_a_mano"].append({"id": r["id"], "nombre": r["nombre"], "hoja": hoja})
+            continue
+        nuevo, k = hoja[:150], 2
+        while (r["cadena"], nuevo) in usados:
+            nuevo, k = f"{hoja[:140]} ({k})", k + 1
+        usados.discard((r["cadena"], r["nombre"]))
+        usados.add((r["cadena"], nuevo))
+        res["renombradas"].append({"id": r["id"], "cadena": r["cadena"], "antes": r["nombre"], "despues": nuevo})
+    if aplicar and res["renombradas"]:
+        with db() as c:
+            for x in res["renombradas"]:
+                c.execute("UPDATE biblioteca SET nombre=? WHERE id=?", (x["despues"], x["id"]))
+    return res
