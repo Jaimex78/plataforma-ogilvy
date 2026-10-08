@@ -310,7 +310,7 @@ async def biblioteca_analizar(archivo: UploadFile = File(...), u: dict = Depends
     except ValueError as e:
         raise HTTPException(422, str(e))
     except Exception:
-        raise HTTPException(422, "No pude leer ese archivo. ¿Es un .xlsx con la matriz?")
+        raise HTTPException(422, "No pude leer ese archivo. ¿Es un .xlsx o .ods con la matriz?")
 
 
 @app.post("/api/biblioteca/libro/analizar", dependencies=[Depends(seg.anti_csrf)])
@@ -321,7 +321,7 @@ async def biblioteca_libro_analizar(archivo: UploadFile = File(...), u: dict = D
     except ValueError as e:
         raise HTTPException(422, str(e))
     except Exception:
-        raise HTTPException(422, "No pude leer ese archivo. ¿Es un libro .xlsx con las matrices en sus hojas?")
+        raise HTTPException(422, "No pude leer ese archivo. ¿Es un libro .xlsx o .ods con las matrices en sus hojas?")
 
 
 @app.post("/api/biblioteca/libro", dependencies=[Depends(seg.anti_csrf)])
@@ -329,15 +329,15 @@ async def biblioteca_libro_subir(archivo: UploadFile = File(...), hojas: str = F
                                  u: dict = Depends(CATALOGOS)):
     if aprobada != "1":
         raise HTTPException(422, "Confirma que son las matrices que el equipo debe usar.")
-    if not archivo.filename.lower().endswith(".xlsx"):
-        raise HTTPException(422, "El libro debe ser un .xlsx.")
+    if not archivo.filename.lower().endswith((".xlsx", ".ods")):
+        raise HTTPException(422, "El libro debe ser un .xlsx o un .ods.")
     try:
         elegidas = json.loads(hojas) if hojas else None
         r = bib.guardar_libro(await archivo.read(), archivo.filename, u["id"], elegidas)
     except (ValueError, json.JSONDecodeError) as e:
         raise HTTPException(422, str(e))
     seg.auditar(u, "biblioteca_libro", archivo.filename,
-                f"{len(r['nuevas'])} nuevas, {len(r['actualizadas'])} actualizadas, {len(r['sin_cambios'])} sin cambios")
+                f"{len(r['nuevas'])} nuevas, {len(r['actualizadas'])} actualizadas, {len(r['renombradas'])} con nombre completo, {len(r['sin_cambios'])} sin cambios")
     return r
 
 
@@ -350,8 +350,8 @@ async def biblioteca_subir(archivo: UploadFile = File(...), cadena: str = Form(.
         raise HTTPException(422, "Mes o año no válidos.")
     if aprobada != "1":
         raise HTTPException(422, "Confirma que es la matriz aprobada.")
-    if not archivo.filename.lower().endswith(".xlsx"):
-        raise HTTPException(422, "La matriz debe ser un .xlsx.")
+    if not archivo.filename.lower().endswith((".xlsx", ".ods")):
+        raise HTTPException(422, "La matriz debe ser un .xlsx o un .ods.")
     try:
         bid = bib.guardar(await archivo.read(), archivo.filename, cadena, mes, anio, u["id"])
     except ValueError as e:
@@ -392,8 +392,8 @@ def biblioteca_editar(bid: int, d: EdicionMatriz, u: dict = Depends(CATALOGOS)):
 @app.post("/api/biblioteca/{bid}/reemplazar", dependencies=[Depends(seg.anti_csrf)])
 async def biblioteca_reemplazar(bid: int, archivo: UploadFile = File(...), u: dict = Depends(CATALOGOS)):
     _mia(bid, u)
-    if not archivo.filename.lower().endswith(".xlsx"):
-        raise HTTPException(422, "La matriz debe ser un .xlsx.")
+    if not archivo.filename.lower().endswith((".xlsx", ".ods")):
+        raise HTTPException(422, "La matriz debe ser un .xlsx o un .ods.")
     try:
         bib.reemplazar(bid, await archivo.read(), archivo.filename)
     except ValueError as e:
