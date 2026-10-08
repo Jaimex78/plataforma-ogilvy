@@ -14,7 +14,7 @@ from pydantic import BaseModel
 from . import ajustes, clientes, config, respaldos
 from .auth import seguridad as seg
 from .core import biblioteca as bib
-from .core import servicio
+from .core import imagen, servicio
 from .core.texto import norm
 from .db.conexion import db, iniciar
 
@@ -65,9 +65,10 @@ async def _cabeceras(request: Request, call_next):
     resp.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
     # Todo lo que carga la página es propio (sin CDN ni scripts de terceros): una política estricta
     # no rompe nada y frena de raíz cualquier script inyectado. 'unsafe-inline' solo para estilos,
-    # porque los colores de cada cliente se pintan con style="" inline.
+    # porque los colores de cada cliente se pintan con style="" inline. 'blob:' en imágenes: las capturas y
+    # recortes se piden con fetch (Authorization) y se muestran desde un blob; sin esto salen rotas.
     resp.headers["Content-Security-Policy"] = (
-        "default-src 'self'; img-src 'self' data:; font-src 'self'; style-src 'self' 'unsafe-inline'; "
+        "default-src 'self'; img-src 'self' data: blob:; font-src 'self'; style-src 'self' 'unsafe-inline'; "
         "script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
     )
     if request.url.path.startswith("/api/"):
@@ -303,6 +304,34 @@ async def biblioteca_analizar(archivo: UploadFile = File(...), u: dict = Depends
         raise HTTPException(422, str(e))
     except Exception:
         raise HTTPException(422, "No pude leer ese archivo. ¿Es un .xlsx con la matriz?")
+
+
+@app.post("/api/biblioteca/libro/analizar", dependencies=[Depends(seg.anti_csrf)])
+async def biblioteca_libro_analizar(archivo: UploadFile = File(...), u: dict = Depends(CATALOGOS)):
+    """Un libro con varias hojas: cada hoja es una matriz. Devuelve la vista previa, sin guardar nada."""
+    try:
+        return bib.analizar_libro(await archivo.read(), archivo.filename)
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    except Exception:
+        raise HTTPException(422, "No pude leer ese archivo. ¿Es un libro .xlsx con las matrices en sus hojas?")
+
+
+@app.post("/api/biblioteca/libro", dependencies=[Depends(seg.anti_csrf)])
+async def biblioteca_libro_subir(archivo: UploadFile = File(...), hojas: str = Form(""), aprobada: str = Form("0"),
+                                 u: dict = Depends(CATALOGOS)):
+    if aprobada != "1":
+        raise HTTPException(422, "Confirma que son las matrices que el equipo debe usar.")
+    if not archivo.filename.lower().endswith(".xlsx"):
+        raise HTTPException(422, "El libro debe ser un .xlsx.")
+    try:
+        elegidas = json.loads(hojas) if hojas else None
+        r = bib.guardar_libro(await archivo.read(), archivo.filename, u["id"], elegidas)
+    except (ValueError, json.JSONDecodeError) as e:
+        raise HTTPException(422, str(e))
+    seg.auditar(u, "biblioteca_libro", archivo.filename,
+                f"{len(r['nuevas'])} nuevas, {len(r['actualizadas'])} actualizadas, {len(r['sin_cambios'])} sin cambios")
+    return r
 
 
 @app.post("/api/biblioteca", dependencies=[Depends(seg.anti_csrf)])
@@ -555,7 +584,20 @@ def imagen_captura(tid: int, xid: int, u: dict = Depends(TARJETA)):
                          WHERE x.id=? AND x.campana_id=?""", (xid, tid)).fetchone()
     if not r:
         raise HTTPException(404)
-    return FileResponse(r["ruta"], headers={"Cache-Control": "private, max-age=3600"})
+    ruta = Path(r["ruta"])
+    if not ruta.exists():
+        raise HTTPException(404)
+    cab = {"Cache-Control": "private, max-age=3600"}
+    ini = ruta.read_bytes()[:12] if ruta.stat().st_size else b""
+    tipo = "image/png" if ini[:8] == b"\x89PNG\r\n\x1a\n" else "image/jpeg" if ini[:3] == b"\xff\xd8\xff" else None
+    if tipo:
+        return FileResponse(ruta, media_type=tipo, headers=cab)
+    # capturas guardadas antes de normalizar (HEIC, WEBP, sin extensión...): se convierten al vuelo para que se vean
+    try:
+        datos, ext = imagen.normalizar(ruta.read_bytes())
+    except ValueError:
+        raise HTTPException(415, "Este archivo no se puede mostrar como imagen.")
+    return Response(datos, media_type="image/png" if ext == ".png" else "image/jpeg", headers=cab)
 
 
 @app.get("/api/trabajos/{tid}/capturas/{xid}/recorte")

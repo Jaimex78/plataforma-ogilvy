@@ -44,7 +44,7 @@ function cargarImagenes(raiz) {
     try {
       if (!_blobs.has(ruta)) _blobs.set(ruta, pedirBlob(ruta).then(x => URL.createObjectURL(x.blob)));
       im.src = await _blobs.get(ruta);
-    } catch { _blobs.delete(ruta); }
+    } catch { _blobs.delete(ruta); im.classList.add('rota'); im.alt = 'No se puede mostrar'; }
   });
 }
 new MutationObserver(() => cargarImagenes(document.body)).observe(document.body, { childList: true, subtree: true });
@@ -326,7 +326,7 @@ async function vistaGenerar(id) {
 
 const cab = (sub, prop = 'subir') => tit(`${esc(J.cadena)} · generación`, sub, prop);
 function zona(id, titulo, ayuda, accept) {
-  return `<label class="zona chica" id="${id}"><strong>${titulo}</strong><span class="sm muted">${ayuda}</span><input type="file" multiple accept="${accept}"></label>`;
+  return `<label class="zona chica" id="${id}"><strong>${titulo}</strong><span class="sm muted">${ayuda}</span><input type="file" multiple${accept ? ` accept="${accept}"` : ''}></label>`;
 }
 function conectar(id, subir) {
   const z = $(id); if (!z) return; const inp = z.querySelector('input');
@@ -346,7 +346,8 @@ async function subir(ruta, files) {
     const caps = (r.creadas || []).length, pdfs = (r.cargados || []).reduce((t, x) => t + (x.paginas || 0), 0);
     const aPdf = (r.redirigidos || []).filter(x => x.paso === 'pdf').reduce((t, x) => t + (x.paginas || 0), 0);
     const aCap = (r.redirigidos || []).filter(x => x.paso === 'capturas').reduce((t, x) => t + (x.capturas || 0), 0);
-    if (caps) toast(`${caps} captura${caps > 1 ? 's' : ''} recibida${caps > 1 ? 's' : ''}.`);
+    const conv = (r.creadas || []).filter(x => x.convertida).length;
+    if (caps) toast(`${caps} captura${caps > 1 ? 's' : ''} recibida${caps > 1 ? 's' : ''}${conv ? ` (${conv} convertida${conv > 1 ? 's' : ''} a imagen PNG)` : ''}.`);
     if (pdfs) toast(`${pdfs} página${pdfs > 1 ? 's' : ''} en PDF recibida${pdfs > 1 ? 's' : ''}.`);
     if (aPdf) toast(`Eso eran PDF: lo puse en el paso 2 (${aPdf} página${aPdf > 1 ? 's' : ''}).`);
     if (aCap) toast(`Eso eran imágenes: las puse en el paso 1 (${aCap}).`);
@@ -357,7 +358,7 @@ async function subir(ruta, files) {
 
 function selectorMatriz() {
   const k = qBib.trim().toLowerCase();
-  const lista = biblio.filter(m => !k || m.nombre.toLowerCase().includes(k));
+  const lista = biblio.filter(m => !k || (m.nombre + ' ' + (m.hoja || '') + ' ' + m.vigencias.join(' ')).toLowerCase().includes(k));
   if (!biblio.length) return '<div class="aviso">Todavía no hay matrices de esta cadena en la biblioteca. Pídele a Catalogos que la suba.</div>';
   const porAnio = {};
   lista.forEach(m => { ((porAnio[m.anio] ||= {})[m.mes] ||= []).push(m); });
@@ -365,9 +366,9 @@ function selectorMatriz() {
   return `<input type="search" id="qb" placeholder="Buscar matriz" value="${esc(qBib)}" style="margin-bottom:10px">
     <div class="acc">${anios.map((a, ia) => Object.keys(porAnio[a]).sort((x, y) => y - x).map((mes, im) => {
       const it = porAnio[a][mes];
-      return `<details ${(ia === 0 && im === 0) || k ? 'open' : ''}><summary><span>${MESES[mes - 1]} ${a}</span><span class="muted xs">${it.length} matriz${it.length > 1 ? 'ces' : ''}</span></summary>
+      return `<details ${(ia === 0 && im === 0) || k ? 'open' : ''}><summary><span>${MESES[mes - 1]} ${a}</span><span class="muted xs">${it.length} ${it.length > 1 ? 'matrices' : 'matriz'}</span></summary>
         ${it.map(m => `<div class="item ${J.matriz_id === m.id ? 'sel' : ''}" data-m="${m.id}"><span class="radio"></span>
-          <div><div class="nm">${esc(m.nombre)}</div><div class="meta">${m.filas} filas · ${esc(m.vigencias.slice(0, 2).join(' · ') || 'sin vigencia')}</div></div></div>`).join('')}</details>`;
+          <div><div class="nm">${esc(m.nombre)}</div><div class="meta">${m.filas} filas · ${esc(m.vigencias.slice(0, 2).join(' · ') || 'sin vigencia')}${m.hoja ? ' · ' + esc(m.hoja) : ''}</div></div></div>`).join('')}</details>`;
     }).join('')).join('') || '<p class="muted">Sin resultados.</p>'}</div>`;
 }
 
@@ -379,11 +380,11 @@ function pantallaPreparar() {
   shell(`${cab('Genera tu <b>matriz</b>', 'subir')}
     <p class="muted" style="margin:10px 0 24px">Tres pasos y listo. La plataforma solo te pregunta lo que no sepa.</p>
     <div class="bloque rise"><div class="top"><span class="n">01</span><h2>Capturas</h2>${okCap ? `<span class="tag ok listo">${I.check}${nCap}</span>` : ''}</div>
-      ${zona('z-cap', 'Arrastra las capturas del correo', 'imágenes sueltas o un .zip de imágenes', '.png,.jpg,.jpeg,.webp,.zip')}
-      ${okCap ? `<div class="thumbs">${J.capturas.slice(0, 30).map(c => `<span class="${c.duplicada_de ? 'dup' : ''}"><img data-api-src="/api/trabajos/${J.id}/capturas/${c.id}/imagen" title="${esc(c.nombre)}"></span>`).join('')}</div>
+      ${zona('z-cap', 'Arrastra las capturas del correo', 'imágenes sueltas (cualquier formato) o un .zip de imágenes', '')}
+      ${okCap ? `<div class="thumbs">${J.capturas.slice(0, 30).map(c => `<span class="${c.duplicada_de ? 'dup' : ''}"><img data-api-src="/api/trabajos/${J.id}/capturas/${c.id}/imagen" title="${esc(c.nombre)}" alt=""></span>`).join('')}</div>
         ${dups ? `<p class="xs" style="margin-top:8px;color:var(--red-ink)">${dups} duplicada${dups > 1 ? 's' : ''}: se cuentan una sola vez.</p>` : ''}` : ''}</div>
     <div class="bloque rise"><div class="top"><span class="n">02</span><h2>Páginas en PDF (.zip)</h2>${okZip ? `<span class="tag ok listo">${I.check}${J.paginas_pdf} páginas</span>` : ''}</div>
-      ${zona('z-zip', 'Arrastra el .zip de ' + esc(J.cadena === 'jumbo' ? 'Jumbo' : 'Metro'), 'el que viene anclado al correo', '.zip,.pdf')}</div>
+      ${zona('z-zip', 'Arrastra el .zip de ' + esc(J.cadena === 'jumbo' ? 'Jumbo' : 'Metro'), 'el que viene anclado al correo', '')}</div>
     <div class="bloque rise"><div class="top"><span class="n">03</span><h2>Matriz</h2>${okMat ? `<span class="tag ok listo">${I.check}elegida</span>` : ''}</div>
       ${okMat && !pickMatriz ? `<div class="sel-matriz"><div><div class="cap">${MESES[J.matriz.mes - 1]} ${J.matriz.anio}</div><b>${esc(J.matriz.nombre)}</b></div>
         <button class="btn sm ghost" id="cambiar" style="margin-left:auto">Cambiar</button></div>` : selectorMatriz()}</div>
@@ -545,10 +546,14 @@ async function vistaMatrices() {
     <div class="panel"><h2>Subir una matriz</h2>
       <label class="zona chica" id="z-m" style="margin-top:12px"><strong>Arrastra la matriz (.xlsx)</strong><span class="sm muted">la cadena, el mes y el año se detectan; puedes corregirlos</span><input type="file" accept=".xlsx"></label>
       <div id="form-m"></div></div>
+    <div class="panel" style="margin-top:16px"><h2>Subir el libro de matrices</h2>
+      <p class="sm muted" style="margin-top:6px;max-width:46em">Un libro con varias hojas: <b>cada hoja se publica como una matriz aparte</b> y el equipo de Tarjeta las ve por separado. Cuando subas el libro actualizado, solo se agregan las hojas nuevas y se actualizan las que cambiaron.</p>
+      <label class="zona chica" id="z-l" style="margin-top:12px"><strong>Arrastra el libro de matrices (.xlsx)</strong><span class="sm muted">cada hoja con sus columnas nomenclatura y producto es una matriz; el nombre, el mes y el año se arman solos y se pueden editar después</span><input type="file" accept=".xlsx"></label>
+      <div id="form-l"></div></div>
     <div class="acc" style="margin-top:28px">${Object.keys(porAnio).sort((a, b) => b - a).map(a => Object.keys(porAnio[a]).sort((x, y) => y - x).map((mes, i) => `
       <details open><summary><span>${MESES[mes - 1]} ${a}</span><span class="muted xs">${porAnio[a][mes].length}</span></summary>
       ${porAnio[a][mes].map(m => `<div class="item" style="cursor:default"><div><div class="nm">${esc(m.nombre)} <span class="tag ${m.cadena === 'jumbo' ? 'ok' : 'gris'}" style="margin-left:6px">${esc(m.cadena)}</span></div>
-        <div class="meta">${m.filas} filas · ${esc(m.vigencias.slice(0, 2).join(' · ') || 'sin vigencia')} · subida por ${esc(m.subido_por)} el ${fecha(m.subido_en)}</div></div>
+        <div class="meta">${m.filas} filas · ${esc(m.vigencias.slice(0, 2).join(' · ') || 'sin vigencia')}${m.hoja ? ' · ' + esc(m.hoja) : ''} · subida por ${esc(m.subido_por)} el ${fecha(m.subido_en)}</div></div>
         <div class="acciones">${puedeEditar(m) ? `<button class="btn sm ghost" data-ed="${m.id}">Editar</button><label class="btn sm ghost" style="cursor:pointer">Reemplazar<input type="file" accept=".xlsx" data-re="${m.id}" style="display:none"></label><button class="btn sm ghost" data-qt="${m.id}">Quitar</button>` : ''}</div></div>`).join('')}</details>`).join('')).join('') || '<p class="muted">Todavía no hay matrices.</p>'}</div>
     <dialog id="dlg"><h3>Editar matriz</h3><div class="field"><label>Nombre</label><input type="text" id="en"></div>
       <div class="dos" style="gap:14px"><div class="field"><label>Mes</label><select id="em">${MESES.map((m, i) => `<option value="${i + 1}">${m}</option>`).join('')}</select></div>
@@ -575,6 +580,38 @@ async function vistaMatrices() {
       };
     } catch (x) { toast(x.message, true); }
   };
+  // libro con varias hojas: cada hoja es una matriz
+  const zl = $('z-l'), inl = zl.querySelector('input');
+  const analizarLibro = async f => {
+    if (!f) return; const fd = new FormData(); fd.append('archivo', f);
+    $('form-l').innerHTML = '<p class="sm muted" style="margin-top:12px"><span class="spin"></span>&nbsp; Leyendo las hojas…</p>';
+    try {
+      const a = await api('/biblioteca/libro/analizar', { method: 'POST', form: fd });
+      const tag = h => h.accion === 'nueva' ? '<span class="tag ok">nueva</span>' : h.accion === 'actualiza' ? '<span class="tag">cambió</span>' : '<span class="tag gris">sin cambios</span>';
+      const sinEst = a.hojas.filter(h => !h.tiene_estatus).length;
+      $('form-l').innerHTML = `<p class="sm" style="margin:14px 0 6px"><b>${a.hojas.length} hojas</b> en ${esc(f.name)}: ${a.hojas.filter(h => h.accion === 'nueva').length} nuevas, ${a.hojas.filter(h => h.accion === 'actualiza').length} con cambios, ${a.hojas.filter(h => h.accion === 'igual').length} sin cambios.</p>
+        ${a.sin_cadena.length ? `<div class="aviso">No pude saber si es de Jumbo o de Metro: ${esc(a.sin_cadena.join(', '))}. Esas hojas se omiten.</div>` : ''}
+        ${sinEst ? `<div class="aviso">${sinEst} hoja${sinEst > 1 ? 's' : ''} sin la columna «estatus» (matrices que aún no pasaron por aprobación). Desmárcalas si no deben usarse.</div>` : ''}
+        <div style="max-height:340px;overflow:auto;border:1px solid var(--g150);border-radius:12px;margin:10px 0">${a.hojas.map((h, i) => `
+          <label class="fila-ok" style="cursor:pointer;padding:9px 14px;gap:12px;border-top:${i ? '' : '0'}"><span style="display:flex;gap:10px;align-items:center;min-width:0"><input type="checkbox" data-h="${esc(h.hoja)}" ${h.accion === 'igual' || !h.cadena ? '' : 'checked'} ${h.cadena ? '' : 'disabled'} style="accent-color:#EF7D00">
+            <span style="min-width:0"><b class="sm">${esc(h.nombre)}</b> <span class="tag ${h.cadena === 'jumbo' ? 'ok' : 'gris'}">${esc(h.cadena || '?')}</span><br><span class="xs muted">${esc(h.hoja)} · ${h.filas} filas · ${MESES[h.mes - 1]} ${h.anio}${h.tiene_estatus ? '' : ' · sin estatus'}</span></span></span>${tag(h)}</label>`).join('')}</div>
+        <label class="sm" style="display:flex;gap:10px;margin:12px 0;cursor:pointer"><input type="checkbox" id="lok" style="accent-color:#EF7D00"><span>Confirmo que son las matrices que el equipo debe usar.</span></label>
+        <button class="btn p" id="publ">Publicar las hojas marcadas</button>`;
+      $('publ').onclick = async () => {
+        const marcadas = [...document.querySelectorAll('#form-l [data-h]:checked')].map(c => c.dataset.h);
+        if (!marcadas.length) return toast('Marca al menos una hoja.', true);
+        const g = new FormData(); g.append('archivo', f); g.append('hojas', JSON.stringify(marcadas)); g.append('aprobada', $('lok').checked ? '1' : '0');
+        try {
+          const r = await api('/biblioteca/libro', { method: 'POST', form: g });
+          toast(`${r.nuevas.length} matrices nuevas, ${r.actualizadas.length} actualizadas, ${r.sin_cambios.length} sin cambios.`); refresh();
+        } catch (x) { toast(x.message, true); }
+      };
+    } catch (x) { $('form-l').innerHTML = ''; toast(x.message, true); }
+  };
+  inl.onchange = () => analizarLibro(inl.files[0]);
+  ['dragenter', 'dragover'].forEach(e => zl.addEventListener(e, ev => { ev.preventDefault(); zl.classList.add('sobre'); }));
+  ['dragleave', 'drop'].forEach(e => zl.addEventListener(e, ev => { ev.preventDefault(); zl.classList.remove('sobre'); }));
+  zl.addEventListener('drop', ev => analizarLibro(ev.dataTransfer.files[0]));
   inp.onchange = () => analizar(inp.files[0]);
   ['dragenter', 'dragover'].forEach(e => z.addEventListener(e, ev => { ev.preventDefault(); z.classList.add('sobre'); }));
   ['dragleave', 'drop'].forEach(e => z.addEventListener(e, ev => { ev.preventDefault(); z.classList.remove('sobre'); }));
