@@ -124,6 +124,20 @@ def regenerar(pid: int, zid: int, d: Regenerar | None = None, u: dict = Depends(
     return r
 
 
+class Restaurar(BaseModel):
+    n: int
+
+
+@router.post("/api/plan/{pid}/piezas/{zid}/restaurar", dependencies=CSRF)
+def restaurar(pid: int, zid: int, d: Restaurar, u: dict = Depends(PLAN)):
+    try:
+        r = S.restaurar(pid, zid, d.n)
+    except S.ErrorPlan as e:
+        _err(e)
+    seg.auditar(u, "plan_restaurar", f"{pid}/{zid}", str(d.n))
+    return r
+
+
 @router.get("/api/plan/{pid}/piezas/{zid}/wireframe.png")
 def wireframe(pid: int, zid: int, v: int = 0, u: dict = Depends(PLAN)):
     try:
@@ -172,9 +186,10 @@ class ConfigIA(BaseModel):
 
 
 @router.get("/api/ia")
-def ia_estado(u: dict = Depends(ADMIN)):
+def ia_estado(u: dict = Depends(ADMIN), consultar: bool = True):
     a = ajustes.todo()
-    return {**ajustes.estado_clave_openai(), "modelo": a["openai_modelo"], "guia": a["plan_guia"], "guia_defecto": IA.GUIA_DEFECTO}
+    return {**ajustes.estado_clave_openai(), "modelo": a["openai_modelo"], "guia": a["plan_guia"], "guia_defecto": IA.GUIA_DEFECTO,
+            "modelos": IA.modelos_disponibles(consultar)}
 
 
 @router.put("/api/ia", dependencies=CSRF)
@@ -189,11 +204,12 @@ def ia_guardar(d: ConfigIA, u: dict = Depends(ADMIN)):
             ajustes.guardar(cambios)
         if d.clave is not None:
             ajustes.guardar_clave_openai(d.clave)
+            IA.olvidar_modelos()
     except ValueError as e:
         raise HTTPException(422, str(e))
     # En la auditoría queda qué se cambió, nunca la llave.
     seg.auditar(u, "configuracion", "", "ia: " + ", ".join(k for k, v in (("llave", d.clave), ("modelo", d.modelo), ("guia", d.guia)) if v is not None))
-    return ia_estado(u)
+    return ia_estado(u, consultar=False)
 
 
 @router.post("/api/ia/probar", dependencies=CSRF)

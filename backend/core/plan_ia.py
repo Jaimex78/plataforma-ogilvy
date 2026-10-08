@@ -81,11 +81,16 @@ def _contar(t: str) -> int:
 
 # ---------------------------------------------------------------------------- comprobaciones
 def _cifras(texto) -> set[str]:
-    out = set()
+    return set(_cifras_orig(texto))
+
+
+def _cifras_orig(texto) -> dict[str, str]:
+    """Cifra normalizada -> cómo se escribió (para decirle a la persona «779.900» y no «779900»)."""
+    out: dict[str, str] = {}
     for m in re.finditer(r"\d[\d.,']*", str(texto)):
         d = re.sub(r"\D", "", m.group())
         if d:
-            out.add(d.lstrip("0") or "0")
+            out.setdefault(d.lstrip("0") or "0", m.group().rstrip(".,'"))
     return out
 
 
@@ -112,23 +117,24 @@ def validar(tipo: str, copy: dict, dinamicas: list[list[dict]], opciones: dict) 
     permitidas = _permitidas(dinamicas)
     for campo in campos_de(tipo, len(dinamicas) if tipo == "mail" else 0):
         k = campo["clave"]
-        for cifra in sorted(_cifras(copy.get(k, "")) - permitidas):
-            avisos.append(f"«{campo['etiqueta']}»: la cifra {cifra} no aparece en el Excel.")
+        for norm_, escrita in sorted(_cifras_orig(copy.get(k, "")).items()):
+            if norm_ not in permitidas:
+                avisos.append(f"En «{campo['etiqueta']}» aparece {escrita}, que no está en el Excel del cliente. Revisa que sea correcto.")
     if tipo in ("spot", "cuna"):
         seg = int(opciones.get("duracion_spot" if tipo == "spot" else "duracion_cuna", 10 if tipo == "spot" else 20))
         n, tope = _contar(copy.get("locucion", "")), round(palabras_objetivo(seg) * 1.2)
         if not copy.get("locucion", "").strip():
             avisos.append("La locución está vacía.")
         elif n > tope:
-            avisos.append(f"La locución tiene {n} palabras y para {seg} s caben unas {palabras_objetivo(seg)}.")
+            avisos.append(f"Esta locución tiene {n} palabras y para {seg} segundos caben unas {palabras_objetivo(seg)}. Conviene recortarla.")
     elif tipo == "digital":
         for k in ("ap_titular", "pr_titular"):
             if not copy.get(k, "").strip():
-                avisos.append(f"Falta «{next(f['etiqueta'] for f in campos_de(tipo) if f['clave'] == k)}».")
+                avisos.append(f"Falta completar «{next(f['etiqueta'] for f in campos_de(tipo) if f['clave'] == k)}».")
     elif tipo == "mail":
         for k in ("asunto", "hero_titular"):
             if not copy.get(k, "").strip():
-                avisos.append(f"Falta «{next(f['etiqueta'] for f in campos_de(tipo, 1) if f['clave'] == k)}».")
+                avisos.append(f"Falta completar «{next(f['etiqueta'] for f in campos_de(tipo, 1) if f['clave'] == k)}».")
     return avisos
 
 
@@ -182,6 +188,46 @@ def _post(ruta: str, cuerpo: dict | None, k: str, timeout=90, metodo="POST") -> 
     raise ErrorIA("OpenAI no respondió.")
 
 
+# Modelos que se ofrecen en Configuración. Costo y tiempo MEDIDOS el 2026-10-08 generando las 6 piezas del Excel del 8 de octubre
+# (unas 7.000 palabras de entrada y 800 de salida) con los precios de la página oficial de precios de OpenAI. Los precios cambian:
+# el texto lo dice. Los modelos «razonadores» (familia 5) gastan además tokens de razonamiento, ya contados en el costo medido.
+MODELOS = [
+    {"id": "gpt-4.1-mini", "nombre": "GPT-4.1 mini", "nivel": "Económico", "costo": 0.004, "segundos": 13,
+     "cuesta": "Menos de 1 centavo de dólar por plan completo.", "sirve": "Textos claros y correctos para el día a día. Es el más barato y rápido; a veces el tono es menos cuidado."},
+    {"id": "gpt-5.4-mini", "nombre": "GPT-5.4 mini", "nivel": "Económico", "costo": 0.009, "segundos": 11,
+     "cuesta": "Cerca de 1 centavo de dólar por plan completo.", "sirve": "Igual de rápido y barato, con un modelo más reciente. Buena opción para el uso diario."},
+    {"id": "gpt-4.1", "nombre": "GPT-4.1", "nivel": "Equilibrado", "costo": 0.02, "segundos": 11, "recomendado": True,
+     "cuesta": "Unos 2 centavos de dólar por plan completo.", "sirve": "Buen tono y cuidado con los datos. Es el que usamos para probar con el Excel del cliente: el recomendado para empezar."},
+    {"id": "gpt-5.4", "nombre": "GPT-5.4", "nivel": "Avanzado", "costo": 0.03, "segundos": 15,
+     "cuesta": "Unos 3 centavos de dólar por plan completo.", "sirve": "Redacta con más variedad. Úsalo cuando una pieza importante no te convence con el recomendado."},
+    {"id": "gpt-5.5", "nombre": "GPT-5.5", "nivel": "Máxima calidad", "costo": 0.10, "segundos": 29,
+     "cuesta": "Unos 10 centavos de dólar por plan completo (5 veces el recomendado).", "sirve": "El más fino y también el más lento. Para piezas clave o campañas grandes."},
+]
+_cache_modelos: dict = {}
+
+
+def modelos_disponibles(consultar: bool = True) -> list[dict]:
+    """El catálogo, marcando cuáles existen en la cuenta de OpenAI de la llave guardada (None si no se puede saber).
+    La lista de la cuenta se pide una vez cada 10 minutos."""
+    k = clave()
+    ids = None
+    if k:
+        c = _cache_modelos
+        if c.get("k") == k[-6:] and time.time() - c.get("ts", 0) < 600:
+            ids = c["ids"]
+        elif consultar:
+            try:
+                ids = {m["id"] for m in _post("/v1/models", None, k, timeout=20, metodo="GET").get("data", [])}
+                _cache_modelos.update(k=k[-6:], ts=time.time(), ids=ids)
+            except ErrorIA:
+                ids = None
+    return [{**m, "disponible": None if ids is None else m["id"] in ids} for m in MODELOS]
+
+
+def olvidar_modelos():
+    _cache_modelos.clear()
+
+
 def probar_conexion() -> dict:
     k = clave()
     if not k:
@@ -196,15 +242,18 @@ def _esquema(campos: list[str]) -> dict:
             "additionalProperties": False}
 
 
-def _llamar_ia(sistema: str, usuario: str, campos: list[str]) -> dict:
-    k = clave()
-    modelo = ajustes.obtener("openai_modelo")
+def _cuerpo(modelo: str, sistema: str, usuario: str, campos: list[str]) -> dict:
     cuerpo = {"model": modelo,
               "messages": [{"role": "system", "content": sistema}, {"role": "user", "content": usuario}],
               "response_format": {"type": "json_schema", "json_schema": {"name": "copy", "strict": True, "schema": _esquema(campos)}}}
-    if modelo.startswith("gpt-4"):
+    if modelo.startswith("gpt-4"):     # los modelos de la familia 5 no aceptan temperature
         cuerpo["temperature"] = 0.8
-    r = _post("/v1/chat/completions", cuerpo, k)
+    return cuerpo
+
+
+def _llamar_ia(sistema: str, usuario: str, campos: list[str]) -> dict:
+    k = clave()
+    r = _post("/v1/chat/completions", _cuerpo(ajustes.obtener("openai_modelo"), sistema, usuario, campos), k)
     try:
         m = r["choices"][0]["message"]
         if m.get("refusal"):

@@ -95,6 +95,7 @@ def iniciar():
         c.executescript(clientes.ESQUEMA)
         c.executescript(plan_servicio.ESQUEMA)
         _columna(c, "plan", "archivado_en", "REAL")
+        _columna(c, "plan_pieza", "versiones", "TEXT NOT NULL DEFAULT '[]'")
         plan_servicio.al_arrancar(c)
         clientes.sembrar(c)
         # migraciones para bases creadas con versiones anteriores

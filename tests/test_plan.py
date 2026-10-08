@@ -122,7 +122,7 @@ def test_validacion_de_cifras():
     assert IA.validar("spot", ok, din, {}) == []
     mal = {"locucion": "¡En Jumbo! Hasta 70% de descuento, TV a $699.900."}
     av = IA.validar("spot", mal, din, {})
-    assert any("70" in a for a in av) and any("699900" in a for a in av)
+    assert any("70" in a for a in av) and any("699.900" in a for a in av)      # le dice a la persona la cifra como la escribió
     largo = {"locucion": " ".join(["palabra"] * 60)}
     assert any("palabras" in a for a in IA.validar("spot", largo, din, {"duracion_spot": 10}))
 
@@ -249,7 +249,10 @@ def test_tipo_de_hoja_se_corrige_antes_de_generar(admin):
 
 
 # ----------------------------------------------------------------------------- IA simulada
-def test_llave_nunca_vuelve_a_la_pantalla(admin):
+def test_llave_nunca_vuelve_a_la_pantalla(admin, monkeypatch):
+    def sin_red(*a, **k):
+        raise IA.ErrorIA("sin red en las pruebas")
+    monkeypatch.setattr(IA, "_post", sin_red)
     r = admin.put("/api/ia", json={"clave": "sk-proj-" + "a" * 40, "modelo": "gpt-4.1"}, headers=H)
     assert r.status_code == 200 and r.json()["configurada"] and r.json()["final"] == "…" + "a" * 4
     assert "sk-proj" not in admin.get("/api/ia").text and "sk-proj" not in admin.get("/api/configuracion").text
@@ -300,6 +303,95 @@ def test_con_llave_usa_el_modelo_y_valida(admin, monkeypatch):
     d2 = c.get(f"/api/plan/{pid}").json()["piezas"][0]
     assert d2["estado"] == "listo" and d2["copy"] and d2["origen"] == "ia"
     admin.put("/api/ia", json={"clave": ""}, headers=H)
+
+
+def test_versiones_anteriores(admin, monkeypatch):
+    import json as j
+    admin.put("/api/ia", json={"clave": "sk-test-" + "c" * 40}, headers=H)
+    n = {"llamadas": 0}
+
+    def falso(ruta, cuerpo, k, timeout=90, metodo="POST"):
+        n["llamadas"] += 1
+        props = cuerpo["response_format"]["json_schema"]["schema"]["properties"]
+        texto = {c: "" for c in props}
+        if "locucion" in props:
+            texto["locucion"] = f"Propuesta número {n['llamadas']}: hasta el 14 de octubre, $779.900. Ven a Jumbo."
+        elif "ap_titular" in props:
+            texto.update(ap_titular=f"Titular {n['llamadas']}", pr_titular="Lavadora", ci_texto="Visítanos")
+        else:
+            texto.update(asunto=f"Asunto {n['llamadas']}", hero_titular="Ahorra", cta="¡Visítanos!")
+        return {"choices": [{"message": {"content": j.dumps(texto)}}]}
+    monkeypatch.setattr(IA, "_post", falso)
+    c = _usuario(admin, "plan8", {"jumbo": ["plan_medios"]})
+    pid = c.post("/api/plan", files={"archivo": ("p.xlsx", _libro(), "application/octet-stream")}, headers=H).json()["id"]
+    c.post(f"/api/plan/{pid}/generar", json={}, headers=H)
+    assert _esperar(c, pid)["estado"] == "listo"
+    d = c.get(f"/api/plan/{pid}").json()
+    spot = d["piezas"][1]
+    primera = spot["copy"]["locucion"]
+    assert spot["versiones"] == []                                               # la primera propuesta no tiene anteriores
+    # pedir otra propuesta guarda la anterior
+    r = c.post(f"/api/plan/{pid}/piezas/{spot['id']}/regenerar", json={}, headers=H).json()
+    segunda = r["copy"]["locucion"]
+    assert segunda != primera and len(r["versiones"]) == 1 and primera[:30] in r["versiones"][0]["resumen"] and r["versiones"][0]["origen"] == "ia"
+    # un copy editado a mano también queda guardado cuando llega una propuesta nueva
+    c.put(f"/api/plan/{pid}/piezas/{spot['id']}", json={"campos": {"locucion": "Texto que escribió una persona, hasta el 14 de octubre."}}, headers=H)
+    r = c.post(f"/api/plan/{pid}/piezas/{spot['id']}/regenerar", json={}, headers=H).json()
+    assert len(r["versiones"]) == 2 and r["versiones"][0]["origen"] == "editado" and "escribió una persona" in r["versiones"][0]["resumen"]
+    # volver a la primera: lo actual pasa a ser versión anterior, así que se puede ir y volver
+    v_primera = next(v for v in r["versiones"] if primera[:30] in v["resumen"])
+    rr = c.post(f"/api/plan/{pid}/piezas/{spot['id']}/restaurar", json={"n": v_primera["n"]}, headers=H)
+    assert rr.status_code == 200 and rr.json()["copy"]["locucion"] == primera and len(rr.json()["versiones"]) == 2
+    assert not any(v["n"] == v_primera["n"] for v in rr.json()["versiones"])
+    assert c.post(f"/api/plan/{pid}/piezas/{spot['id']}/restaurar", json={"n": 123}, headers=H).status_code == 404
+    # el wireframe y el Excel usan siempre lo que está puesto
+    # «volver a generar todo» redacta todas las piezas, también las editadas, y deja las anteriores
+    assert c.post(f"/api/plan/{pid}/generar", json={"incluir_editadas": True}, headers=H).status_code == 200
+    assert _esperar(c, pid)["estado"] == "listo"
+    d2 = c.get(f"/api/plan/{pid}").json()
+    assert all(len(p["versiones"]) >= 1 for p in d2["piezas"] if p["con_copy"])
+    assert d2["piezas"][1]["copy"]["locucion"] != primera
+    # solo se guardan las últimas
+    for _ in range(10):
+        r = c.post(f"/api/plan/{pid}/piezas/{spot['id']}/regenerar", json={}, headers=H).json()
+    assert len(r["versiones"]) == 8
+    assert c.post(f"/api/plan/{pid}/piezas/{spot['id']}/restaurar", json={"n": 1}, headers=H).status_code == 404
+    admin.put("/api/ia", json={"clave": ""}, headers=H)
+
+
+def test_catalogo_de_modelos(admin, monkeypatch):
+    IA.olvidar_modelos()
+    admin.put("/api/ia", json={"clave": ""}, headers=H)
+    r = admin.get("/api/ia").json()
+    ids = [m["id"] for m in r["modelos"]]
+    assert ids == ["gpt-4.1-mini", "gpt-5.4-mini", "gpt-4.1", "gpt-5.4", "gpt-5.5"]
+    assert all(m["disponible"] is None for m in r["modelos"])                       # sin llave no se puede saber
+    assert sum(1 for m in r["modelos"] if m.get("recomendado")) == 1
+    assert all(m["cuesta"] and m["sirve"] and m["nivel"] and m["costo"] > 0 for m in r["modelos"])
+    assert r["modelo"] in ids                                                       # el de por defecto está en la lista
+    # con llave: se marcan los que existen en la cuenta (una sola consulta cada 10 minutos)
+    admin.put("/api/ia", json={"clave": "sk-test-" + "d" * 40}, headers=H)
+    llamadas = []
+
+    def lista(ruta, cuerpo, k, timeout=90, metodo="POST"):
+        llamadas.append(ruta)
+        return {"data": [{"id": "gpt-4.1"}, {"id": "gpt-5.5"}, {"id": "otro"}]}
+    monkeypatch.setattr(IA, "_post", lista)
+    r = admin.get("/api/ia").json()
+    assert {m["id"]: m["disponible"] for m in r["modelos"]} == {"gpt-4.1-mini": False, "gpt-5.4-mini": False, "gpt-4.1": True, "gpt-5.4": False, "gpt-5.5": True}
+    admin.get("/api/ia")
+    assert llamadas == ["/v1/models"]
+    # guardar la llave o el modelo no sale a la red
+    admin.put("/api/ia", json={"modelo": "gpt-5.4"}, headers=H)
+    assert llamadas == ["/v1/models"]
+    # si OpenAI no responde, la pantalla sigue funcionando
+    def roto(*a, **k):
+        raise IA.ErrorIA("sin conexión")
+    monkeypatch.setattr(IA, "_post", roto)
+    IA.olvidar_modelos()
+    r = admin.get("/api/ia")
+    assert r.status_code == 200 and all(m["disponible"] is None for m in r.json()["modelos"]) and r.json()["modelo"] == "gpt-5.4"
+    admin.put("/api/ia", json={"modelo": "gpt-4.1", "clave": ""}, headers=H)
 
 
 def test_reinicio_en_medio_de_la_redaccion(admin):
@@ -427,3 +519,12 @@ def test_excel_real():
     assert por == {"Comercial": (3, 2), "Cuña": (1, 1), "Digital": (2, 2), "Mail FDS": (5, 5), "SMS": (0, 0)}
     assert len(r["descartadas"]) == 13
     assert any("Whatssapp" in a and "oculta" in a for a in r["avisos"]) and any("Radio Digital" in a for a in r["avisos"])
+
+
+def test_el_boceto_no_repite_unidades():
+    from backend.core import plan_wire as W
+    b = {"unidades": 90, "garantia": "1 AÑO"}
+    assert W._pie_producto("90 unidades disponibles", b) == "90 unidades disponibles · 1 año de garantía"
+    assert W._pie_producto("Combínalos como quieras", b) == "Combínalos como quieras · 90 unidades · 1 año de garantía"
+    assert W._pie_producto("", b) == "90 unidades · 1 año de garantía"
+    assert W._pie_producto("Con 2 años de garantía", {"unidades": 300, "garantia": "2 AÑOS"}) == "Con 2 años de garantía · 300 unidades"
