@@ -32,10 +32,13 @@ def descomprimir(zip_path: Path, destino: Path) -> list[Path]:
             nombre = info.filename
             if info.is_dir() or "__MACOSX" in nombre or Path(nombre).name.startswith("."):
                 continue
-            if not nombre.lower().endswith(".pdf"):
+            datos = z.read(info)
+            # un PDF sin extensión dentro del zip también cuenta: se reconoce por su contenido
+            if not (nombre.lower().endswith(".pdf") or datos[:5] == b"%PDF-"):
                 continue
-            out = destino / Path(nombre).name
-            out.write_bytes(z.read(info))
+            nom = Path(nombre).name
+            out = destino / (nom if nom.lower().endswith(".pdf") else nom + ".pdf")
+            out.write_bytes(datos)
             pdfs.append(out)
     return pdfs
 

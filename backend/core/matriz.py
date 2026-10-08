@@ -16,6 +16,51 @@ def _encabezado(ws):
     return None, None
 
 
+def cadena_de(nomenclatura: str, *pistas: str) -> str:
+    """Jumbo o Metro, por la nomenclatura (-MIJ- / -MIM-) y, si no alcanza, por el nombre del archivo u hoja."""
+    nomen = (nomenclatura or "").upper()
+    if "-MIJ-" in nomen or "-MJI-" in nomen:  # -MJI- es un error de tipeo que aparece en una hoja de Jumbo
+        return "jumbo"
+    if "-MIM-" in nomen:
+        return "metro"
+    for p in pistas:
+        t = (p or "").lower()
+        if "jumbo" in t:
+            return "jumbo"
+        if "metro" in t:
+            return "metro"
+    return ""
+
+
+def filas_de_hoja(ws, fila_enc: int, nombres: list[str]) -> list[dict]:
+    filas = []
+    for r in ws.iter_rows(min_row=fila_enc + 1, values_only=True):
+        d = {n: v for n, v in zip(nombres, r) if n}
+        if not d.get("nomenclatura"):
+            continue
+        d = {k: (v.strip() if isinstance(v, str) else v) for k, v in d.items()}
+        filas.append(d)
+    return filas
+
+
+def leer_libro(ruta: str | Path) -> list[dict]:
+    """Todas las hojas del libro que son una matriz (traen 'nomenclatura' y 'producto'): cada hoja es un proyecto.
+    Devuelve [{hoja, cadena, filas, columnas, tiene_estatus}] en el orden del libro; las demás hojas se ignoran."""
+    ruta = Path(ruta)
+    wb = openpyxl.load_workbook(ruta, data_only=True)
+    out = []
+    for ws in wb.worksheets:
+        fila_enc, nombres = _encabezado(ws)
+        if not fila_enc:
+            continue
+        filas = filas_de_hoja(ws, fila_enc, nombres)
+        if not filas:
+            continue
+        out.append({"hoja": ws.title, "cadena": cadena_de(filas[0]["nomenclatura"], ruta.name, ws.title), "filas": filas,
+                    "columnas": [n for n in nombres if n], "tiene_estatus": "estatus" in nombres})
+    return out
+
+
 def leer(ruta: str | Path) -> dict:
     """Devuelve {hoja, cadena, filas:[dict], columnas, meta}. Elige la hoja por sus columnas."""
     ruta = Path(ruta)
@@ -29,20 +74,8 @@ def leer(ruta: str | Path) -> dict:
     if not elegida:
         raise ValueError("No encontré una hoja con las columnas 'nomenclatura' y 'producto'.")
     ws, fila_enc, nombres = elegida
-    filas = []
-    for r in ws.iter_rows(min_row=fila_enc + 1, values_only=True):
-        d = {n: v for n, v in zip(nombres, r) if n}
-        if not d.get("nomenclatura"):
-            continue
-        d = {k: (v.strip() if isinstance(v, str) else v) for k, v in d.items()}
-        filas.append(d)
-    nomen = (filas[0]["nomenclatura"] if filas else "") or ""
-    if "-MIJ-" in nomen:
-        cadena = "jumbo"
-    elif "-MIM-" in nomen:
-        cadena = "metro"
-    else:
-        cadena = "jumbo" if "jumbo" in ruta.name.lower() else ("metro" if "metro" in ruta.name.lower() else "")
+    filas = filas_de_hoja(ws, fila_enc, nombres)
+    cadena = cadena_de((filas[0]["nomenclatura"] if filas else "") or "", ruta.name)
     vigencias = sorted({str(f.get("vigencia")) for f in filas if f.get("vigencia")})
     meta = {
         "archivo": ruta.name,
