@@ -93,9 +93,13 @@ def _mes_en_orden(texto: str) -> int | None:
 
 
 def _sin_decimales_de_mas(v):
-    """30.0 y 30 son el mismo dato: un archivo los guarda de una forma y otro de otra (Excel contra Google, .xlsx contra .ods)."""
-    if isinstance(v, float) and v.is_integer() and abs(v) < 1e15:
-        return int(v)
+    """Para comparar, no para guardar. 30.0 y 30 son el mismo dato, y 809.2857142857143 (16 cifras, como lo escribe el .xlsx de Google) y
+    809.285714285714 (15 cifras, como lo escribe su .ods) también: un archivo los guarda de una forma y otro de otra."""
+    if isinstance(v, str):
+        return v if v.strip() else None      # un texto vacío y una celda vacía son lo mismo
+    if isinstance(v, float):
+        v = float(f"{v:.12g}")
+        return int(v) if v.is_integer() and abs(v) < 1e15 else v
     if isinstance(v, dict):
         return {k: _sin_decimales_de_mas(x) for k, x in v.items()}
     if isinstance(v, list):
@@ -144,40 +148,56 @@ def _datos_hoja(h: dict, libro: str) -> dict:
 def _filas_en_biblioteca() -> list[dict]:
     """Las matrices de libros que ya están publicadas, con lo que hace falta para reconocerlas al volver a subir un libro."""
     with db() as c:
-        rows = c.execute("SELECT id,cadena,nombre,meta FROM biblioteca WHERE activa=1").fetchall()
+        rows = c.execute("SELECT id,cadena,nombre,meta,filas FROM biblioteca WHERE activa=1").fetchall()
     out = []
     for r in rows:
         m = json.loads(r["meta"])
         if m.get("hoja") and m.get("nom_ini"):
-            out.append({"id": r["id"], "cadena": r["cadena"], "nombre": r["nombre"], "hoja": m["hoja"], "nom_ini": m["nom_ini"], "hash": m.get("hash")})
+            # La huella comparable se calcula de lo guardado, no de la huella anotada: así se reconoce también lo publicado antes de que
+            # la comparación fuera tolerante.
+            h_norm = hashlib.sha1(json.dumps(_sin_decimales_de_mas(json.loads(r["filas"])), default=str, sort_keys=True).encode()).hexdigest()
+            out.append({"id": r["id"], "cadena": r["cadena"], "nombre": r["nombre"], "hoja": m["hoja"], "nom_ini": m["nom_ini"], "hash": m.get("hash"),
+                        "hash_norm": h_norm, "filas": m.get("total_filas")})
     return out
 
 
 def _emparejar(datos: list[dict]) -> dict[str, dict]:
     """A cada hoja del libro que se sube, la matriz publicada que le corresponde (hoja -> fila de la biblioteca).
-    Primero por (cadena, nombre de la hoja, primera nomenclatura). Si no aparece, por (cadena, primera nomenclatura) cuando hay una sola
-    candidata libre y una sola hoja que la reclama: así un libro .ods, con los nombres completos, reconoce las matrices que se subieron
-    desde un .xlsx con nombres cortados («Hoja 270») y no las duplica. Si hay duda, no empareja."""
+    Pasadas, de la más segura a la menos, y en cada una solo se empareja lo que no deja duda:
+      1. misma cadena, nombre de hoja y primera nomenclatura;
+      2. mismo contenido (aunque la hoja se llame distinto): así un libro .ods, con los nombres completos, reconoce las matrices que se
+         subieron desde un .xlsx con nombres cortados («Hoja 270») y no las duplica;
+      3. misma primera nomenclatura y misma cantidad de filas (hojas copiadas que empiezan con el mismo código, pero de distinto tamaño);
+      4. misma primera nomenclatura, si hay una sola candidata y una sola hoja que la reclama.
+    Lo que sigue sin pareja se publica como matriz nueva."""
     ya = _filas_en_biblioteca()
-    exacto = {(x["cadena"], x["hoja"], x["nom_ini"]): x for x in ya}
-    por_nom: dict[tuple, list] = {}
-    for x in ya:
-        por_nom.setdefault((x["cadena"], x["nom_ini"]), []).append(x)
     res, tomadas = {}, set()
+    exacto = {(x["cadena"], x["hoja"], x["nom_ini"]): x for x in ya}
     for d in datos:
         x = exacto.get((d["cadena"], d["hoja"], d["nom_ini"]))
         if x:
             res[d["hoja"]] = x
             tomadas.add(x["id"])
-    for d in datos:
-        if d["hoja"] in res or not d["cadena"]:
-            continue
-        llave = (d["cadena"], d["nom_ini"])
-        libres = [x for x in por_nom.get(llave, []) if x["id"] not in tomadas]
-        reclaman = [e for e in datos if (e["cadena"], e["nom_ini"]) == llave and e["hoja"] not in res]
-        if len(libres) == 1 and len(reclaman) == 1:
-            res[d["hoja"]] = libres[0]
-            tomadas.add(libres[0]["id"])
+
+    def pasada(clave_hoja, clave_fila, solo_uno_a_uno: bool):
+        grupos_h: dict[tuple, list] = {}
+        for d in datos:
+            if d["hoja"] not in res and d["cadena"]:
+                grupos_h.setdefault((d["cadena"], *clave_hoja(d)), []).append(d)
+        grupos_x: dict[tuple, list] = {}
+        for x in ya:
+            if x["id"] not in tomadas:
+                grupos_x.setdefault((x["cadena"], *clave_fila(x)), []).append(x)
+        for k, hs in grupos_h.items():
+            xs = sorted(grupos_x.get(k, []), key=lambda x: x["id"])
+            if xs and len(xs) == len(hs) and (len(xs) == 1 or not solo_uno_a_uno):
+                for d, x in zip(hs, xs):          # hojas de contenido idéntico: en el orden del libro
+                    res[d["hoja"]] = x
+                    tomadas.add(x["id"])
+
+    pasada(lambda d: (d["hash"],), lambda x: (x["hash_norm"],), solo_uno_a_uno=False)
+    pasada(lambda d: (d["nom_ini"], d["filas"]), lambda x: (x["nom_ini"], x["filas"]), solo_uno_a_uno=True)
+    pasada(lambda d: (d["nom_ini"],), lambda x: (x["nom_ini"],), solo_uno_a_uno=True)
     return res
 
 
@@ -196,13 +216,15 @@ def _nombre_nuevo(previo: dict, d: dict) -> tuple[str, str]:
         or (len(hoja_nueva) == 31 and hoja_vieja != hoja_nueva and hoja_vieja.startswith(hoja_nueva))
     if peor:
         return actual, hoja_vieja
+    if not editado and re.sub(r" \(\d+\)$", "", actual) == d["nombre"]:
+        return actual, hoja_nueva              # ya es ese nombre; el « (2)» es solo la marca de que otra matriz se llamaba igual
     return (actual if editado else d["nombre"]), hoja_nueva
 
 
 def _accion(previo: dict | None, d: dict) -> str:
     if not previo:
         return "nueva"
-    if previo["hash"] in (d["hash"], d["hash_antiguo"]):
+    if previo["hash_norm"] == d["hash"] or previo["hash"] in (d["hash"], d["hash_antiguo"]):
         return "igual" if _nombre_nuevo(previo, d)[0] == previo["nombre"] else "renombra"
     return "actualiza"
 

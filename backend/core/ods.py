@@ -72,7 +72,7 @@ def _valor(c):
     if t == "string":
         s = c.get(O + "string-value")
         s = s if s is not None else _texto(c)
-        return s if s != "" else None
+        return s if s.strip() != "" else None       # una celda con solo un espacio es una celda vacía (en el .xlsx de Google ni existe)
     if t == "date":
         iso = c.get(O + "date-value") or ""
         try:
@@ -82,7 +82,7 @@ def _valor(c):
     if t == "boolean":
         return c.get(O + "boolean-value") == "true"
     txt = _texto(c)
-    return txt if txt != "" else None
+    return txt if txt.strip() != "" else None
 
 
 def _fila(row) -> list:
