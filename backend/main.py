@@ -46,13 +46,30 @@ def _arranque():
         print(f"\n  Primer arranque: usuario 'admin'. La contraseña temporal quedó en:\n  {f}\n")
 
 
+MAX_CUERPO = 200 * 1024 * 1024  # ningún archivo que se sube aquí (capturas, PDF, matrices) debería pesar más
+
+
 @app.middleware("http")
 async def _cabeceras(request: Request, call_next):
-    seg.ip_actual.set(request.client.host if request.client else None)
-    resp = await call_next(request)
+    seg.ip_actual.set(seg.ip_real(request))
+    cl = request.headers.get("content-length")
+    if cl and cl.isdigit() and int(cl) > MAX_CUERPO:
+        resp = JSONResponse({"detail": "El archivo es demasiado grande (máximo 200 MB)."}, status_code=413)
+    else:
+        resp = await call_next(request)
     resp.headers["X-Content-Type-Options"] = "nosniff"
     resp.headers["X-Frame-Options"] = "DENY"
     resp.headers["Referrer-Policy"] = "same-origin"
+    # El sitio ya solo se sirve por https (Apache redirige http -> https): decirle al navegador que
+    # lo recuerde. Si por algo llegara a ir por http, el navegador ignora esta cabecera (así es HSTS).
+    resp.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+    # Todo lo que carga la página es propio (sin CDN ni scripts de terceros): una política estricta
+    # no rompe nada y frena de raíz cualquier script inyectado. 'unsafe-inline' solo para estilos,
+    # porque los colores de cada cliente se pintan con style="" inline.
+    resp.headers["Content-Security-Policy"] = (
+        "default-src 'self'; img-src 'self' data:; font-src 'self'; style-src 'self' 'unsafe-inline'; "
+        "script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+    )
     if request.url.path.startswith("/api/"):
         resp.headers["Cache-Control"] = "no-store"
     return resp
