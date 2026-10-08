@@ -61,3 +61,10 @@ def test_los_clientes_con_ajustes_coinciden():
     bloque = cfg[cfg.index("const DE_CLIENTE = {"):cfg.index("// ---------------------------------------------------------------- pantallas")]
     en_registro = set(re.findall(r"^  (\w+): \[", bloque, re.M))
     assert en_menu == en_registro == {"tarjeta", "jumbo"}
+
+
+def test_los_plurales_de_los_textos_no_se_arman_a_pedazos():
+    """«matriz» + «ces» daba «matrizces». Los plurales irregulares se escriben completos, no pegando sufijos."""
+    for archivo in JS.glob("*.js"):
+        texto = archivo.read_text(encoding="utf-8")
+        assert "'ces'" not in texto and "matrizces" not in texto, f"{archivo.name}: plural armado con un sufijo"

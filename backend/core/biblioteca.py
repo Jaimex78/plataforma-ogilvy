@@ -92,6 +92,17 @@ def _mes_en_orden(texto: str) -> int | None:
     return None
 
 
+def _sin_decimales_de_mas(v):
+    """30.0 y 30 son el mismo dato: un archivo los guarda de una forma y otro de otra (Excel contra Google, .xlsx contra .ods)."""
+    if isinstance(v, float) and v.is_integer() and abs(v) < 1e15:
+        return int(v)
+    if isinstance(v, dict):
+        return {k: _sin_decimales_de_mas(x) for k, x in v.items()}
+    if isinstance(v, list):
+        return [_sin_decimales_de_mas(x) for x in v]
+    return v
+
+
 def _nombre_automatico_antiguo(filas: list[dict]) -> str:
     """El nombre que la plataforma armaba antes («FAJ · 03 al 20 diciembre 2026»). Ya no se usa para nombrar: sirve para saber
     si una matriz publicada todavía tiene ese nombre armado (y se puede cambiar por el de su hoja) o si alguien la renombró."""
@@ -119,78 +130,153 @@ def _datos_hoja(h: dict, libro: str) -> dict:
     y = re.search(r"\b(20\d\d)\b", " ".join(vig))
     anio = int(y.group(1)) if y else (2000 + int(fecha.group(1)) if fecha else date.today().year)
     nombre = str(h["hoja"]).strip() or "Hoja sin nombre"
-    clave = hashlib.sha1(json.dumps(filas, default=str, sort_keys=True).encode()).hexdigest()
+    # La huella que reconoce «es la misma matriz y no cambió» ignora si un número se guardó como 30 o como 30.0. Las matrices publicadas
+    # antes de ese cambio guardaron la huella anterior: se sigue reconociendo (hash_antiguo).
+    clave = hashlib.sha1(json.dumps(_sin_decimales_de_mas(filas), default=str, sort_keys=True).encode()).hexdigest()
+    clave_antigua = hashlib.sha1(json.dumps(filas, default=str, sort_keys=True).encode()).hexdigest()
     vigencias = sorted({str(f["vigencia"]) for f in filas if f.get("vigencia")})[:6]
     return {"hoja": h["hoja"], "cadena": h["cadena"], "nombre": nombre[:150], "mes": mes, "anio": anio, "filas": len(filas),
-            "vigencias": vigencias, "tiene_estatus": h["tiene_estatus"], "nom_ini": nom_ini, "hash": clave, "codigo": pref,
+            "vigencias": vigencias, "tiene_estatus": h["tiene_estatus"], "nom_ini": nom_ini, "hash": clave, "hash_antiguo": clave_antigua, "codigo": pref,
             "meta": {"archivo": libro, "libro": libro, "hoja": h["hoja"], "total_filas": len(filas), "vigencias": vigencias,
                      "tiene_estatus": h["tiene_estatus"], "nom_ini": nom_ini, "hash": clave}}
 
 
-def _en_biblioteca() -> dict:
-    """Hojas de libros que ya están publicadas: (cadena, hoja, primera nomenclatura) -> (id, hash)."""
+def _filas_en_biblioteca() -> list[dict]:
+    """Las matrices de libros que ya están publicadas, con lo que hace falta para reconocerlas al volver a subir un libro."""
     with db() as c:
-        rows = c.execute("SELECT id,cadena,meta FROM biblioteca WHERE activa=1").fetchall()
-    out = {}
+        rows = c.execute("SELECT id,cadena,nombre,meta FROM biblioteca WHERE activa=1").fetchall()
+    out = []
     for r in rows:
         m = json.loads(r["meta"])
         if m.get("hoja") and m.get("nom_ini"):
-            out[(r["cadena"], m["hoja"], m["nom_ini"])] = (r["id"], m.get("hash"))
+            out.append({"id": r["id"], "cadena": r["cadena"], "nombre": r["nombre"], "hoja": m["hoja"], "nom_ini": m["nom_ini"], "hash": m.get("hash")})
     return out
 
 
-def _leer_libro(datos: bytes, nombre: str) -> tuple[list[dict], Path | None]:
+def _emparejar(datos: list[dict]) -> dict[str, dict]:
+    """A cada hoja del libro que se sube, la matriz publicada que le corresponde (hoja -> fila de la biblioteca).
+    Primero por (cadena, nombre de la hoja, primera nomenclatura). Si no aparece, por (cadena, primera nomenclatura) cuando hay una sola
+    candidata libre y una sola hoja que la reclama: así un libro .ods, con los nombres completos, reconoce las matrices que se subieron
+    desde un .xlsx con nombres cortados («Hoja 270») y no las duplica. Si hay duda, no empareja."""
+    ya = _filas_en_biblioteca()
+    exacto = {(x["cadena"], x["hoja"], x["nom_ini"]): x for x in ya}
+    por_nom: dict[tuple, list] = {}
+    for x in ya:
+        por_nom.setdefault((x["cadena"], x["nom_ini"]), []).append(x)
+    res, tomadas = {}, set()
+    for d in datos:
+        x = exacto.get((d["cadena"], d["hoja"], d["nom_ini"]))
+        if x:
+            res[d["hoja"]] = x
+            tomadas.add(x["id"])
+    for d in datos:
+        if d["hoja"] in res or not d["cadena"]:
+            continue
+        llave = (d["cadena"], d["nom_ini"])
+        libres = [x for x in por_nom.get(llave, []) if x["id"] not in tomadas]
+        reclaman = [e for e in datos if (e["cadena"], e["nom_ini"]) == llave and e["hoja"] not in res]
+        if len(libres) == 1 and len(reclaman) == 1:
+            res[d["hoja"]] = libres[0]
+            tomadas.add(libres[0]["id"])
+    return res
+
+
+def _parece_cortado(hoja: str) -> bool:
+    """Nombres que delatan un .xlsx descargado de Google Sheets: cortados a 31 letras o reemplazados por «Hoja 270»."""
+    return len(hoja) == 31 or bool(re.fullmatch(r"Hoja \d+", hoja))
+
+
+def _nombre_nuevo(previo: dict, d: dict) -> tuple[str, str]:
+    """(nombre, hoja) que quedan para una matriz ya publicada cuando llega su hoja otra vez.
+    El nombre que una persona puso a mano no se toca. Un nombre mejor reemplaza a uno peor («Metro Matriz Biblia Inicial Octavilla 18 al 20
+    Septiembre 2026» reemplaza a «Hoja 270»), pero uno cortado o genérico nunca reemplaza a uno completo."""
+    actual, hoja_vieja, hoja_nueva = previo["nombre"], previo["hoja"], d["hoja"]
+    editado = re.sub(r" \(\d+\)$", "", actual) != hoja_vieja[:150]
+    peor = (bool(re.fullmatch(r"Hoja \d+", hoja_nueva)) and not re.fullmatch(r"Hoja \d+", hoja_vieja)) \
+        or (len(hoja_nueva) == 31 and hoja_vieja != hoja_nueva and hoja_vieja.startswith(hoja_nueva))
+    if peor:
+        return actual, hoja_vieja
+    return (actual if editado else d["nombre"]), hoja_nueva
+
+
+def _accion(previo: dict | None, d: dict) -> str:
+    if not previo:
+        return "nueva"
+    if previo["hash"] in (d["hash"], d["hash_antiguo"]):
+        return "igual" if _nombre_nuevo(previo, d)[0] == previo["nombre"] else "renombra"
+    return "actualiza"
+
+
+def _leer_libro(datos: bytes, nombre: str) -> tuple[list[dict], str]:
     with tempfile.TemporaryDirectory() as d:
         ruta = Path(d) / re.sub(r"[^\w.\- ]", "_", Path(nombre).name)
         ruta.write_bytes(datos)
+        formato = "ods" if matriz.ods.es_ods(ruta) else "xlsx"
         hojas = matriz.leer_libro(ruta)
     if not hojas:
         raise ValueError("No encontré hojas con las columnas 'nomenclatura' y 'producto'.")
-    return hojas, None
+    return hojas, formato
 
 
 def analizar_libro(datos: bytes, nombre: str) -> dict:
-    """Vista previa de un libro: cada hoja con el nombre, mes y año que se le pondría y qué pasaría con ella."""
-    hojas, _ = _leer_libro(datos, nombre)
-    ya = _en_biblioteca()
+    """Vista previa de un libro: cada hoja con el nombre, mes y año que tendría y qué pasaría con ella."""
+    hojas, formato = _leer_libro(datos, nombre)
+    todos = [_datos_hoja(h, nombre) for h in hojas]
+    emp = _emparejar(todos)
     out = []
-    for h in hojas:
-        d = _datos_hoja(h, nombre)
-        previo = ya.get((d["cadena"], d["hoja"], d["nom_ini"]))
-        d["accion"] = "nueva" if not previo else ("igual" if previo[1] == d["hash"] else "actualiza")
+    for d in todos:
+        previo = emp.get(d["hoja"])
+        d["accion"] = _accion(previo, d)
+        if previo:
+            nuevo = _nombre_nuevo(previo, d)[0]
+            d["antes"] = previo["nombre"] if nuevo != previo["nombre"] else None
+            d["nombre"] = nuevo
+        else:
+            d["antes"] = None
         d.pop("meta")
         out.append(d)
-    return {"libro": nombre, "hojas": out, "sin_cadena": [d["hoja"] for d in out if not d["cadena"]]}
+    cortados = [d["hoja"] for d in out if _parece_cortado(d["hoja"])] if formato == "xlsx" else []
+    return {"libro": nombre, "formato": formato, "hojas": out, "sin_cadena": [d["hoja"] for d in out if not d["cadena"]], "nombres_cortados": cortados}
 
 
 def guardar_libro(datos: bytes, nombre: str, usuario_id: int, hojas_elegidas: list[str] | None = None) -> dict:
-    """Publica cada hoja del libro como una matriz propia. Si la hoja ya estaba (misma hoja y primera nomenclatura),
-    se actualiza su contenido y se respeta el nombre, mes y año que le puso una persona; si no cambió, se deja igual."""
+    """Publica cada hoja del libro como una matriz propia. Si la hoja ya estaba (misma hoja y primera nomenclatura, o la misma primera
+    nomenclatura con otro nombre de hoja), se actualiza su contenido y su nombre si ahora es mejor, y se respeta el nombre, mes y año que
+    le puso una persona; si no cambió nada, se deja igual."""
     hojas, _ = _leer_libro(datos, nombre)
     nombre = re.sub(r"[^\w.\- ()áéíóúñÁÉÍÓÚÑ]", "_", Path(nombre).name)[:150]
     dest = config.BIBLIOTECA / f"{int(time.time()*1000)}_{nombre}"
     dest.write_bytes(datos)
-    ya = _en_biblioteca()
+    todos = [_datos_hoja(h, nombre) for h in hojas]
+    emp = _emparejar(todos)
     with db() as c:
         usados = {(r["cadena"], r["nombre"]) for r in c.execute("SELECT cadena, nombre FROM biblioteca WHERE activa=1")}
-    res = {"nuevas": [], "actualizadas": [], "sin_cambios": [], "omitidas": []}
-    for h in hojas:
+    res = {"nuevas": [], "actualizadas": [], "renombradas": [], "sin_cambios": [], "omitidas": []}
+    for h, d in zip(hojas, todos):
         if hojas_elegidas is not None and h["hoja"] not in hojas_elegidas:
             res["omitidas"].append({"hoja": h["hoja"], "motivo": "no la elegiste"})
             continue
-        d = _datos_hoja(h, nombre)
         if not d["cadena"]:
             res["omitidas"].append({"hoja": h["hoja"], "motivo": "no pude saber si es de Jumbo o de Metro"})
             continue
-        previo = ya.get((d["cadena"], d["hoja"], d["nom_ini"]))
+        previo = emp.get(d["hoja"])
         filas = json.dumps(h["filas"], default=str)
+        accion = _accion(previo, d)
         with db() as c:
-            if previo and previo[1] == d["hash"]:
-                res["sin_cambios"].append(d["nombre"])
+            if accion == "igual":
+                res["sin_cambios"].append(previo["nombre"])
             elif previo:
-                c.execute("UPDATE biblioteca SET archivo=?, ruta=?, filas=?, meta=? WHERE id=?",
-                          (nombre, str(dest), filas, json.dumps(d["meta"]), previo[0]))
-                res["actualizadas"].append(d["nombre"])
+                nuevo, hoja_meta = _nombre_nuevo(previo, d)
+                if nuevo != previo["nombre"]:   # el nombre nuevo no puede chocar con otra matriz de la misma cadena
+                    base, k = nuevo, 2
+                    while (d["cadena"], nuevo) in usados:
+                        nuevo, k = f"{base} ({k})", k + 1
+                    usados.discard((d["cadena"], previo["nombre"]))
+                    usados.add((d["cadena"], nuevo))
+                meta = {**d["meta"], "hoja": hoja_meta}
+                c.execute("UPDATE biblioteca SET archivo=?, ruta=?, filas=?, meta=?, nombre=? WHERE id=?",
+                          (nombre, str(dest), filas, json.dumps(meta), nuevo, previo["id"]))
+                res["renombradas" if accion == "renombra" else "actualizadas"].append(nuevo)
             else:
                 n, k = d["nombre"], 2
                 while (d["cadena"], n) in usados:  # otra matriz de la misma cadena ya se llama así (otro libro con la misma hoja)
@@ -200,7 +286,7 @@ def guardar_libro(datos: bytes, nombre: str, usuario_id: int, hojas_elegidas: li
                              VALUES(?,?,?,?,?,?,?,?,?,?)""",
                           (d["cadena"], d["anio"], d["mes"], n, nombre, str(dest), filas, json.dumps(d["meta"]), usuario_id, time.time()))
                 res["nuevas"].append(n)
-    if not (res["nuevas"] or res["actualizadas"]):
+    if not (res["nuevas"] or res["actualizadas"] or res["renombradas"]):
         dest.unlink(missing_ok=True)
     return res
 

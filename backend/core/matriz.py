@@ -1,8 +1,10 @@
-"""Lectura de la matriz aprobada (.xlsx)."""
+"""Lectura de la matriz aprobada (.xlsx, o .ods con los nombres completos de las hojas)."""
 from __future__ import annotations
 import re
 from pathlib import Path
 import openpyxl
+
+from . import ods
 
 REQUERIDAS = {"nomenclatura", "producto"}
 
@@ -43,13 +45,19 @@ def filas_de_hoja(ws, fila_enc: int, nombres: list[str]) -> list[dict]:
     return filas
 
 
+def hojas_de(ruta: str | Path) -> list:
+    """Las hojas de un libro, sea .xlsx o .ods (se reconoce por el contenido, no por la extensión)."""
+    if ods.es_ods(ruta):
+        return ods.leer(ruta)
+    return list(openpyxl.load_workbook(ruta, data_only=True).worksheets)
+
+
 def leer_libro(ruta: str | Path) -> list[dict]:
     """Todas las hojas del libro que son una matriz (traen 'nomenclatura' y 'producto'): cada hoja es un proyecto.
     Devuelve [{hoja, cadena, filas, columnas, tiene_estatus}] en el orden del libro; las demás hojas se ignoran."""
     ruta = Path(ruta)
-    wb = openpyxl.load_workbook(ruta, data_only=True)
     out = []
-    for ws in wb.worksheets:
+    for ws in hojas_de(ruta):
         fila_enc, nombres = _encabezado(ws)
         if not fila_enc:
             continue
@@ -64,9 +72,9 @@ def leer_libro(ruta: str | Path) -> list[dict]:
 def leer(ruta: str | Path) -> dict:
     """Devuelve {hoja, cadena, filas:[dict], columnas, meta}. Elige la hoja por sus columnas."""
     ruta = Path(ruta)
-    wb = openpyxl.load_workbook(ruta, data_only=True)
+    hojas = hojas_de(ruta)
     elegida = None
-    for ws in wb.worksheets:
+    for ws in hojas:
         fila_enc, nombres = _encabezado(ws)
         if fila_enc:
             elegida = (ws, fila_enc, nombres)
@@ -84,6 +92,6 @@ def leer(ruta: str | Path) -> dict:
         "vigencias": vigencias[:6],
         # Las matrices aprobadas traen 'estatus'; la biblia inicial no. Es una pista, no una prueba.
         "tiene_estatus": "estatus" in nombres,
-        "hojas": wb.sheetnames,
+        "hojas": [h.title for h in hojas],
     }
     return {"cadena": cadena, "hoja": ws.title, "filas": filas, "columnas": [n for n in nombres if n], "meta": meta}

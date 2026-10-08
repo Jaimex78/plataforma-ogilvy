@@ -23,10 +23,13 @@ async function vista() {
       <div class="subir-cuerpo"><div class="dos">
         <div class="op"><h3>Un libro con varias hojas</h3>
           <p class="sm muted">Cada hoja se publica como una matriz aparte, con el nombre de la hoja. Si subes el libro otra vez, solo se agregan las hojas nuevas y se actualizan las que cambiaron.</p>
-          <label class="zona chica" id="z-l"><strong>Arrastra el libro (.xlsx)</strong><span class="sm muted">o haz clic para buscarlo</span><input type="file" accept=".xlsx"></label><div id="form-l"></div></div>
+          <details class="ayuda-libro"><summary>¿Cómo descargo el libro con los nombres completos?</summary>
+            <ol class="sm"><li>Abre el libro en Google Sheets.</li><li>Ve a <b>Archivo → Descargar → OpenDocument (.ods)</b>.</li><li>Arrastra aquí el archivo que se descargó.</li></ol>
+            <p class="xs muted"><b>¿Por qué no .xlsx?</b> Excel no permite nombres de hoja de más de 31 letras. Cuando Google Sheets descarga un .xlsx, corta los nombres largos y cambia por «Hoja 270» los que quedarían repetidos. El .ods los conserva completos.</p></details>
+          <label class="zona chica" id="z-l"><strong>Arrastra el libro (.ods o .xlsx)</strong><span class="sm muted">o haz clic para buscarlo</span><input type="file" accept=".ods,.xlsx"></label><div id="form-l"></div></div>
         <div class="op"><h3>Una sola matriz</h3>
           <p class="sm muted">Para un archivo con una sola matriz. Se llama como el archivo. La cadena, el mes y el año se detectan y los puedes corregir.</p>
-          <label class="zona chica" id="z-m"><strong>Arrastra la matriz (.xlsx)</strong><span class="sm muted">o haz clic para buscarla</span><input type="file" accept=".xlsx"></label><div id="form-m"></div></div>
+          <label class="zona chica" id="z-m"><strong>Arrastra la matriz (.xlsx o .ods)</strong><span class="sm muted">o haz clic para buscarla</span><input type="file" accept=".xlsx,.ods"></label><div id="form-m"></div></div>
       </div></div></details>
     <div class="biblio-barra">
       <div class="biblio-n">${resumen()}</div>
@@ -52,7 +55,7 @@ async function vista() {
 
 const resumen = () => {
   const j = lista.filter(m => m.cadena === 'jumbo').length, t = lista.filter(m => m.cadena === 'metro').length;
-  return lista.length ? `<b>${lista.length}</b> matriz${lista.length === 1 ? '' : 'ces'} · Jumbo ${j} · Metro ${t}` : 'Todavía no hay matrices';
+  return lista.length ? `<b>${lista.length}</b> ${lista.length === 1 ? 'matriz' : 'matrices'} · Jumbo ${j} · Metro ${t}` : 'Todavía no hay matrices';
 };
 
 // ---------------------------------------------------------------- lista por mes
@@ -68,7 +71,7 @@ function pintarLista() {
   v.forEach(m => { ((porAnio[m.anio] ||= {})[m.mes] ||= []).push(m); });
   const grupos = Object.keys(porAnio).sort((a, b) => b - a).flatMap(a => Object.keys(porAnio[a]).sort((x, y) => y - x).map(mes => [a, mes, porAnio[a][mes]]));
   X.$('listaM').innerHTML = grupos.length ? `<div class="acc">${grupos.map(([a, mes, ms], i) => `
-      <details ${i === 0 || busca ? 'open' : ''}><summary><span>${mesNombre(mes)} ${a}</span><span class="muted xs">${ms.length} matriz${ms.length === 1 ? '' : 'ces'}</span></summary>
+      <details ${i === 0 || busca ? 'open' : ''}><summary><span>${mesNombre(mes)} ${a}</span><span class="muted xs">${ms.length} ${ms.length === 1 ? 'matriz' : 'matrices'}</span></summary>
       ${ms.map(item).join('')}</details>`).join('')}</div>${busca || filtro.cadena ? '' : '<p class="xs muted" style="margin-top:10px">Se muestra abierto el mes más reciente. Abre los demás con un clic.</p>'}`
     : `<div class="vacio" style="margin-top:8px"><h2>${lista.length ? 'No encontré matrices con eso' : 'Todavía no hay matrices'}</h2><p>${lista.length ? 'Prueba con otra palabra o cambia el filtro de cadena.' : 'Sube un libro o una matriz con el cuadro de arriba.'}</p></div>`;
   enlazarItems();
@@ -81,7 +84,7 @@ function item(m) {
     <div class="meta">Subida por ${X.esc(m.subido_por)} el ${X.fecha(m.subido_en)}</div></div>
     <div class="acciones">${puedeEditar(m) ? `<button class="btn sm ghost" data-ed="${m.id}">Editar</button>
       <details class="mas"><summary class="btn sm ghost">Más</summary><div class="mas-menu">
-        <label>Reemplazar el archivo<input type="file" accept=".xlsx" data-re="${m.id}" style="display:none"></label>
+        <label>Reemplazar el archivo<input type="file" accept=".xlsx,.ods" data-re="${m.id}" style="display:none"></label>
         <button data-qt="${m.id}">Quitar de la biblioteca</button></div></details>` : ''}</div></div>`;
 }
 
@@ -145,16 +148,19 @@ function enlazarSubida() {
     X.$('form-l').innerHTML = '<p class="sm muted" style="margin-top:12px"><span class="spin"></span>&nbsp; Leyendo las hojas…</p>';
     try {
       const a = await X.api('/biblioteca/libro/analizar', { method: 'POST', form: fd });
-      const tag = h => h.accion === 'nueva' ? '<span class="tag ok">Nueva</span>' : h.accion === 'actualiza' ? '<span class="tag rev">Cambió</span>' : '<span class="tag gris">Sin cambios</span>';
+      const tag = h => h.accion === 'nueva' ? '<span class="tag ok">Nueva</span>' : h.accion === 'actualiza' ? '<span class="tag rev">Cambió</span>'
+        : h.accion === 'renombra' ? '<span class="tag azul">Nombre completo</span>' : '<span class="tag gris">Sin cambios</span>';
       const sinEst = a.hojas.filter(h => !h.tiene_estatus).length;
       const n = k => a.hojas.filter(h => h.accion === k).length;
-      X.$('form-l').innerHTML = `<p class="sm" style="margin:14px 0 6px"><b>${a.hojas.length} hojas</b> en «${X.esc(f.name)}»: ${n('nueva')} nueva${n('nueva') === 1 ? '' : 's'}, ${n('actualiza')} con cambios y ${n('igual')} sin cambios.</p>
+      X.$('form-l').innerHTML = `<p class="sm" style="margin:14px 0 6px"><b>${a.hojas.length} hojas</b> en «${X.esc(f.name)}»: ${n('nueva')} nueva${n('nueva') === 1 ? '' : 's'}, ${n('actualiza')} con cambios, ${n('renombra')} que recibirán su nombre completo y ${n('igual')} sin cambios.</p>
+        ${a.nombres_cortados.length ? `<div class="aviso warn"><b>Este libro es .xlsx y ${a.nombres_cortados.length} hoja${a.nombres_cortados.length === 1 ? '' : 's'} tiene${a.nombres_cortados.length === 1 ? '' : 'n'} el nombre cortado</b> (por ejemplo «${X.esc(a.nombres_cortados[0])}»). Excel corta los nombres de hoja a 31 letras. Para que cada matriz quede con su nombre completo, descarga el libro de Google Sheets como <b>.ods</b> (Archivo → Descargar → OpenDocument) y súbelo otra vez.</div>` : ''}
+        ${n('renombra') ? `<div class="aviso">${n('renombra')} ${n('renombra') === 1 ? 'matriz' : 'matrices'} que ya estaba${n('renombra') === 1 ? '' : 'n'} publicada${n('renombra') === 1 ? '' : 's'} va${n('renombra') === 1 ? '' : 'n'} a recibir su nombre completo. No se duplican y no pierden sus datos; los nombres que alguien puso a mano se respetan.</div>` : ''}
         <p class="xs muted" style="margin-bottom:8px">Están marcadas las que se van a publicar. Desmarca las que no deban usarse.</p>
         ${a.sin_cadena.length ? `<div class="aviso warn">No pude saber si es de Jumbo o de Metro: ${X.esc(a.sin_cadena.join(', '))}. Esas hojas se omiten.</div>` : ''}
         ${sinEst ? `<div class="aviso warn">${sinEst} hoja${sinEst > 1 ? 's' : ''} sin la columna «estatus» (matrices que todavía no pasaron por aprobación). Desmárcalas si no deben usarse.</div>` : ''}
         <div style="max-height:340px;overflow:auto;border:1px solid var(--g150);border-radius:12px;margin:10px 0">${a.hojas.map((h, i) => `
           <label class="fila-ok" style="cursor:pointer;padding:9px 14px;gap:12px;border-top:${i ? '' : '0'}"><span style="display:flex;gap:10px;align-items:center;min-width:0"><input type="checkbox" data-h="${X.esc(h.hoja)}" ${h.accion === 'igual' || !h.cadena ? '' : 'checked'} ${h.cadena ? '' : 'disabled'} style="accent-color:var(--primario)">
-            <span style="min-width:0"><b class="sm">${X.esc(h.nombre)}</b> <span class="tag ${h.cadena === 'jumbo' ? 'ok' : 'gris'}">${X.esc(h.cadena || '?')}</span><br><span class="xs muted">${h.filas} filas · vigencia ${X.esc(h.vigencias.slice(0, 1).join('') || 'sin vigencia')} · queda en ${mesNombre(h.mes)} ${h.anio}${h.tiene_estatus ? '' : ' · sin estatus'}</span></span></span>${tag(h)}</label>`).join('')}</div>
+            <span style="min-width:0"><b class="sm">${X.esc(h.nombre)}</b> <span class="tag ${h.cadena === 'jumbo' ? 'ok' : 'gris'}">${X.esc(h.cadena || '?')}</span>${h.antes ? ` <span class="xs muted">(antes: «${X.esc(h.antes)}»)</span>` : ''}<br><span class="xs muted">${h.filas} filas · vigencia ${X.esc(h.vigencias.slice(0, 1).join('') || 'sin vigencia')} · queda en ${mesNombre(h.mes)} ${h.anio}${h.tiene_estatus ? '' : ' · sin estatus'}</span></span></span>${tag(h)}</label>`).join('')}</div>
         <label class="sm" style="display:flex;gap:10px;margin:12px 0;cursor:pointer"><input type="checkbox" id="lok" style="accent-color:var(--primario)"><span>Confirmo que son las matrices <b>aprobadas</b> que el equipo debe usar.</span></label>
         <button class="btn p" id="publ">Publicar las hojas marcadas</button>`;
       X.$('publ').onclick = async () => {
@@ -163,7 +169,7 @@ function enlazarSubida() {
         const g = new FormData(); g.append('archivo', f); g.append('hojas', JSON.stringify(marcadas)); g.append('aprobada', X.$('lok').checked ? '1' : '0');
         try {
           const r = await X.api('/biblioteca/libro', { method: 'POST', form: g });
-          X.toast(`Listo: ${r.nuevas.length} matriz${r.nuevas.length === 1 ? '' : 'ces'} nueva${r.nuevas.length === 1 ? '' : 's'}, ${r.actualizadas.length} actualizada${r.actualizadas.length === 1 ? '' : 's'}, ${r.sin_cambios.length} sin cambios.`); vista();
+          X.toast(`Listo: ${r.nuevas.length} nueva${r.nuevas.length === 1 ? '' : 's'}, ${r.actualizadas.length} actualizada${r.actualizadas.length === 1 ? '' : 's'}, ${r.renombradas.length} con nombre completo, ${r.sin_cambios.length} sin cambios.`); vista();
         } catch (x) { X.toast(x.message, true); }
       };
     } catch (x) { X.$('form-l').innerHTML = ''; X.toast(x.message, true); }

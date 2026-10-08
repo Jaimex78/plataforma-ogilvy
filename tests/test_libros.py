@@ -38,7 +38,7 @@ def libro(hojas: dict, nombre="Libro.xlsx"):
     return b.getvalue()
 
 
-def filas(prefijo, cad, fecha, n, vig, dto=30):
+def filas(prefijo, cad, fecha, n, vig, dto=30.0):   # decimales, como los entrega el .xlsx de Google Sheets
     return [[f"{prefijo}-{cad}-{fecha}-{i:03d}", f"Producto {i}", vig, "OK", dto] for i in range(1, n + 1)]
 
 
@@ -188,3 +188,141 @@ def test_cadenas_separadas_en_un_libro_de_metro(mundo):
 def test_libro_sin_matrices(mundo):
     r = post(mundo["carla"], "/analizar", libro({"Notas": None}))
     assert r.status_code == 422 and "nomenclatura" in r.json()["detail"]
+
+
+# ----------------------------------------------------------------------------- libros .ods: nombres de hoja completos
+# Excel no admite nombres de hoja de más de 31 letras: al descargar de Google Sheets como .xlsx los largos se cortan y los repetidos
+# pasan a «Hoja 270». El .ods conserva el nombre completo.
+from xml.sax.saxutils import escape, quoteattr  # noqa: E402
+import zipfile  # noqa: E402
+
+NS = ('xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" '
+      'xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"')
+
+
+def ods(hojas: dict) -> bytes:
+    """Un .ods mínimo pero fiel a cómo lo escribe Google Sheets: tipos de celda, relleno repetido hasta el final de la hoja,
+    filas vacías repetidas y espacios dentro del texto."""
+    def celda(v):
+        if v is None:
+            return "<table:table-cell/>"
+        if isinstance(v, (int, float)):
+            return f'<table:table-cell office:value-type="float" office:value="{v}"><text:p>{v}</text:p></table:table-cell>'
+        return f'<table:table-cell office:value-type="string"><text:p>{escape(str(v))}</text:p></table:table-cell>'
+    cuerpo = ""
+    for nombre, filas in hojas.items():
+        cuerpo += f"<table:table table:name={quoteattr(nombre)}>"
+        cuerpo += '<table:table-column table:number-columns-repeated="30"/>'
+        for f in filas or [["notas", "x"]]:
+            cuerpo += "<table:table-row>" + "".join(celda(v) for v in f) + '<table:table-cell table:number-columns-repeated="16000"/></table:table-row>'
+        cuerpo += '<table:table-row table:number-rows-repeated="1048000"><table:table-cell table:number-columns-repeated="16384"/></table:table-row></table:table>'
+    xml = f'<?xml version="1.0" encoding="UTF-8"?><office:document-content {NS} office:version="1.2"><office:body><office:spreadsheet>{cuerpo}</office:spreadsheet></office:body></office:document-content>'
+    b = io.BytesIO()
+    with zipfile.ZipFile(b, "w") as z:
+        z.writestr("mimetype", "application/vnd.oasis.opendocument.spreadsheet", compress_type=zipfile.ZIP_STORED)
+        z.writestr("content.xml", xml, compress_type=zipfile.ZIP_DEFLATED)
+    return b.getvalue()
+
+
+def datos_ods(hojas: dict):
+    return {t: ([COLS] + f if f is not None else None) for t, f in hojas.items()}
+
+
+def test_lector_ods(tmp_path):
+    from backend.core import ods as O
+    largo = "Metro Matriz Biblia Inicial Octavilla 18 al 20 Septiembre 2026"            # 62 letras: en .xlsx no cabe
+    f = tmp_path / "libro.ods"
+    f.write_bytes(ods({largo: [COLS, ["OTR-MIM-260828-001", "Aceite  Gourmet", "18 AL 20 SEPTIEMBRE", "OK", 30], ["OTR-MIM-260828-002", "Arroz", None, "OK", 12.5]]}))
+    assert O.es_ods(f) and not O.es_ods(Path(__file__))
+    (h,) = O.leer(f)
+    assert h.title == largo and len(h.title) > 31                                       # el nombre completo
+    filas = list(h.iter_rows(min_row=1, values_only=True))
+    assert filas[0] == tuple(COLS) and filas[1][4] == 30 and isinstance(filas[1][4], float)  # 30.0, como lo entrega el .xlsx de Google
+    assert filas[2][4] == 12.5 and filas[2][2] is None
+    assert len(filas) < 50                                                              # el relleno hasta el final de la hoja no se expande
+    # una hoja ordinaria también se lee por el lector de matrices
+    from backend.core import matriz
+    (m,) = matriz.leer_libro(f)
+    assert m["hoja"] == largo and m["cadena"] == "metro" and len(m["filas"]) == 2
+    # no es un ods
+    malo = tmp_path / "x.ods"
+    malo.write_bytes(b"PK\x03\x04 no es un zip")
+    assert not O.es_ods(malo)
+
+
+def test_libro_ods_conserva_los_nombres_completos(mundo):
+    carla, ana = mundo["carla"], mundo["ana"]
+    A = "Metro Matriz Biblia Inicial Octavilla 18 al 20 Septiembre 2026"
+    B = "Metro Matriz Electro Biblia Inicial Octavilla 18 al 20 de Septiembre"
+    libro_ods = ods(datos_ods({A: filas("OTR", "MIM", "261101", 3, "18 AL 20 SEPTIEMBRE"), B: filas("ELE", "MIM", "261101", 2, "18 AL 20 DE SEPTIEMBRE")}))
+    a = carla.post("/api/biblioteca/libro/analizar", files={"archivo": ("Metro Matrices 14.ods", libro_ods)}, headers=H)
+    assert a.status_code == 200, a.text
+    j = a.json()
+    assert j["formato"] == "ods" and j["nombres_cortados"] == [] and {h["nombre"] for h in j["hojas"]} == {A, B}
+    r = carla.post("/api/biblioteca/libro", files={"archivo": ("Metro Matrices 14.ods", libro_ods)}, data={"aprobada": "1"}, headers=H)
+    assert r.status_code == 200, r.text
+    assert sorted(r.json()["nuevas"]) == sorted([A, B])
+    assert {m["nombre"] for m in lista(ana, "metro")} >= {A, B}
+
+
+def test_xlsx_cortado_avisa_y_el_ods_lo_arregla_sin_duplicar(mundo):
+    carla, ana = mundo["carla"], mundo["ana"]
+    A = "Metro Matriz Biblia Inicial Octavilla 02 al 04 Octubre 2026"
+    B = "Metro Matriz Biblia Inicial Octavilla 09 al 12 Octubre 2026"          # al cortar a 31 letras, A y B quedarían iguales
+    cortado = "Metro Matriz Biblia Inicial Oct"
+    c1, c2 = filas("OTR", "MIM", "262001", 3, "02 AL 04 OCTUBRE"), filas("OTR", "MIM", "262002", 4, "09 AL 12 OCTUBRE")
+    xlsx = libro({cortado: c1, "Hoja 400": c2})                                  # así baja de Google Sheets en .xlsx
+    a = carla.post("/api/biblioteca/libro/analizar", files={"archivo": ("Metro Matrices 15.xlsx", xlsx)}, headers=H).json()
+    assert a["formato"] == "xlsx" and set(a["nombres_cortados"]) == {cortado, "Hoja 400"}      # la plataforma avisa
+    carla.post("/api/biblioteca/libro", files={"archivo": ("Metro Matrices 15.xlsx", xlsx)}, data={"aprobada": "1"}, headers=H)
+    antes = {m["nombre"]: m["id"] for m in lista(ana, "metro")}
+    assert cortado in antes and "Hoja 400" in antes
+    n_antes = len(antes)
+    # el mismo libro en .ods, con los nombres completos
+    libro_ods = ods(datos_ods({A: c1, B: c2}))
+    j = carla.post("/api/biblioteca/libro/analizar", files={"archivo": ("Metro Matrices 15.ods", libro_ods)}, headers=H).json()
+    por = {h["hoja"]: h for h in j["hojas"]}
+    assert por[A]["accion"] == "renombra" and por[A]["antes"] == cortado and por[B]["accion"] == "renombra" and por[B]["antes"] == "Hoja 400"
+    r = carla.post("/api/biblioteca/libro", files={"archivo": ("Metro Matrices 15.ods", libro_ods)}, data={"aprobada": "1"}, headers=H).json()
+    assert sorted(r["renombradas"]) == sorted([A, B]) and not r["nuevas"]
+    despues = {m["nombre"]: m["id"] for m in lista(ana, "metro")}
+    assert len(despues) == n_antes and despues[A] == antes[cortado] and despues[B] == antes["Hoja 400"]   # mismas matrices, nombre completo
+    # volver a subir el .xlsx cortado no las degrada ni las duplica
+    j = carla.post("/api/biblioteca/libro/analizar", files={"archivo": ("Metro Matrices 15.xlsx", xlsx)}, headers=H).json()
+    assert {h["accion"] for h in j["hojas"]} == {"igual"}
+    carla.post("/api/biblioteca/libro", files={"archivo": ("Metro Matrices 15.xlsx", xlsx)}, data={"aprobada": "1"}, headers=H)
+    assert {m["nombre"]: m["id"] for m in lista(ana, "metro")} == despues
+    # y el .ods otra vez ya no cambia nada
+    j = carla.post("/api/biblioteca/libro/analizar", files={"archivo": ("Metro Matrices 15.ods", libro_ods)}, headers=H).json()
+    assert {h["accion"] for h in j["hojas"]} == {"igual"}
+
+
+def test_el_nombre_que_puso_una_persona_se_respeta_al_llegar_el_ods(mundo):
+    carla, ana = mundo["carla"], mundo["ana"]
+    corto, completo = "Hoja 410", "Metro Matriz Biblia Inicial Octavilla 16 al 18 Octubre 2026"
+    f = filas("OTR", "MIM", "262101", 3, "16 AL 18 OCTUBRE")
+    carla.post("/api/biblioteca/libro", files={"archivo": ("Metro Matrices 16.xlsx", libro({corto: f}))}, data={"aprobada": "1"}, headers=H)
+    m = next(x for x in lista(ana, "metro") if x["nombre"] == corto)
+    assert carla.put(f"/api/biblioteca/{m['id']}", json={"nombre": "Octavilla del 16", "mes": 10, "anio": 2026}, headers=H).status_code == 200
+    libro_ods = ods(datos_ods({completo: f}))
+    j = carla.post("/api/biblioteca/libro/analizar", files={"archivo": ("Metro Matrices 16.ods", libro_ods)}, headers=H).json()
+    assert j["hojas"][0]["nombre"] == "Octavilla del 16"                          # no se le pisa el nombre a mano
+    carla.post("/api/biblioteca/libro", files={"archivo": ("Metro Matrices 16.ods", libro_ods)}, data={"aprobada": "1"}, headers=H)
+    assert {x["id"]: x["nombre"] for x in lista(ana, "metro")}[m["id"]] == "Octavilla del 16"
+
+
+def test_si_hay_duda_no_se_empareja_y_los_nombres_no_se_pisan(mundo):
+    carla, ana = mundo["carla"], mundo["ana"]
+    mismas = filas("OTR", "MIM", "262201", 2, "20 AL 22 OCTUBRE")             # dos hojas con la misma primera nomenclatura
+    r = carla.post("/api/biblioteca/libro", files={"archivo": ("Metro Matrices 17.ods", ods(datos_ods({"Hoja larga Uno": mismas, "Hoja larga Dos": mismas})))},
+                   data={"aprobada": "1"}, headers=H).json()
+    assert sorted(r["nuevas"]) == ["Hoja larga Dos", "Hoja larga Uno"]
+    assert carla.post("/api/biblioteca/libro", files={"archivo": ("Metro Matrices 17.xlsx", libro({"Hoja 1": mismas, "Hoja 2": mismas}))},
+                      data={"aprobada": "1"}, headers=H).status_code == 200
+
+
+def test_ods_en_matriz_suelta(mundo):
+    carla = mundo["carla"]
+    d = ods(datos_ods({"Hoja larga de prueba": filas("OTR", "MIM", "262301", 2, "01 AL 02 NOVIEMBRE")}))
+    a = carla.post("/api/biblioteca/analizar", files={"archivo": ("Metro Octavilla.ods", d)}, headers=H)
+    assert a.status_code == 200 and a.json()["cadena"] == "metro" and a.json()["filas"] == 2

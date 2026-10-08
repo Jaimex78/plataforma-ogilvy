@@ -541,3 +541,7 @@ details.mas>summary{list-style:none;cursor:pointer}details.mas>summary::-webkit-
 .mas-menu button,.mas-menu label{display:block;width:100%;text-align:left;border:0;background:none;padding:10px 12px;border-radius:10px;font-size:13px;font-weight:600;cursor:pointer}
 .mas-menu button:hover,.mas-menu label:hover{background:var(--g050)}.mas-menu button{color:#B3261E}
 @media(max-width:700px){.item{flex-wrap:wrap}.item .acciones{margin-left:0}}
+
+.ayuda-libro{margin:10px 0 0;font-size:13px}
+.ayuda-libro>summary{cursor:pointer;font-weight:700;color:var(--primario-ink)}
+.ayuda-libro ol{margin:8px 0 8px 18px;line-height:1.7}
