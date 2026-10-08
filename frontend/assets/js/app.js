@@ -882,7 +882,7 @@ const ACC = { respaldo_manual: 'Hizo un respaldo', respaldo_descargado: 'Descarg
   generar_excel: 'Armó el Excel', descargar: 'Descargó', biblioteca_subir: 'Subió una matriz a la biblioteca', biblioteca_editar: 'Editó una matriz', biblioteca_reemplazar: 'Reemplazó una matriz',
   biblioteca_quitar: 'Quitó una matriz', crear_usuario: 'Creó un usuario', restablecer_clave: 'Restableció una contraseña', activar_usuario: 'Activó un usuario', desactivar_usuario: 'Desactivó un usuario',
   configuracion: 'Cambió la configuración', retencion_manual: 'Borró archivos antiguos', retencion_automatica: 'Borrado automático de archivos', exportar_actividad: 'Exportó la actividad',
-  plan_subir: 'Subió un plan de medios', plan_tipo_hoja: 'Cambió el tipo de una hoja del plan', plan_generar: 'Generó los copys del plan', plan_editar: 'Editó un copy del plan', plan_regenerar: 'Pidió otra versión de un copy', plan_excel: 'Armó el Excel del plan',
+  plan_subir: 'Subió un plan de medios', plan_tipo_hoja: 'Cambió el tipo de una hoja del plan', plan_generar: 'Generó los copys del plan', plan_editar: 'Editó un copy del plan', plan_regenerar: 'Pidió otra propuesta de un copy', plan_restaurar: 'Volvió a una versión anterior de un copy', plan_excel: 'Armó el Excel del plan',
   plan_backup_manual: 'Pasó Excel del plan al backup', plan_backup_automatico: 'Pasó Excel del plan al backup (automático)' };
 const GRUPOS = [['', 'Todas'], ['login', 'Ingresos'], ['subir', 'Subidas'], ['generar', 'Generaciones'], ['descargar', 'Descargas'], ['biblioteca', 'Biblioteca'], ['verificar', 'Verificaciones'], ['configuracion', 'Configuración']];
 async function vistaActividad() {

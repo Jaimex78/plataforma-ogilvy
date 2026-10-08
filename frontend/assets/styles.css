@@ -432,30 +432,91 @@ input[type=checkbox]{width:18px;height:18px;accent-color:var(--primario);margin:
 
 /* ---------- plan de medios (Jumbo) ---------- */
 .aviso.warn{border-left-color:#FF9F0A;background:#FFF8E7;color:#5C3D00}
-.pz{background:#fff;border:1px solid var(--g150);border-radius:var(--r);box-shadow:var(--shadow);margin:0 0 18px;overflow:hidden}
-.pz>header{display:flex;align-items:center;gap:10px;padding:14px 20px;border-bottom:1px solid var(--g150);flex-wrap:wrap}
-.pz>header h3{font-size:15px;font-weight:700;flex:1;min-width:200px;letter-spacing:-.005em}
-.pz-cols{display:grid;grid-template-columns:minmax(300px,390px) minmax(0,1fr);gap:24px;padding:18px 20px 22px;align-items:start}
-.pz-cols.una{grid-template-columns:1fr;max-width:780px}
-.pz-der{background:var(--g050);border:1px solid var(--g150);border-radius:16px;padding:10px;position:sticky;top:16px}
-.pz-der.mail{position:static;max-height:min(900px,calc(100vh - 40px));overflow:auto}
-.pz-der .wf{display:block;width:100%;border:0;background:none;padding:0;cursor:zoom-in}
-.pz-der img{width:100%;display:block;border-radius:10px;background:#fff}
-.datos{margin-bottom:6px}
-.datos summary{cursor:pointer;font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--g500);padding:4px 0 8px}
-.datos .dato{border:1px solid var(--g150);background:var(--g050);border-radius:12px;padding:10px 12px;margin-bottom:8px}
+.tag.azul{background:#E7F0FF;color:#1B4FA8}
+.volver{font-weight:700;color:var(--primario-ink);text-decoration:none}
+.enlace{background:none;border:0;color:var(--primario-ink);font-weight:700;font-size:13px;cursor:pointer;padding:0}
+.ayuda{font-size:12px;color:var(--g500);margin:2px 0 6px;line-height:1.4}
+/* pasos y cuadro de «qué sigue» */
+.pasos{list-style:none;display:flex;gap:6px;flex-wrap:wrap;margin:0 0 18px;padding:0}
+.pasos li{display:flex;align-items:center;gap:8px;padding:7px 14px 7px 8px;border-radius:99px;background:#fff;border:1px solid var(--g150);font-size:13px;font-weight:600;color:var(--g500)}
+.pasos li span{width:22px;height:22px;border-radius:50%;background:var(--g150);color:var(--g700);display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700}
+.pasos li.hecho{color:var(--ink)}.pasos li.hecho span{background:var(--primario);color:#fff}
+.pasos li.actual{color:var(--primario-ink);border-color:var(--primario);background:var(--primario-bg)}.pasos li.actual span{background:var(--primario);color:#fff}
+.guia{background:#fff;border:1px solid var(--g150);border-left:6px solid var(--primario);border-radius:var(--r);padding:20px 26px;margin-bottom:18px;box-shadow:var(--shadow)}
+.guia h2{font-size:19px;margin-bottom:6px}.guia p{color:var(--g700);max-width:52em}
+.guia-bot{display:flex;gap:10px;flex-wrap:wrap;margin-top:16px}
+/* resumen de la limpieza */
+.panel.resumen{padding:0;margin-bottom:6px}
+.resumen>summary{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:18px 26px;cursor:pointer;list-style:none}
+.resumen>summary::-webkit-details-marker{display:none}
+.resumen>summary h2{margin:0;font-size:17px;flex:1}
+.resumen>summary:after,.pz-chev{content:"";width:9px;height:9px;border-right:2px solid var(--g500);border-bottom:2px solid var(--g500);transform:rotate(45deg);flex:none;transition:transform var(--dur) var(--ease)}
+.resumen[open]>summary:after{transform:rotate(-135deg)}
+.resumen-cuerpo{padding:0 26px 24px}
+/* piezas: cerradas hasta que se abren */
+.piezas-cab{display:flex;justify-content:space-between;align-items:baseline;margin:28px 0 2px}
+.hoja-t{font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--g500);margin:22px 0 10px}
+.pz{background:#fff;border:1px solid var(--g150);border-radius:var(--r);box-shadow:var(--shadow);margin:0 0 12px;overflow:hidden}
+.pz>summary{display:flex;align-items:center;gap:16px;padding:16px 20px;cursor:pointer;list-style:none}
+.pz>summary::-webkit-details-marker{display:none}
+.pz>summary:hover{background:var(--g050)}
+.pz-ico{width:42px;height:42px;border-radius:12px;background:var(--primario-claro);display:flex;align-items:center;justify-content:center;flex:none}
+.pz-ico svg{width:22px;height:22px;stroke:var(--primario-ink);fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.pz-tit{display:flex;flex-direction:column;min-width:0;flex:1;gap:1px}
+.pz-tit b{font-size:15px}
+.pz-sub{font-size:13px;color:var(--g700);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pz-prev{font-size:12px;color:var(--g500);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-style:italic}
+.pz-est{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;flex:none}
+.pz[open]>summary{border-bottom:1px solid var(--g150)}
+.pz[open] .pz-chev{transform:rotate(-135deg)}
+.pz-cuerpo{padding:20px 22px 24px}
+.una-col{max-width:760px}
+.tres-col{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin-top:18px}
+.mail-cols{display:grid;grid-template-columns:minmax(300px,430px) minmax(0,1fr);gap:26px;align-items:start}
+/* campos con su explicación */
+.cf-g{background:var(--g050);border:1px solid var(--g150);border-radius:14px;padding:14px 16px 6px;margin-bottom:12px}
+.cf-g h4{font-size:13px;margin-bottom:2px}
+.cf-c{padding-bottom:8px}
+.cf-c label{display:block;font-size:12px;font-weight:700;margin:12px 0 2px}
+.cf-c textarea{min-height:44px;resize:none;overflow:hidden;line-height:1.45}
+.cf-c textarea[rows='5'],.cf-c textarea[rows='3']{resize:vertical}
+.wf-bloque{background:var(--g050);border:1px solid var(--g150);border-radius:16px;padding:10px}
+.wf-bloque.mail{max-height:min(900px,calc(100vh - 40px));overflow:auto;position:sticky;top:16px}
+.wf-bloque .wf{display:block;width:100%;border:0;background:none;padding:0;cursor:zoom-in}
+.wf-bloque img{width:100%;display:block;border-radius:10px;background:#fff}
+.cont{font-size:12px;color:var(--g700);margin:10px 0 0}
+.cont.alto{color:#B26A00;font-weight:700}
+.acciones{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:16px}
+.sin-guardar{color:#B26A00;font-weight:700}
+.reg{margin-top:14px;padding:14px;border:1px solid var(--g150);border-radius:14px;background:var(--g050)}
+.reg label{display:block;font-size:12px;font-weight:700;margin-bottom:6px}
+/* versiones anteriores y datos del Excel */
+.vers,.datos{margin-top:16px;border-top:1px solid var(--g150);padding-top:12px}
+.vers>summary,.datos>summary{cursor:pointer;font-size:13px;font-weight:700;color:var(--primario-ink)}
+.datos>summary{color:var(--g500);font-size:11px;letter-spacing:.08em;text-transform:uppercase}
+.datos .dato{border:1px solid var(--g150);background:var(--g050);border-radius:12px;padding:10px 12px;margin-top:8px}
+.ver{display:flex;gap:14px;align-items:center;justify-content:space-between;border:1px solid var(--g150);border-radius:12px;padding:10px 14px;margin-bottom:8px;background:#fff}
+.ver>div{min-width:0}.ver .sm{overflow-wrap:anywhere}
 .nota-d{margin-top:6px;background:#FFF1D6;color:#8A5A00;border-radius:8px;padding:6px 10px;font-size:12px;font-weight:600}
-.cf label{display:block;font-size:11px;font-weight:700;color:var(--g700);margin:11px 0 4px}
-.cf textarea{min-height:64px;resize:vertical;line-height:1.45}
-.cf .grupo-cf{font-size:11px;letter-spacing:.08em;text-transform:uppercase;font-weight:700;color:var(--primario-ink);margin:18px 0 0;padding-top:12px;border-top:1px solid var(--g150)}
-.cf .grupo-cf:first-child{margin-top:0;border-top:0;padding-top:0}
-.cf .reg{margin-top:14px;padding:14px;border:1px solid var(--g150);border-radius:14px;background:var(--g050)}
 .dlg-wf{max-width:min(1280px,94vw);width:94vw;padding:20px 22px}
 .dlg-wf .dlg-img{max-height:78vh;overflow:auto;border-radius:12px;background:var(--g050)}
 .dlg-wf img{display:block;width:100%;height:auto}
-@media(max-width:1000px){.pz-cols{grid-template-columns:1fr}.pz-der{position:static}}
+/* configuración de la IA */
+.ia-paso{display:flex;gap:16px;margin-top:24px}
+.ia-paso .n{width:30px;height:30px;border-radius:50%;background:var(--primario);color:#fff;font-weight:700;display:flex;align-items:center;justify-content:center;flex:none;margin-top:2px}
+.ia-c{flex:1;min-width:0}.ia-c h3{font-size:16px;margin-bottom:6px}
+.ia-desc{background:var(--g050);border:1px solid var(--g150);border-radius:14px;padding:14px 18px;max-width:640px}
+.ia-desc p{margin:8px 0 0;font-size:14px}.ia-nombre{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.ia-avanzado{margin-top:26px;border-top:1px solid var(--g150);padding-top:14px}
+.ia-avanzado>summary{cursor:pointer;font-weight:700;color:var(--primario-ink)}
+@media(max-width:1000px){.tres-col,.mail-cols{grid-template-columns:1fr}.wf-bloque.mail{position:static;max-height:none}}
+@media(max-width:700px){.pz-est{display:none}.pz>summary{padding:14px}.pz-cuerpo{padding:16px 14px 20px}.guia{padding:18px}.ver{flex-direction:column;align-items:stretch}}
 
 /* ---------- selector de perfiles: la entrada de Administración va aparte de los clientes ---------- */
 .menu-clientes button[data-cli="__admin"]{border-top:1px solid var(--g150);margin-top:6px;padding-top:12px}
 .menu-clientes button.admin-on{font-weight:700}
 @media(max-width:900px){.side{overflow:visible}.menu-clientes{z-index:60}}
+
+/* en cada apartado de configuración el título ya está arriba de la página: no se repite dentro del cuadro */
+#apartado .panel>h2:first-child{display:none}
+#apartado .panel>h2:first-child+p{margin-top:0}

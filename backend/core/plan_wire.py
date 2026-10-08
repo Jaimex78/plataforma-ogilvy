@@ -164,6 +164,17 @@ def _unidades(u) -> str:
     return f"{u} unidades" if str(u).strip() not in ("", "None") else ""
 
 
+def _pie_producto(nota: str, b: dict) -> str:
+    """La nota del copy más las unidades y la garantía del Excel, sin repetir lo que la nota ya dice."""
+    partes = [nota] if nota else []
+    u, g = _unidades(b["unidades"]), _garantia(b["garantia"])
+    if u and not re.search(r"\b" + re.escape(str(b["unidades"]).strip()) + r"\s+unidades", nota, re.I):
+        partes.append(u)
+    if g and "garant" not in nota.lower():
+        partes.append(g)
+    return " · ".join(partes)
+
+
 def _nombre(grupo: list[dict]) -> str:
     b = grupo[0]
     return b["desc_folleto"] or b["desc_sistema"] if not b["llamado"] else (b["texto_llamado"] or "").split("\n")[0]
@@ -238,7 +249,7 @@ def _pantalla_producto(L: Lienzo, x, y, copy: dict, grupo: list[dict]):
             L.foto(x + 24 + (i % 4) * 78, cy + (i // 4) * 32, 70, 26, "logo", r=5)
         cy += 70
     base = y + FH - 28 - 4
-    extra = " · ".join(t for t in (copy.get("pr_nota", ""), _unidades(b["unidades"]), _garantia(b["garantia"])) if t)
+    extra = _pie_producto(copy.get("pr_nota", ""), b)
     if _solo_tiendas(grupo):
         base -= 16
         L.texto(x + 20, base + 2, "Precio solo válido en tiendas", 10, 600, C["suave"], ancho=FW - 40, align="center")

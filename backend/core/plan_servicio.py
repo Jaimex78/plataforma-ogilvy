@@ -26,12 +26,13 @@ CREATE TABLE IF NOT EXISTS plan_pieza(
   id INTEGER PRIMARY KEY, plan_id INTEGER NOT NULL REFERENCES plan(id) ON DELETE CASCADE, orden INTEGER NOT NULL,
   hoja TEXT NOT NULL, tipo TEXT NOT NULL, filas TEXT NOT NULL, copy TEXT, origen TEXT,
   avisos TEXT NOT NULL DEFAULT '[]', estado TEXT NOT NULL DEFAULT 'pendiente', mensaje TEXT NOT NULL DEFAULT '',
-  actualizado REAL);
+  actualizado REAL, versiones TEXT NOT NULL DEFAULT '[]');
 CREATE INDEX IF NOT EXISTS ix_plan_pieza ON plan_pieza(plan_id, orden);
 """
 OPCIONES_DEFECTO = {"duracion_spot": 10, "duracion_cuna": 20}
 LIMITE_MB = 15
 LIMITE_DESCOMPRIMIDO_MB = 200
+MAX_VERSIONES = 8      # versiones anteriores que se guardan por pieza
 _vivos: set[int] = set()   # planes que se están redactando ahora (evita lanzar dos veces)
 
 
@@ -76,6 +77,26 @@ def _resumen_dinamica(g: list[dict]) -> dict:
             "obs_agencia": b["obs_agencia"], "foto": b["foto"], "apoyo": [p["desc_sistema"] for p in g[1:]]}
 
 
+def _resumen_copy(tipo: str, copy: dict) -> str:
+    """Una línea para reconocer una versión sin abrirla."""
+    if tipo in ("spot", "cuna"):
+        t = copy.get("locucion", "")
+    elif tipo == "digital":
+        t = " · ".join(x for x in (copy.get("ap_titular"), copy.get("pr_titular")) if x)
+    else:
+        t = " · ".join(x for x in (copy.get("asunto"), copy.get("hero_titular")) if x)
+    t = re.sub(r"\s+", " ", t or "").strip()
+    return t[:150] + "…" if len(t) > 150 else t
+
+
+def _archivar(r, versiones: list) -> list:
+    """Pone el copy actual de la pieza al frente de sus versiones anteriores (las más viejas se van cayendo)."""
+    if r["copy"]:
+        versiones = [{"n": int(time.time() * 1000), "copy": json.loads(r["copy"]), "origen": r["origen"],
+                      "avisos": json.loads(r["avisos"] or "[]"), "ts": r["actualizado"] or time.time()}] + versiones
+    return versiones[:MAX_VERSIONES]
+
+
 def pieza_json(r) -> dict:
     din = json.loads(r["filas"])
     tipo = r["tipo"]
@@ -85,6 +106,7 @@ def pieza_json(r) -> dict:
             "con_copy": tipo in X.CON_COPY, "titulo": _titulo(din, tipo, r["hoja"]), "estado": r["estado"], "mensaje": r["mensaje"],
             "origen": r["origen"], "avisos": json.loads(r["avisos"] or "[]"), "copy": copy,
             "campos": IA.campos_de(tipo, n_bl), "wireframe": tipo in ("digital", "mail"), "version": int((r["actualizado"] or 0) * 1000),
+            "versiones": [{"n": v["n"], "origen": v["origen"], "ts": v["ts"], "resumen": _resumen_copy(tipo, v["copy"])} for v in json.loads(r["versiones"] or "[]")],
             "dinamicas": [_resumen_dinamica(g) for g in din]}
 
 
@@ -213,8 +235,9 @@ def _redactar(pid: int, zid: int, indicacion: str = ""):
         copy, origen, avisos, estado, msg = None, None, [], "error", str(e)
     with db() as c:
         if estado == "listo":
-            c.execute("UPDATE plan_pieza SET copy=?, origen=?, avisos=?, estado='listo', mensaje='', actualizado=? WHERE id=?",
-                      (json.dumps(copy, ensure_ascii=False), origen, json.dumps(avisos, ensure_ascii=False), time.time(), zid))
+            versiones = _archivar(r, json.loads(r["versiones"] or "[]"))   # lo que había queda como versión anterior
+            c.execute("UPDATE plan_pieza SET copy=?, origen=?, avisos=?, versiones=?, estado='listo', mensaje='', actualizado=? WHERE id=?",
+                      (json.dumps(copy, ensure_ascii=False), origen, json.dumps(avisos, ensure_ascii=False), json.dumps(versiones, ensure_ascii=False), time.time(), zid))
         elif not r["copy"]:   # si ya había un copy, un intento fallido no lo esconde: solo se avisa
             c.execute("UPDATE plan_pieza SET estado='error', mensaje=?, actualizado=? WHERE id=?", (msg, time.time(), zid))
     if estado == "error":
@@ -317,6 +340,25 @@ def guardar_copy(pid: int, zid: int, nuevo: dict) -> dict:
             c.execute("UPDATE plan_pieza SET copy=?, origen='editado', avisos=?, estado='listo', mensaje='', actualizado=? WHERE id=?",
                       (json.dumps(actual, ensure_ascii=False), json.dumps(avisos, ensure_ascii=False), time.time(), zid))
             c.execute("UPDATE plan SET estado='listo' WHERE id=? AND estado='limpio'", (pid,))
+        return pieza_json(c.execute("SELECT * FROM plan_pieza WHERE id=?", (zid,)).fetchone())
+
+
+def restaurar(pid: int, zid: int, n: int) -> dict:
+    """Vuelve a una versión anterior. Lo que estaba puesto pasa a ser versión anterior: se puede ir y volver."""
+    with db() as c:
+        _plan_row(c, pid)
+        r = c.execute("SELECT * FROM plan_pieza WHERE id=? AND plan_id=?", (zid, pid)).fetchone()
+        if not r:
+            raise ErrorPlan("No encuentro esa pieza.", 404)
+        versiones = json.loads(r["versiones"] or "[]")
+        v = next((x for x in versiones if x["n"] == n), None)
+        if not v:
+            raise ErrorPlan("Esa versión ya no existe.", 404)
+        resto = _archivar(r, [x for x in versiones if x["n"] != n])
+        din = json.loads(r["filas"])
+        avisos = IA.validar(r["tipo"], v["copy"], din, _opciones(c, pid))
+        c.execute("UPDATE plan_pieza SET copy=?, origen=?, avisos=?, versiones=?, estado='listo', mensaje='', actualizado=? WHERE id=?",
+                  (json.dumps(v["copy"], ensure_ascii=False), v["origen"], json.dumps(avisos, ensure_ascii=False), json.dumps(resto, ensure_ascii=False), time.time(), zid))
         return pieza_json(c.execute("SELECT * FROM plan_pieza WHERE id=?", (zid,)).fetchone())
 
 
