@@ -272,8 +272,6 @@ export async function panelIA(ctx, el) {
     <div class="field" style="margin-top:20px"><label>Guía de voz de Jumbo (la que lee la IA antes de cada pieza)</label>
       <textarea id="iaGuia" rows="9" placeholder="${X.esc(d.guia_defecto)}">${X.esc(d.guia)}</textarea><small class="muted">Vacía = usa la guía que trae la plataforma (se ve en gris). Aquí se cambia el tono sin tocar código.</small></div>
     <button class="btn k sm" id="iaGuardaGuia">Guardar guía</button> <button class="btn sm ghost" id="iaGuiaBase">Usar la guía original</button></div>`;
-  el.insertAdjacentHTML('beforeend', '<div id="panelBackupPlan"></div>');
-  panelBackup(X.$('panelBackupPlan'));
   X.enlazarOjos(el);
   const guardar = async (cuerpo, msg) => { try { await X.api('/ia', { method: 'PUT', body: cuerpo }); X.toast(msg); return true; } catch (e) { X.toast(e.message, true); return false; } };
   X.$('iaGuardaClave').onclick = async () => { const v = X.$('iaClave').value.trim(); if (!v) return X.toast('Pega primero la llave.', true); if (await guardar({ clave: v }, 'Llave guardada.')) panelIA(ctx, el); };
@@ -291,7 +289,8 @@ export async function panelIA(ctx, el) {
 
 
 // Backup de los Excel del plan de medios (solo administración): pasan a una carpeta aparte, no se borran.
-async function panelBackup(el) {
+export async function panelBackup(ctx, el) {
+  X = ctx;
   const d = await X.api('/plan-backup');
   el.innerHTML = `<div class="panel"><h2>Backup de los Excel del plan de medios</h2>
     <p class="sm muted" style="margin-bottom:14px">El Excel que sube el cliente y el que arma la plataforma pasan solos a una carpeta de backup en el servidor (<b>${X.esc(d.carpeta)}/año-mes</b>) cuando el plan cumple estos días. No se borran, y el plan sigue abierto: el Excel se puede volver a armar. 0 lo apaga.</p>
@@ -299,13 +298,13 @@ async function panelBackup(el) {
       <button class="btn k sm" id="bkGuarda">Guardar</button><button class="btn sm" id="bkAhora" ${d.dias ? '' : 'disabled'}>Pasar al backup ahora</button></div>
     <p class="sm" style="margin-top:14px">Pendientes de pasar: <b>${d.pendientes}</b> · Planes con archivos ya en el backup: <b>${d.archivados}</b></p></div>`;
   X.$('bkGuarda').onclick = async () => {
-    try { await X.api('/plan-backup', { method: 'PUT', body: { dias: parseInt(X.$('bkDias').value, 10) } }); X.toast('Guardado.'); panelBackup(el); }
+    try { await X.api('/plan-backup', { method: 'PUT', body: { dias: parseInt(X.$('bkDias').value, 10) } }); X.toast('Guardado.'); panelBackup(ctx, el); }
     catch (e) { X.toast(e.message, true); }
   };
   X.$('bkAhora').onclick = async e => {
     if (!confirm(`Los archivos de los planes con más de ${d.dias} días pasan a la carpeta de backup. ¿Continuar?`)) return;
     e.target.disabled = true;
-    try { const r = await X.api('/plan-backup/ejecutar', { method: 'POST' }); X.toast(`Listo: ${r.planes} plan${r.planes === 1 ? '' : 'es'}, ${r.archivos} archivo${r.archivos === 1 ? '' : 's'}.`); panelBackup(el); }
+    try { const r = await X.api('/plan-backup/ejecutar', { method: 'POST' }); X.toast(`Listo: ${r.planes} plan${r.planes === 1 ? '' : 'es'}, ${r.archivos} archivo${r.archivos === 1 ? '' : 's'}.`); panelBackup(ctx, el); }
     catch (x) { X.toast(x.message, true); e.target.disabled = false; }
   };
 }

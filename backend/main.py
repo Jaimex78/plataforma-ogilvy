@@ -1,13 +1,15 @@
 """Plataforma Tarjeta Cencosud · servidor FastAPI."""
 from __future__ import annotations
+import hashlib
 import json
 import time
+from functools import lru_cache
 from pathlib import Path
 
 import pymupdf
 import uvicorn
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, Response, UploadFile
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -967,11 +969,26 @@ def solicitud_atendida(sid: int, u: dict = Depends(seg.requiere_rol())):
 app.mount("/assets", StaticFiles(directory=config.FRONTEND / "assets"), name="assets")
 
 
+@lru_cache(maxsize=1)
+def _version_interfaz() -> str:
+    """Huella del contenido de los JS y el CSS. Va en la URL (app.js?v=...): cada despliegue la cambia y ninguna caché
+    (la del navegador ni la de Cloudflare, que guarda los .js 4 horas) puede servir una versión vieja."""
+    h = hashlib.sha1()
+    base = config.FRONTEND / "assets"
+    for f in sorted([*base.glob("js/*.js"), base / "styles.css"]):
+        h.update(f.name.encode())
+        h.update(f.read_bytes())
+    return h.hexdigest()[:10]
+
+
 @app.get("/{ruta:path}")
 def spa(ruta: str):
     if ruta.startswith("api/"):
         raise HTTPException(404)
-    return FileResponse(config.FRONTEND / "index.html", headers={"Cache-Control": "no-cache"})
+    v = _version_interfaz()
+    html = (config.FRONTEND / "index.html").read_text(encoding="utf-8")
+    html = html.replace('/assets/styles.css"', f'/assets/styles.css?v={v}"').replace('/assets/js/app.js"', f'/assets/js/app.js?v={v}"')
+    return HTMLResponse(html, headers={"Cache-Control": "no-cache"})
 
 
 if __name__ == "__main__":
