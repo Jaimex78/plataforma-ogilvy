@@ -2,6 +2,7 @@
 from __future__ import annotations
 import contextvars
 import secrets
+import threading
 import time
 from argon2 import PasswordHasher
 from argon2.exceptions import VerifyMismatchError, InvalidHashError
@@ -14,6 +15,46 @@ from ..db.conexion import db
 ip_actual: contextvars.ContextVar = contextvars.ContextVar("ip_actual", default=None)
 _ph = PasswordHasher()
 _ser = URLSafeTimedSerializer(config.clave_secreta(), salt="pp-sesion")
+
+
+def ip_real(request: Request) -> str | None:
+    """La IP de quien hace la petición. El proceso solo recibe conexiones de Apache (127.0.0.1),
+    así que lo que llegue en estas cabeceras lo puso el proxy, no quien pide. Cloudflare pone
+    CF-Connecting-IP y no se puede falsificar pasando por ahí; si no está, se usa X-Forwarded-For.
+    Esto deja de ser confiable si el servidor queda alcanzable saltándose Cloudflare: ese acceso
+    directo por IP hay que cerrarlo aparte (firewall del servidor)."""
+    cf = request.headers.get("cf-connecting-ip")
+    if cf:
+        return cf.strip()
+    xff = request.headers.get("x-forwarded-for")
+    if xff:
+        return xff.split(",")[0].strip()
+    return request.client.host if request.client else None
+
+
+# ---------- intentos de login por IP (frena probar muchas cuentas desde la misma conexión) ----------
+_intentos_ip: dict[str, list[float]] = {}
+_lock_ip = threading.Lock()
+
+
+def _ip_bloqueada() -> bool:
+    ip = ip_actual.get()
+    if not ip:
+        return False
+    maximo, ventana = ajustes.obtener("ip_intentos_max"), ajustes.obtener("ip_ventana_min")
+    ahora = time.time()
+    with _lock_ip:
+        vivos = [t for t in _intentos_ip.get(ip, []) if ahora - t < ventana * 60]
+        _intentos_ip[ip] = vivos
+        return len(vivos) >= maximo
+
+
+def _registrar_fallo_ip():
+    ip = ip_actual.get()
+    if not ip:
+        return
+    with _lock_ip:
+        _intentos_ip.setdefault(ip, []).append(time.time())
 
 
 # ---------- contraseñas ----------
@@ -74,11 +115,14 @@ def _publico(r) -> dict:
 
 
 def intentar_login(usuario: str, clave: str) -> dict:
+    if _ip_bloqueada():
+        raise HTTPException(429, "Demasiados intentos de ingreso desde tu conexión. Espera unos minutos.")
     with db() as c:
         r = c.execute("SELECT * FROM usuario WHERE usuario=?", (usuario.strip().lower(),)).fetchone()
         ahora = time.time()
         if not r or not r["activo"]:
             verificar(clave, hashear("x"))  # tiempo parecido, no delata si existe
+            _registrar_fallo_ip()
             auditar(None, "login_fallido", usuario.strip().lower()[:40], "usuario desconocido o inactivo")
             raise HTTPException(401, "Usuario o contraseña incorrectos.")
         if r["bloqueado_hasta"] and r["bloqueado_hasta"] > ahora:
@@ -89,6 +133,7 @@ def intentar_login(usuario: str, clave: str) -> dict:
             bloq = ahora + ajustes.obtener("bloqueo_min") * 60 if n >= ajustes.obtener("intentos_max") else None
             c.execute("UPDATE usuario SET intentos=?, bloqueado_hasta=? WHERE id=?", (0 if bloq else n, bloq, r["id"]))
             c.commit()
+            _registrar_fallo_ip()
             auditar(_publico(r), "login_fallido", detalle="clave incorrecta")
             raise HTTPException(401, "Usuario o contraseña incorrectos.")
         c.execute("UPDATE usuario SET intentos=0, bloqueado_hasta=NULL, ultimo_ingreso=? WHERE id=?", (ahora, r["id"]))

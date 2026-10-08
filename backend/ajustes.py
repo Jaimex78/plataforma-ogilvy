@@ -25,9 +25,11 @@ COLUMNAS_DISPONIBLES = {
 
 DEFAULTS = {
     "sesion_horas": 8,          # horas de sesión sin volver a iniciar
-    "intentos_max": 5,          # intentos fallidos antes de bloquear
-    "bloqueo_min": 5,           # minutos de bloqueo
+    "intentos_max": 5,          # intentos fallidos antes de bloquear esa cuenta
+    "bloqueo_min": 5,           # minutos de bloqueo de la cuenta
     "clave_min": 10,            # largo mínimo de contraseña
+    "ip_intentos_max": 20,      # intentos fallidos de login desde una misma IP (cualquier cuenta) antes de frenarla
+    "ip_ventana_min": 10,       # minutos que cuentan para ese límite por IP
     "umbral_seguro": 0.70,      # puntaje mínimo para que la plataforma confíe sin preguntar
     "margen_seguro": 0.12,      # ventaja mínima sobre la segunda candidata
     "retencion_dias": 0,        # 0 = no borrar. Si no, borra archivos de generaciones con más de N días
@@ -39,6 +41,7 @@ DEFAULTS = {
 }
 LIMITES = {
     "sesion_horas": (1, 72), "intentos_max": (3, 20), "bloqueo_min": (1, 120), "clave_min": (8, 64),
+    "ip_intentos_max": (5, 200), "ip_ventana_min": (1, 120),
     "umbral_seguro": (0.5, 0.95), "margen_seguro": (0.0, 0.5), "retencion_dias": (0, 3650),
     "respaldo_auto_horas": (0, 720), "respaldos_max": (1, 60),
 }
