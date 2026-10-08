@@ -14,11 +14,13 @@ from pydantic import BaseModel
 from . import ajustes, clientes, config, respaldos
 from .auth import seguridad as seg
 from .core import biblioteca as bib
-from .core import imagen, servicio
+from .core import imagen, plan_servicio, servicio
 from .core.texto import norm
+from .api import plan as api_plan
 from .db.conexion import db, iniciar
 
 app = FastAPI(title="Plataforma Tarjeta Cencosud", docs_url=None, redoc_url=None, openapi_url=None)
+app.include_router(api_plan.router)
 
 
 def _ciclo_retencion():
@@ -30,6 +32,9 @@ def _ciclo_retencion():
                 r = servicio.purgar(int(ajustes.obtener("retencion_dias")))
                 if r["generaciones"] or r["excels"]:
                     seg.auditar(None, "retencion_automatica", "", json.dumps(r))
+                b = plan_servicio.mover_a_backup(int(ajustes.obtener("plan_backup_dias")))
+                if b["planes"]:
+                    seg.auditar(None, "plan_backup_automatico", "", json.dumps(b))
             except Exception:
                 pass
             time.sleep(6 * 3600)

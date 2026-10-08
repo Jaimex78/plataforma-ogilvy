@@ -107,6 +107,9 @@ function lucesInteractivas(panel, paleta = PALETA_AZUL) {
   poner(); requestAnimationFrame(lazo);
 }
 
+// Lo que app.js le presta a los módulos que se cargan aparte (plan.js): así no dependen del orden de carga ni repiten código.
+const ctxModulo = () => ({ api, toast, esc, shell, tit, $, go, fecha, I, pedirBlob, campoClave, enlazarOjos, poll: (fn, ms) => { clearInterval(timer); timer = setInterval(fn, ms); }, parar: () => clearInterval(timer) });
+
 // ----------------------------------------------------------------- tema y cliente
 let clienteSlug = '';
 const clienteActual = () => (yo.clientes || []).find(c => c.slug === clienteSlug) || (yo.clientes || [])[0] || null;
@@ -136,6 +139,7 @@ const IC = {
   mas: '<path d="M12 5v14M5 12h14"/>',
   reportes: '<path d="M4 20V11M10 20V4M16 20v-7M22 20H2"/>',
   historial: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  plan: '<path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/><path d="M9 12h6M9 16h4"/>',
   clientes: '<path d="M4 21V8l8-5 8 5v13"/><path d="M9 21v-6h6v6M8 11h.01M12 11h.01M16 11h.01"/>',
 };
 const ico = k => `<svg class="ic" viewBox="0 0 24 24">${IC[k] || IC.inicio}</svg>`;
@@ -866,7 +870,9 @@ const ACC = { respaldo_manual: 'Hizo un respaldo', respaldo_descargado: 'Descarg
   subir_capturas: 'Subió capturas', subir_zip: 'Subió el .zip de PDF', elegir_matriz: 'Eligió una matriz', generar: 'Generó la matriz', verificar_dinamica: 'Verificó una dinámica',
   generar_excel: 'Armó el Excel', descargar: 'Descargó', biblioteca_subir: 'Subió una matriz a la biblioteca', biblioteca_editar: 'Editó una matriz', biblioteca_reemplazar: 'Reemplazó una matriz',
   biblioteca_quitar: 'Quitó una matriz', crear_usuario: 'Creó un usuario', restablecer_clave: 'Restableció una contraseña', activar_usuario: 'Activó un usuario', desactivar_usuario: 'Desactivó un usuario',
-  configuracion: 'Cambió la configuración', retencion_manual: 'Borró archivos antiguos', retencion_automatica: 'Borrado automático de archivos', exportar_actividad: 'Exportó la actividad' };
+  configuracion: 'Cambió la configuración', retencion_manual: 'Borró archivos antiguos', retencion_automatica: 'Borrado automático de archivos', exportar_actividad: 'Exportó la actividad',
+  plan_subir: 'Subió un plan de medios', plan_tipo_hoja: 'Cambió el tipo de una hoja del plan', plan_generar: 'Generó los copys del plan', plan_editar: 'Editó un copy del plan', plan_regenerar: 'Pidió otra versión de un copy', plan_excel: 'Armó el Excel del plan',
+  plan_backup_manual: 'Pasó Excel del plan al backup', plan_backup_automatico: 'Pasó Excel del plan al backup (automático)' };
 const GRUPOS = [['', 'Todas'], ['login', 'Ingresos'], ['subir', 'Subidas'], ['generar', 'Generaciones'], ['descargar', 'Descargas'], ['biblioteca', 'Biblioteca'], ['verificar', 'Verificaciones'], ['configuracion', 'Configuración']];
 async function vistaActividad() {
   const us = await api('/usuarios'); let fu = '', fa = '';
@@ -915,12 +921,14 @@ async function vistaConfig() {
       <div class="fila-inputs">${N('respaldo_auto_horas', 'Respaldo automático cada (horas)', 'Se hace solo. 0 lo apaga')}${N('respaldos_max', 'Respaldos a conservar', 'Los más viejos se borran solos')}</div>
       <button class="btn k" data-g="resp">Guardar respaldos</button> <button class="btn" id="respaldar">Respaldar ahora</button>
       <div id="listaResp" style="margin-top:14px">${listaRespaldos(resp.items)}</div></div>
+    <div id="panelIA"></div>
     <div class="panel"><h2>Sistema</h2><table class="t" style="margin-top:10px"><tr><th>Dato</th><th>Valor</th></tr>
       <tr><td>Usuarios · generaciones · capturas · matrices</td><td>${sis.conteos.usuario} · ${sis.conteos.campana} · ${sis.conteos.captura} · ${sis.conteos.biblioteca}</td></tr>
       <tr><td>Espacio usado: cargas · Excel · biblioteca</td><td>${sis.uploads_mb} MB · ${sis.exports_mb} MB · ${sis.biblioteca_mb} MB</td></tr>
       <tr><td>Disco libre</td><td>${sis.disco_libre_gb} GB</td></tr>
       <tr><td>Lectura de capturas (OCR local)</td><td>${sis.ocr ? 'Disponible' : '<b>No disponible</b>: el cruce usa solo el PDF y la matriz'}</td></tr>
       <tr><td>Sesión</td><td>Por token en la pestaña, sin cookies</td></tr></table></div>`, 'config');
+  import('./plan.js').then(m => m.panelIA(ctxModulo(), $('panelIA'))).catch(x => { $('panelIA').innerHTML = ''; toast(x.message, true); });
   const pintarCols = ch => {
     $('cl-' + ch).innerHTML = cols[ch].map((c, i) => `<div class="colitem"><span>${esc(d.columnas_disponibles[c] || c)}</span>
       <button data-u="${ch}:${i}" ${i === 0 ? 'disabled' : ''}>▲</button><button data-d="${ch}:${i}" ${i === cols[ch].length - 1 ? 'disabled' : ''}>▼</button><button data-x="${ch}:${i}">✕</button></div>`).join('');
@@ -971,6 +979,11 @@ async function route() {
     if (h.startsWith('#/historial')) { if (!tengo('historial')) return go('#/'); enTarjeta(); return vistaHistorial(); }
     const m = h.match(/^#\/generar\/(\d+)/);
     if (m) { if (!tengo('generar')) return go('#/'); enTarjeta(); cambiando = false; qBib = ''; elegida = {}; return vistaGenerar(+m[1]); }
+    if (h.startsWith('#/plan')) {
+      if (!(yo.clientes || []).some(c => c.slug === 'jumbo' && c.modulos.some(x => x.id === 'plan_medios'))) return go('#/');
+      if (clienteSlug !== 'jumbo') elegirCliente('jumbo');
+      return (await import('./plan.js')).montar(ctxModulo(), h);
+    }
     const mm = h.match(/^#\/m\/(\w+)/);
     if (mm) return vistaModuloEnDesarrollo(mm[1]);
     // inicio: el de Tarjeta Cencosud tiene su selector de cadena; los demás muestran sus módulos

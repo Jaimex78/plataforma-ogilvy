@@ -46,7 +46,7 @@ def test_clientes_iniciales_y_vista_del_admin(admin):
     yo = admin.get("/api/yo").json()
     slugs = [c["slug"] for c in yo["clientes"]]
     assert slugs == ["tarjeta", "jumbo"]
-    assert yo["clientes"][1]["modulos"] == []          # Jumbo: en proceso, sin módulos todavía
+    assert [m["id"] for m in yo["clientes"][1]["modulos"]] == ["plan_medios"]   # Jumbo: su módulo es el plan de medios
     t = yo["clientes"][0]
     assert t["primario"] == "#EF7D00" and t["logo"] and {m["id"] for m in t["modulos"]} >= {"generar", "reportes", "historial", "biblioteca"}
 

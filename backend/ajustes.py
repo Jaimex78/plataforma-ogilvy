@@ -1,6 +1,7 @@
 """Configuración editable por el administrador. Se guarda en la base y tiene valores por defecto seguros."""
 from __future__ import annotations
 import json
+import re
 import yaml
 from . import config
 from .db.conexion import db
@@ -38,12 +39,15 @@ DEFAULTS = {
     "etiqueta_medio": "Tarjeta Cencosud",  # cómo se nombra el medio de pago en la descripción armada
     "columnas_jumbo": None,     # None = usa config/plantilla_jumbo.yaml
     "columnas_metro": None,
+    "openai_modelo": "gpt-4.1",  # modelo con el que se redactan los copys del plan de medios (editable)
+    "plan_guia": "",            # guía de voz de Jumbo para la IA. Vacío = la que trae la plataforma
+    "plan_backup_dias": 30,     # a los cuántos días los Excel de un plan pasan a la carpeta de backup. 0 = no mover
 }
 LIMITES = {
     "sesion_horas": (1, 72), "intentos_max": (3, 20), "bloqueo_min": (1, 120), "clave_min": (8, 64),
     "ip_intentos_max": (5, 200), "ip_ventana_min": (1, 120),
     "umbral_seguro": (0.5, 0.95), "margen_seguro": (0.0, 0.5), "retencion_dias": (0, 3650),
-    "respaldo_auto_horas": (0, 720), "respaldos_max": (1, 60),
+    "respaldo_auto_horas": (0, 720), "respaldos_max": (1, 60), "plan_backup_dias": (0, 3650),
 }
 
 
@@ -79,6 +83,14 @@ def guardar(cambios: dict) -> dict:
                 if not isinstance(v, str) or not v.strip() or len(v.strip()) > 40:
                     raise ValueError("El nombre del medio de pago debe tener entre 1 y 40 caracteres.")
                 v = v.strip()
+            elif k == "openai_modelo":
+                if not isinstance(v, str) or not re.fullmatch(r"[A-Za-z0-9._:-]{2,60}", v.strip()):
+                    raise ValueError("El nombre del modelo no es válido (letras, números, punto, guion o dos puntos).")
+                v = v.strip()
+            elif k == "plan_guia":
+                if not isinstance(v, str) or len(v) > 4000:
+                    raise ValueError("La guía de voz puede tener hasta 4000 caracteres.")
+                v = v.strip()
             elif k.startswith("columnas_"):
                 if v is not None:
                     if not isinstance(v, list) or not v or any(x not in COLUMNAS_DISPONIBLES for x in v):
@@ -95,3 +107,28 @@ def columnas(cadena: str) -> list[str]:
     if elegidas:
         return elegidas
     return yaml.safe_load((config.CONFIG / f"plantilla_{cadena}.yaml").read_text())["columnas"]
+
+
+# La llave de OpenAI no es un ajuste más: nunca se devuelve a la pantalla, solo si existe y cómo termina.
+def clave_openai() -> str:
+    with db() as c:
+        r = c.execute("SELECT valor FROM ajuste WHERE clave='openai_clave'").fetchone()
+    return json.loads(r["valor"]) if r else ""
+
+
+def guardar_clave_openai(valor: str | None):
+    valor = (valor or "").strip()
+    with db() as c:
+        if not valor:
+            c.execute("DELETE FROM ajuste WHERE clave='openai_clave'")
+            return
+        if not re.fullmatch(r"[A-Za-z0-9_\-]{20,300}", valor):
+            raise ValueError("La llave de OpenAI no tiene el formato esperado. Cópiala completa, sin espacios.")
+        c.execute("INSERT INTO ajuste(clave,valor) VALUES('openai_clave',?) ON CONFLICT(clave) DO UPDATE SET valor=excluded.valor",
+                  (json.dumps(valor),))
+
+
+def estado_clave_openai() -> dict:
+    import os
+    k = os.environ.get("OPENAI_API_KEY", "").strip() or clave_openai()
+    return {"configurada": bool(k), "final": ("…" + k[-4:]) if k else "", "desde_entorno": bool(os.environ.get("OPENAI_API_KEY", "").strip())}

@@ -15,6 +15,7 @@ MODULOS = {
     "reportes":        {"nombre": "Reportes",           "grupo": "Seguimiento", "icono": "reportes",  "vista": "#/reportes",    "listo": True},
     "historial":       {"nombre": "Historial",          "grupo": "Seguimiento", "icono": "historial", "vista": "#/historial",   "listo": True},
     "biblioteca":      {"nombre": "Matrices aprobadas", "grupo": "Biblioteca",  "icono": "matrices",  "vista": "#/matrices",    "listo": True},
+    "plan_medios":     {"nombre": "Plan de medios",     "grupo": "Generar",     "icono": "plan",      "vista": "#/plan",        "listo": True},
 }
 
 # Quien se creó con un rol de las versiones anteriores conserva lo que veía.
@@ -25,7 +26,7 @@ CLIENTES_INICIALES = [
     {"slug": "tarjeta", "nombre": "Tarjeta Cencosud", "logo": "/assets/tc/logo-tarjeta-cencosud.png",
      "primario": "#EF7D00", "secundario": "#491F7B", "modulos": ["generar", "reportes", "historial", "biblioteca"], "orden": 1},
     {"slug": "jumbo", "nombre": "Jumbo", "logo": "/assets/tc/logo-jumbo.png",
-     "primario": "#00A651", "secundario": "#8DC63F", "modulos": [], "orden": 2},
+     "primario": "#00A651", "secundario": "#8DC63F", "modulos": ["plan_medios"], "orden": 2},
 ]
 
 ESQUEMA = """
@@ -43,8 +44,9 @@ _HEX = re.compile(r"^#[0-9A-Fa-f]{6}$")
 
 def sembrar(c):
     if c.execute("SELECT COUNT(*) FROM cliente").fetchone()[0]:
-        # Jumbo todavía no se define: si una versión de prueba le puso módulos inventados, quedan fuera.
-        c.execute("UPDATE cliente SET modulos='[]' WHERE slug='jumbo' AND modulos LIKE '%tableros%'")
+        # Jumbo estaba «En proceso» sin módulos: desde que se definió el plan de medios, lo trae. Si alguien ya le puso
+        # otros módulos, no se toca.
+        c.execute("UPDATE cliente SET modulos='[\"plan_medios\"]' WHERE slug='jumbo' AND (modulos='[]' OR modulos LIKE '%tableros%')")
         return
     for k in CLIENTES_INICIALES:
         c.execute("INSERT INTO cliente(slug,nombre,logo,primario,secundario,modulos,orden,creado_en) VALUES(?,?,?,?,?,?,?,?)",
