@@ -488,8 +488,23 @@ input[type=checkbox]{width:18px;height:18px;accent-color:var(--primario);margin:
 .cont.alto{color:#B26A00;font-weight:700}
 .acciones{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:16px}
 .sin-guardar{color:#B26A00;font-weight:700}
-.reg{margin-top:14px;padding:14px;border:1px solid var(--g150);border-radius:14px;background:var(--g050)}
-.reg label{display:block;font-size:12px;font-weight:700;margin-bottom:6px}
+/* pedir otra versión con instrucciones propias: siempre a la vista, no escondido */
+.otra{margin-top:18px;padding:16px 18px 14px;border:1px solid var(--g150);border-radius:14px;background:var(--g050)}
+.otra h4{font-size:14px;margin-bottom:2px}
+.otra textarea{min-height:78px;resize:vertical;line-height:1.45;margin-top:4px}
+.chips{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+.chip{border:1px solid var(--g150);background:#fff;border-radius:99px;padding:5px 12px;font-size:12px;font-weight:600;color:var(--g700);cursor:pointer;transition:all var(--dur) var(--ease)}
+.chip:hover{border-color:var(--primario);color:var(--primario-ink);background:var(--primario-bg)}
+/* tono, branding e instrucciones del plan */
+.est-t{font-size:15px;margin:18px 0 10px}
+.est{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:22px;align-items:start;max-width:980px}
+.est-col .field{margin-bottom:16px}
+.est textarea{resize:vertical;line-height:1.45;min-height:120px}
+.adjunto{display:flex;gap:12px;align-items:center;justify-content:space-between;border:1px solid var(--g150);background:var(--g050);border-radius:12px;padding:10px 14px}
+.adjunto>span{min-width:0;overflow-wrap:anywhere}
+.sube-doc{display:inline-flex;cursor:pointer}
+.estilo-d .resumen-cuerpo .est{margin-top:2px}
+
 /* versiones anteriores y datos del Excel */
 .vers,.datos{margin-top:16px;border-top:1px solid var(--g150);padding-top:12px}
 .vers>summary,.datos>summary{cursor:pointer;font-size:13px;font-weight:700;color:var(--primario-ink)}
@@ -545,3 +560,11 @@ details.mas>summary{list-style:none;cursor:pointer}details.mas>summary::-webkit-
 .ayuda-libro{margin:10px 0 0;font-size:13px}
 .ayuda-libro>summary{cursor:pointer;font-weight:700;color:var(--primario-ink)}
 .ayuda-libro ol{margin:8px 0 8px 18px;line-height:1.7}
+
+/* enlace de invitación para pasarle a una persona */
+#dlgEnlace{max-width:min(560px,94vw);width:94vw}
+.enlace-caja{display:flex;gap:8px;align-items:stretch}
+.enlace-caja input{flex:1;min-width:0;font-size:13px}
+.enlace-caja .btn{white-space:nowrap}
+.enlace-msg{margin-bottom:14px}.enlace-msg textarea{margin-top:8px;font-size:13px;resize:vertical}
+.estilo-d>summary{flex-wrap:wrap}.estilo-d>summary h2{min-width:max-content}

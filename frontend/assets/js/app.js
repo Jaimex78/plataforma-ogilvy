@@ -237,7 +237,7 @@ function vistaLogin() {
       ${campoClave('c', 'Contraseña', 'current-password', 'password')}
       <div class="err" id="e"></div>
       <button class="btn p" type="submit" id="b">Iniciar sesión</button>
-      <p class="ayuda">¿Olvidaste la contraseña? Pídele a una persona administradora que la restablezca.</p>
+      <p class="ayuda">¿Olvidaste la contraseña? Pídele a una persona administradora un enlace nuevo para crearla.</p>
     </form>
     <form class="ing-form pedir" id="fs" autocomplete="off">
       <h1>Solicita acceso</h1>
@@ -269,6 +269,40 @@ function vistaLogin() {
     ev.preventDefault(); const b = $('sb'); $('se').textContent = ''; b.disabled = true;
     try { await api('/solicitud', { method: 'POST', body: { nombre: $('sn').value, correo: $('sc').value, cliente: $('sk').value } }); $('sForm').classList.add('hide'); $('sOk').classList.remove('hide'); }
     catch (x) { $('se').textContent = x.message; b.disabled = false; }
+  };
+}
+// Crear la contraseña con el enlace que te pasó la administración. No hace falta tener sesión: el enlace es la llave, y sirve una vez.
+async function vistaInvitacion(token) {
+  aplicarTema(null);
+  let info;
+  try { info = await api('/invitacion/ver', { method: 'POST', body: { token } }); }
+  catch (x) {
+    $app.innerHTML = `<div class="ingreso"><div class="ing-caja" id="caja"><div class="ing-form entrar">
+      <h1>Este enlace no sirve</h1><p class="sub">${esc(x.message)}</p><button class="btn p" type="button" id="aIngreso">Ir al ingreso</button></div>
+      <div class="ing-panel"><span class="luz3"></span><img class="og" src="${OGILVY_B}" alt="Ogilvy"><div class="par-a"><h2>Plataforma Ogilvy</h2><p>Cada persona crea su propia contraseña con un enlace de un solo uso.</p></div></div></div></div>`;
+    lucesInteractivas(document.querySelector('.ing-panel'));
+    $('aIngreso').onclick = () => { location.hash = '#/'; route(); };
+    return;
+  }
+  $app.innerHTML = `
+  <div class="ingreso"><div class="ing-caja" id="caja">
+    <form class="ing-form entrar" id="f">
+      <h1>Crea tu contraseña</h1>
+      <p class="sub">Hola ${esc(info.nombre)}. Tu usuario es <b>${esc(info.usuario)}</b>. Elige la contraseña que quieras para tu cuenta: de ${info.clave_min} caracteres o más, con mayúsculas, minúsculas y un número.</p>
+      ${campoClave('n', 'Tu contraseña', 'new-password')}
+      ${campoClave('r', 'Repítela', 'new-password')}
+      <div class="err" id="e"></div><button class="btn p" type="submit" id="b">Guardar y entrar</button>
+    </form>
+    <div class="ing-panel"><span class="luz3"></span><img class="og" src="${OGILVY_B}" alt="Ogilvy"><div class="par-a"><h2>Una contraseña solo tuya</h2><p>Nadie más la conoce. Este enlace deja de servir cuando la guardes.</p></div></div>
+  </div></div>`;
+  enlazarOjos(); lucesInteractivas(document.querySelector('.ing-panel'));
+  $('n').focus();
+  $('f').onsubmit = async ev => {
+    ev.preventDefault(); $('e').textContent = '';
+    if ($('n').value !== $('r').value) { $('e').textContent = 'Las contraseñas no coinciden.'; return; }
+    $('b').disabled = true;
+    try { yo = await api('/invitacion/aceptar', { method: 'POST', body: { token, clave: $('n').value } }); TOKEN.set(yo.token); delete yo.token; iniciarSesion(); location.hash = '#/'; route(); }
+    catch (x) { $('e').textContent = x.message; $('b').disabled = false; }
   };
 }
 function vistaCambiar() {
@@ -655,6 +689,33 @@ function enlazarTodo(raiz) {
     raiz.querySelectorAll(`[data-mod^="${t.dataset.todo}:"]`).forEach(i => i.checked = t.checked));
 }
 let MODS = {};
+// Copiar al portapapeles. Fuera de https el navegador no deja usar la API, así que se cae al método de siempre.
+async function copiar(texto, campo) {
+  try { if (navigator.clipboard && window.isSecureContext) { await navigator.clipboard.writeText(texto); return true; } } catch {}
+  try { campo.focus(); campo.select(); return document.execCommand('copy'); } catch { return false; }
+}
+// El enlace para pasarle a la persona: al abrirlo crea su contraseña y entra directo. Solo se ve ahora; si se pierde, se hace otro.
+function mostrarEnlace(u, inv, aviso) {
+  document.getElementById('dlgEnlace')?.remove();
+  const url = location.origin + location.pathname + '#/invitacion/' + inv.token;
+  const vence = new Date(inv.vence_en * 1000).toLocaleDateString('es-CO', { day: 'numeric', month: 'long' });
+  const msg = `Hola ${u.nombre}, ya tienes acceso a la Plataforma Ogilvy. Tu usuario es ${u.usuario}. Entra a este enlace para crear tu contraseña: ${url}\n(El enlace sirve una sola vez y vence el ${vence}.)`;
+  const d = document.createElement('dialog'); d.id = 'dlgEnlace';
+  d.innerHTML = `<h3>Enlace para ${esc(u.nombre)}</h3>
+    <p class="sm muted" style="margin-bottom:14px">Pásaselo a la persona. Al abrirlo crea su propia contraseña y entra directo. Sirve <b>una sola vez</b> y vence el ${vence}. Aquí solo se ve ahora: si se pierde, haces otro con «Nuevo enlace».</p>
+    <div class="field"><label for="enUrl">Enlace</label><div class="enlace-caja"><input type="text" id="enUrl" readonly value="${esc(url)}"><button type="button" class="btn sm k" id="enCopiar">Copiar enlace</button></div></div>
+    <details class="enlace-msg"><summary class="enlace">O copia un mensaje listo para enviar</summary><textarea id="enMsg" rows="5" readonly>${esc(msg)}</textarea>
+      <button type="button" class="btn sm ghost" id="enCopiarMsg" style="margin-top:8px">Copiar mensaje</button></details>
+    <div class="botones"><button class="btn p" id="enListo">Listo</button></div>`;
+  document.body.appendChild(d);
+  const hecho = async (txt, campo, ok) => toast((await copiar(txt, campo)) ? ok : 'No pude copiar solo: selecciona el texto y cópialo.', false);
+  $('enCopiar').onclick = () => hecho(url, $('enUrl'), 'Enlace copiado.');
+  $('enCopiarMsg').onclick = () => hecho(msg, $('enMsg'), 'Mensaje copiado.');
+  $('enUrl').onfocus = e => e.target.select();
+  $('enListo').onclick = () => d.close();
+  d.addEventListener('close', () => { d.remove(); if (aviso) toast(aviso); vistaUsuarios(); });
+  d.showModal(); $('enCopiar').focus();
+}
 async function vistaUsuarios() {
   const [us, cls, mods, sol] = await Promise.all([api('/usuarios'), api('/clientes'), api('/modulos'), api('/solicitudes')]);
   MODS = Object.fromEntries(mods.map(m => [m.id, m]));
@@ -667,17 +728,16 @@ async function vistaUsuarios() {
       ${nuevas.map(x => `<div class="sol"><b>${esc(x.nombre)}</b> · <span class="muted">${esc(x.correo)}</span>${x.cliente ? ` · pide <b>${esc(x.cliente)}</b>` : ''}
         <div style="margin-top:6px"><button class="btn sm" data-prellenar="${x.id}">Crear su usuario</button> <button class="btn sm ghost" data-atendida="${x.id}">Marcar atendida</button></div></div>`).join('')}</div>` : ''}
     <div class="dos usr" style="margin-top:26px"><div class="panel"><h2>Crear usuario</h2>
-      <p class="sm muted" style="margin-bottom:14px">Elige a qué clientes y módulos entra. Quien administra ve todo.</p>
+      <p class="sm muted" style="margin-bottom:14px">Elige a qué clientes y módulos entra. Quien administra ve todo. Al crearlo te doy un enlace para pasárselo: con él, la persona crea su propia contraseña.</p>
       <div class="field"><label>Usuario</label><input type="text" id="nu" autocomplete="off"></div><div class="field"><label>Nombre</label><input type="text" id="nn"></div>
       <div class="field"><label>Cargo</label><input type="text" id="ng" placeholder="Por ejemplo, Analista de datos"></div>
       <div class="field"><label>Correo</label><input type="email" id="nm" autocomplete="off"></div>
-      ${campoClave('nc', 'Contraseña temporal', 'new-password')}
       <label class="check" style="margin-bottom:12px"><input type="checkbox" id="nadmin"><span><b>Persona administradora</b><br><span class="sm muted">Crea usuarios y clientes, y ve todo.</span></span></label>
       <div id="nacc">${casillasAcceso(cl, {})}</div>
       <div class="err" id="ne"></div><button class="btn p" id="crear">Crear usuario</button></div>
     <div><table class="t"><tr><th>Usuario</th><th>Acceso</th><th>Último ingreso</th><th></th></tr>
-      ${us.map(u => `<tr><td><b>${esc(u.usuario)}</b>${u.activo ? '' : ' <span class="tag gris">inactivo</span>'}<br><span class="xs muted">${esc(u.nombre)}${u.cargo ? ' · ' + esc(u.cargo) : ''}</span>${u.correo ? `<br><span class="xs muted">${esc(u.correo)}</span>` : ''}</td><td>${resumen(u)}</td><td class="xs">${fecha(u.ultimo_ingreso, true) || '—'}</td>
-        <td style="white-space:nowrap"><button class="btn sm ghost" data-ed="${u.id}">Editar</button> <button class="btn sm ghost" data-rs="${u.id}">Restablecer</button> <button class="btn sm ghost" data-ac="${u.id}" data-v="${u.activo ? 0 : 1}">${u.activo ? 'Desactivar' : 'Activar'}</button> <button class="btn sm ghost" data-del="${u.id}" title="Eliminar">Eliminar</button></td></tr>`).join('')}</table></div></div>
+      ${us.map(u => `<tr><td><b>${esc(u.usuario)}</b>${u.activo ? '' : ' <span class="tag gris">inactivo</span>'}${u.invitacion ? (u.invitacion.vencida ? ' <span class="tag rev" title="Haz uno nuevo con «Nuevo enlace»">Enlace vencido</span>' : ' <span class="tag azul" title="Todavía no abrió su enlace">Falta crear su contraseña</span>') : ''}<br><span class="xs muted">${esc(u.nombre)}${u.cargo ? ' · ' + esc(u.cargo) : ''}</span>${u.correo ? `<br><span class="xs muted">${esc(u.correo)}</span>` : ''}</td><td>${resumen(u)}</td><td class="xs">${fecha(u.ultimo_ingreso, true) || '—'}</td>
+        <td style="white-space:nowrap"><button class="btn sm ghost" data-ed="${u.id}">Editar</button> <button class="btn sm ghost" data-rs="${u.id}" title="Para quien olvidó su contraseña o cuyo enlace venció">Nuevo enlace</button> <button class="btn sm ghost" data-ac="${u.id}" data-v="${u.activo ? 0 : 1}">${u.activo ? 'Desactivar' : 'Activar'}</button> <button class="btn sm ghost" data-del="${u.id}" title="Eliminar">Eliminar</button></td></tr>`).join('')}</table></div></div>
     <dialog id="dlgAcc"><h3 id="dlgT">Editar persona</h3>
       <div class="field"><label>Nombre</label><input type="text" id="dn"></div>
       <div class="field"><label>Cargo</label><input type="text" id="dg"></div>
@@ -689,12 +749,12 @@ async function vistaUsuarios() {
   $('crear').onclick = async () => {
     try {
       const adm = $('nadmin').checked;
-      await api('/usuarios', { method: 'POST', body: { usuario: $('nu').value, nombre: $('nn').value, cargo: $('ng').value, correo: $('nm').value, rol: adm ? 'admin' : 'usuario', clave: $('nc').value, acceso: adm ? null : leerAcceso($('nacc')) } });
-      toast('Usuario creado.'); vistaUsuarios();
+      const r = await api('/usuarios', { method: 'POST', body: { usuario: $('nu').value, nombre: $('nn').value, cargo: $('ng').value, correo: $('nm').value, rol: adm ? 'admin' : 'usuario', acceso: adm ? null : leerAcceso($('nacc')) } });
+      mostrarEnlace({ nombre: $('nn').value.trim(), usuario: $('nu').value.trim().toLowerCase() }, r.invitacion, 'Usuario creado.');
     } catch (x) { $('ne').textContent = x.message; }
   };
   document.querySelectorAll('[data-prellenar]').forEach(b => b.onclick = () => {
-    const x = sol.find(k => k.id === +b.dataset.prellenar); $('nn').value = x.nombre; $('nu').value = (x.correo.split('@')[0] || '').toLowerCase().replace(/[^a-z0-9._-]/g, ''); $('nc').focus();
+    const x = sol.find(k => k.id === +b.dataset.prellenar); $('nn').value = x.nombre; $('nm').value = x.correo || ''; $('nu').value = (x.correo.split('@')[0] || '').toLowerCase().replace(/[^a-z0-9._-]/g, ''); $('nu').focus();
     window.scrollTo({ top: 0, behavior: 'smooth' });
   });
   document.querySelectorAll('[data-atendida]').forEach(b => b.onclick = async () => { await api(`/solicitudes/${b.dataset.atendida}/atendida`, { method: 'POST' }); vistaUsuarios(); });
@@ -716,8 +776,9 @@ async function vistaUsuarios() {
     try { await api(`/usuarios/${u.id}`, { method: 'DELETE' }); toast('Usuario eliminado.'); vistaUsuarios(); } catch (x) { toast(x.message, true); }
   });
   document.querySelectorAll('[data-rs]').forEach(b => b.onclick = async () => {
-    const c = prompt('Nueva contraseña temporal (mayúsculas, minúsculas y un número)'); if (!c) return;
-    try { await api(`/usuarios/${b.dataset.rs}/restablecer`, { method: 'POST', body: { clave: c } }); toast('Restablecida. Se pedirá cambiarla al entrar.'); } catch (x) { toast(x.message, true); }
+    const u = us.find(k => k.id === +b.dataset.rs);
+    if (!confirm(`Se crea un enlace para que ${u.nombre} elija una contraseña nueva. Su contraseña de ahora deja de servir desde este momento. ¿Continuar?`)) return;
+    try { const r = await api(`/usuarios/${u.id}/invitacion`, { method: 'POST' }); mostrarEnlace(u, r.invitacion); } catch (x) { toast(x.message, true); }
   });
   document.querySelectorAll('[data-ac]').forEach(b => b.onclick = async () => {
     try { await api(`/usuarios/${b.dataset.ac}/activo`, { method: 'POST', body: { activo: b.dataset.v === '1' } }); vistaUsuarios(); } catch (x) { toast(x.message, true); }
@@ -783,7 +844,7 @@ function vistaModuloEnDesarrollo(id) {
 const ACC = { respaldo_manual: 'Hizo un respaldo', respaldo_descargado: 'Descargó un respaldo', editar_usuario: 'Editó a una persona', eliminar_usuario: 'Eliminó a una persona', crear_cliente: 'Creó un cliente', editar_cliente: 'Editó un cliente', logo_cliente: 'Cambió el logo de un cliente', cambiar_acceso: 'Cambió el acceso de una persona', solicitud_acceso: 'Pidió acceso', solicitud_atendida: 'Atendió una solicitud de acceso', login: 'Inició sesión', login_fallido: 'Intento fallido de ingreso', cambio_clave: 'Cambió su contraseña', iniciar_generacion: 'Empezó una generación',
   subir_capturas: 'Subió capturas', subir_zip: 'Subió el .zip de PDF', elegir_matriz: 'Eligió una matriz', generar: 'Generó la matriz', verificar_dinamica: 'Verificó una dinámica',
   generar_excel: 'Armó el Excel', descargar: 'Descargó', biblioteca_subir: 'Subió una matriz a la biblioteca', biblioteca_editar: 'Editó una matriz', biblioteca_reemplazar: 'Reemplazó una matriz',
-  biblioteca_quitar: 'Quitó una matriz', crear_usuario: 'Creó un usuario', restablecer_clave: 'Restableció una contraseña', activar_usuario: 'Activó un usuario', desactivar_usuario: 'Desactivó un usuario',
+  biblioteca_quitar: 'Quitó una matriz', crear_usuario: 'Creó un usuario', invitacion_creada: 'Creó un enlace para crear una contraseña', invitacion_aceptada: 'Creó su contraseña con un enlace', restablecer_clave: 'Restableció una contraseña', activar_usuario: 'Activó un usuario', desactivar_usuario: 'Desactivó un usuario',
   configuracion: 'Cambió la configuración', retencion_manual: 'Borró archivos antiguos', retencion_automatica: 'Borrado automático de archivos', exportar_actividad: 'Exportó la actividad',
   plan_subir: 'Subió un plan de medios', plan_tipo_hoja: 'Cambió el tipo de una hoja del plan', plan_generar: 'Generó los copys del plan', plan_editar: 'Editó un copy del plan', plan_regenerar: 'Pidió otra propuesta de un copy', plan_restaurar: 'Volvió a una versión anterior de un copy', plan_excel: 'Armó el Excel del plan',
   plan_backup_manual: 'Pasó Excel del plan al backup', plan_backup_automatico: 'Pasó Excel del plan al backup (automático)' };
@@ -820,6 +881,8 @@ async function route() {
   clearInterval(timer);
   const h = location.hash || '#/';
   try {
+    const inv = h.match(/^#\/invitacion\/([\w-]{20,})/);
+    if (inv) return vistaInvitacion(inv[1]);
     if (!yo) { try { yo = await api('/yo'); iniciarSesion(); } catch { yo = null; } }
     if (!yo) return vistaLogin();
     if (yo.debe_cambiar) return vistaCambiar();

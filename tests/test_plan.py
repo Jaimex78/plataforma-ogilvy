@@ -212,8 +212,11 @@ def test_flujo_completo_sin_llave(admin):
     assert r.status_code == 200 and r.json()["origen"] == "editado" and any("70" in a for a in r.json()["avisos"])
     assert c.put(f"/api/plan/{pid}/piezas/{spot['id']}", json={"campos": {"no_existe": "x"}}, headers=H).status_code == 422
     # regenerar sin llave devuelve muestra y quita lo editado
-    r = c.post(f"/api/plan/{pid}/piezas/{spot['id']}/regenerar", json={"indicacion": "más corto"}, headers=H)
+    r = c.post(f"/api/plan/{pid}/piezas/{spot['id']}/regenerar", json={}, headers=H)
     assert r.status_code == 200 and r.json()["origen"] == "muestra"
+    # y si pide un cambio concreto, un texto de ejemplo no puede obedecer: se dice, no se devuelve lo mismo
+    r = c.post(f"/api/plan/{pid}/piezas/{spot['id']}/regenerar", json={"indicacion": "más corto"}, headers=H)
+    assert r.status_code == 502 and "llave" in r.json()["detail"]
     # tipo de hoja: se puede cambiar antes de generar; después no
     assert c.put(f"/api/plan/{pid}/hojas", json={"hoja": "Digital", "tipo": "mail"}, headers=H).status_code == 409
     # Excel de entrega
@@ -245,7 +248,8 @@ def test_tipo_de_hoja_se_corrige_antes_de_generar(admin):
     assert c.put(f"/api/plan/{pid}/hojas", json={"hoja": "Cuña", "tipo": "inventado"}, headers=H).status_code == 422
     assert c.put(f"/api/plan/{pid}/opciones", json={"duracion_spot": 15, "duracion_cuna": 30}, headers=H).status_code == 200
     assert c.put(f"/api/plan/{pid}/opciones", json={"duracion_spot": 1, "duracion_cuna": 30}, headers=H).status_code == 422
-    assert c.get(f"/api/plan/{pid}").json()["opciones"] == {"duracion_spot": 15, "duracion_cuna": 30}
+    o = c.get(f"/api/plan/{pid}").json()["opciones"]
+    assert (o["duracion_spot"], o["duracion_cuna"], o["tono"]) == (15, 30, "defecto")            # el tono parte en la voz de siempre
 
 
 # ----------------------------------------------------------------------------- IA simulada
@@ -528,3 +532,108 @@ def test_el_boceto_no_repite_unidades():
     assert W._pie_producto("Combínalos como quieras", b) == "Combínalos como quieras · 90 unidades · 1 año de garantía"
     assert W._pie_producto("", b) == "90 unidades · 1 año de garantía"
     assert W._pie_producto("Con 2 años de garantía", {"unidades": 300, "garantia": "2 AÑOS"}) == "Con 2 años de garantía · 300 unidades"
+
+
+# ----------------------------------------------------------------------------- tono, instrucciones y branding
+def _docx_con(texto: str) -> bytes:
+    import zipfile
+    b = io.BytesIO()
+    with zipfile.ZipFile(b, "w") as z:
+        z.writestr("word/document.xml", f'<?xml version="1.0"?><w:document xmlns:w="x"><w:body><w:p><w:r><w:t>{texto}</w:t></w:r></w:p></w:body></w:document>')
+    return b.getvalue()
+
+
+def _pdf_con(texto: str) -> bytes:
+    import pymupdf
+    doc = pymupdf.open()
+    doc.new_page().insert_text((72, 72), texto)
+    return doc.tobytes()
+
+
+def test_lectura_de_documentos_de_branding():
+    from backend.core import plan_branding as B
+    t, rec = B.extraer("guia.txt", "Jumbo habla con calidez y dice siempre «Tarjeta Cencosud».".encode())
+    assert "calidez" in t and not rec
+    assert "Palabras de marca" in B.extraer("m.docx", _docx_con("Palabras de marca: cercanía &amp; alegría"))[0]
+    assert "cercanía" in B.extraer("m.docx", _docx_con("Palabras de marca: cercanía &amp; alegría"))[0].lower()
+    assert "Voz de Jumbo cercana" in B.extraer("m.pdf", _pdf_con("Voz de Jumbo cercana y clara en todos los medios"))[0]
+    largo, rec = B.extraer("largo.txt", ("palabra " * 3000).encode())
+    assert len(largo) == B.MAX_CARACTERES and rec
+    for nombre, datos in (("foto.png", b"\x89PNG"), ("vacio.txt", b"  "), ("roto.docx", b"no soy un zip"), ("roto.pdf", b"%PDF-1.4 roto"),
+                          ("grande.txt", b"a" * (B.MAX_BYTES + 1))):
+        with pytest.raises(B.ErrorBranding):
+            B.extraer(nombre, datos)
+    import zipfile
+    bomba = io.BytesIO()
+    with zipfile.ZipFile(bomba, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("word/document.xml", b"0" * (B.MAX_DESCOMPRIMIDO + 10))
+    with pytest.raises(B.ErrorBranding):
+        B.extraer("bomba.docx", bomba.getvalue())
+
+
+def test_tono_instrucciones_y_branding_llegan_a_la_ia(admin, monkeypatch):
+    import json as j
+    admin.put("/api/ia", json={"clave": "sk-test-" + "d" * 40}, headers=H)
+    prompts = []
+
+    def falso(ruta, cuerpo, k, timeout=90, metodo="POST"):
+        prompts.append(cuerpo["messages"][1]["content"])
+        props = cuerpo["response_format"]["json_schema"]["schema"]["properties"]
+        texto = {c: "" for c in props}
+        if "locucion" in props:
+            texto["locucion"] = "¡En Jumbo! Hasta el 14 de octubre, TV a $779.900. ¡Te esperamos!"
+            if "3 cuotas" in prompts[-1]:
+                texto["locucion"] += " Hasta en 3 cuotas sin interés."
+        elif "ap_titular" in props:
+            texto.update(ap_titular="¡Renueva tu hogar!", pr_titular="Lavadora", ci_texto="Visítanos")
+        else:
+            texto.update(asunto="Ahorra en grande", hero_titular="Ahorra", cta="¡Visítanos!")
+        return {"choices": [{"message": {"content": j.dumps(texto)}}]}
+    monkeypatch.setattr(IA, "_post", falso)
+    c = _usuario(admin, "plan9", {"jumbo": ["plan_medios"]})
+    pid = c.post("/api/plan", files={"archivo": ("p.xlsx", _libro(), "application/octet-stream")}, headers=H).json()["id"]
+    d = c.get(f"/api/plan/{pid}").json()
+    assert d["opciones"]["tono"] == "defecto" and d["branding"] is None and d["ia_activa"] is True
+    assert {t["clave"] for t in d["tonos"]} >= {"defecto", "festivo", "ofertas", "otro"}
+    op = f"/api/plan/{pid}/opciones"
+    base = {"duracion_spot": 10, "duracion_cuna": 20}
+    # validaciones: tono que no existe, «otro» sin decir cuál, y textos demasiado largos
+    assert c.put(op, json={**base, "tono": "gritón"}, headers=H).status_code == 422
+    r = c.put(op, json={**base, "tono": "otro"}, headers=H)
+    assert r.status_code == 422 and "cómo quieres" in r.json()["detail"]
+    assert c.put(op, json={**base, "instrucciones": "x" * (IA.LIMITE_INSTRUCCIONES + 1)}, headers=H).status_code == 422
+    assert c.put(op, json={**base, "tono": "otro", "tono_texto": "y" * (IA.LIMITE_TONO_TEXTO + 1)}, headers=H).status_code == 422
+    assert c.get(f"/api/plan/{pid}").json()["opciones"]["tono"] == "defecto"          # lo rechazado no se guardó
+    # lo bueno se guarda, y cambiar solo la duración no borra el tono
+    assert c.put(op, json={**base, "tono": "festivo", "instrucciones": "Nunca uses la palabra imperdible."}, headers=H).status_code == 200
+    assert c.put(op, json={"duracion_spot": 12, "duracion_cuna": 20}, headers=H).status_code == 200
+    o = c.get(f"/api/plan/{pid}").json()["opciones"]
+    assert (o["tono"], o["duracion_spot"], o["instrucciones"]) == ("festivo", 12, "Nunca uses la palabra imperdible.")
+    # branding: un documento de la marca
+    r = c.post(f"/api/plan/{pid}/branding", files={"archivo": ("marca.txt", "Jumbo habla con calidez y cercanía.".encode(), "text/plain")}, headers=H)
+    assert r.status_code == 200 and r.json()["branding"] == {"nombre": "marca.txt", "caracteres": 35, "recortado": False}
+    assert "calidez" not in j.dumps(r.json()["branding"])                              # a la pantalla solo llega el resumen, no el texto
+    r = c.post(f"/api/plan/{pid}/branding", files={"archivo": ("foto.png", b"\x89PNG", "image/png")}, headers=H)
+    assert r.status_code == 422 and "PDF" in r.json()["detail"]
+    assert c.post(f"/api/plan/{pid}/branding", files={"archivo": ("marca.txt", b"x", "text/plain")}).status_code == 403          # sin la cabecera anti-CSRF
+    # corregir el tipo de una hoja no pierde el branding
+    assert c.put(f"/api/plan/{pid}/hojas", json={"hoja": "Digital", "tipo": "digital"}, headers=H).json()["branding"]["nombre"] == "marca.txt"
+    # al generar, el prompt lleva el tono, las instrucciones y el branding, y deja claro que los datos mandan
+    c.post(f"/api/plan/{pid}/generar", json={}, headers=H)
+    assert _esperar(c, pid)["estado"] == "listo"
+    assert prompts and all("Alegre y festivo" in p and "imperdible" in p and "calidez y cercanía" in p and "NUNCA sobre los datos" in p for p in prompts)
+    # sin tono ni instrucciones el prompt no trae el bloque (nada cambia para quien no lo usa)
+    assert c.put(op, json={**base, "tono": "defecto", "instrucciones": ""}, headers=H).status_code == 200
+    assert c.delete(f"/api/plan/{pid}/branding", headers=H).json()["branding"] is None
+    prompts.clear()
+    spot = c.get(f"/api/plan/{pid}").json()["piezas"][1]
+    c.post(f"/api/plan/{pid}/piezas/{spot['id']}/regenerar", json={}, headers=H)
+    assert prompts and "ESTILO DE ESTE PLAN" not in prompts[-1]
+    # un cambio concreto en una pieza: parte del texto actual y no marca como inventada la cifra que la persona pidió
+    prompts.clear()
+    r = c.post(f"/api/plan/{pid}/piezas/{spot['id']}/regenerar", json={"indicacion": "Menciona hasta 3 cuotas sin interés"}, headers=H)
+    assert r.status_code == 200 and "3 cuotas" in r.json()["copy"]["locucion"]
+    assert "Texto actual de esta pieza" in prompts[-1] and "Menciona hasta 3 cuotas sin interés" in prompts[-1]
+    assert not any("3" in a and "cuotas" not in a and "no está en el Excel" in a for a in r.json()["avisos"])
+    assert c.post(f"/api/plan/{pid}/piezas/{spot['id']}/regenerar", json={"indicacion": "y" * (IA.LIMITE_INDICACION + 1)}, headers=H).status_code == 422
+    admin.put("/api/ia", json={"clave": ""}, headers=H)
