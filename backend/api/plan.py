@@ -29,6 +29,9 @@ class TipoHoja(BaseModel):
 class Opciones(BaseModel):
     duracion_spot: int
     duracion_cuna: int
+    tono: str | None = None
+    tono_texto: str | None = None
+    instrucciones: str | None = None
 
 
 class Edicion(BaseModel):
@@ -80,10 +83,33 @@ def tipo_hoja(pid: int, d: TipoHoja, u: dict = Depends(PLAN)):
 @router.put("/api/plan/{pid}/opciones", dependencies=CSRF)
 def opciones(pid: int, d: Opciones, u: dict = Depends(PLAN)):
     try:
-        S.cambiar_opciones(pid, d.duracion_spot, d.duracion_cuna)
+        S.cambiar_opciones(pid, d.duracion_spot, d.duracion_cuna, d.tono, d.tono_texto, d.instrucciones)
     except S.ErrorPlan as e:
         _err(e)
+    if d.tono is not None or d.instrucciones is not None:
+        seg.auditar(u, "plan_estilo", str(pid), f"tono {d.tono or '-'} · {len(d.instrucciones or '')} letras de instrucciones")
     return {"ok": True}
+
+
+@router.post("/api/plan/{pid}/branding", dependencies=CSRF)
+async def subir_branding(pid: int, archivo: UploadFile = File(...), u: dict = Depends(PLAN)):
+    datos = await archivo.read(S.B.MAX_BYTES + 1)
+    try:
+        await run_in_threadpool(S.guardar_branding, pid, archivo.filename or "branding", datos)
+    except S.ErrorPlan as e:
+        _err(e)
+    seg.auditar(u, "plan_branding", str(pid), (archivo.filename or "")[:120])
+    return S.detalle(pid)
+
+
+@router.delete("/api/plan/{pid}/branding", dependencies=CSRF)
+def quitar_branding(pid: int, u: dict = Depends(PLAN)):
+    try:
+        S.quitar_branding(pid)
+    except S.ErrorPlan as e:
+        _err(e)
+    seg.auditar(u, "plan_branding_quitado", str(pid))
+    return S.detalle(pid)
 
 
 @router.post("/api/plan/{pid}/generar", dependencies=CSRF)

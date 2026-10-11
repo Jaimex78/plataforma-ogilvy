@@ -1,6 +1,7 @@
 """Login, sesiones por token firmado (sin cookies), roles y auditoría."""
 from __future__ import annotations
 import contextvars
+import hashlib
 import secrets
 import threading
 import time
@@ -91,6 +92,64 @@ def crear_usuario(usuario: str, nombre: str, rol: str, clave: str, debe_cambiar=
         cur = c.execute("INSERT INTO usuario(usuario,nombre,clave_hash,rol,debe_cambiar,creado_en) VALUES(?,?,?,?,?,?)",
                         (usuario.strip().lower(), nombre.strip(), hashear(clave), rol, int(debe_cambiar), time.time()))
         return cur.lastrowid
+
+
+# ---------- invitaciones: el enlace para que la persona cree su propia contraseña ----------
+INVITACION_DIAS = 7
+
+
+def _huella(token: str) -> str:
+    return hashlib.sha256((token or "").encode()).hexdigest()
+
+
+def clave_inutilizable() -> str:
+    """Una contraseña al azar que nadie conoce: la cuenta no puede entrar hasta que la persona cree la suya con el enlace."""
+    return secrets.token_urlsafe(24) + "aA1"
+
+
+def crear_invitacion(usuario_id: int, creada_por: int | None) -> dict:
+    """Un enlace de un solo uso. Los anteriores de esa persona que no se usaron dejan de valer."""
+    token = secrets.token_urlsafe(32)
+    ahora = time.time()
+    vence = ahora + INVITACION_DIAS * 86400
+    with db() as c:
+        c.execute("DELETE FROM invitacion WHERE usuario_id=? AND usada_en IS NULL", (usuario_id,))
+        c.execute("INSERT INTO invitacion(usuario_id,token_hash,creada_en,vence_en,creada_por) VALUES(?,?,?,?,?)",
+                  (usuario_id, _huella(token), ahora, vence, creada_por))
+    return {"token": token, "vence_en": vence}
+
+
+def _invitacion_vigente(c, token: str):
+    """La invitación de ese enlace junto con su persona, o 410 si no existe, ya se usó, venció o la cuenta está inactiva.
+    Todos los fallos dicen lo mismo: no se deja saber si el enlace existió."""
+    if _ip_bloqueada():
+        raise HTTPException(429, "Demasiados intentos desde tu conexión. Espera unos minutos.")
+    r = c.execute("SELECT i.id AS inv_id, i.vence_en, i.usada_en, u.* FROM invitacion i JOIN usuario u ON u.id=i.usuario_id WHERE i.token_hash=?",
+                  (_huella(token),)).fetchone()
+    if not r or r["usada_en"] or r["vence_en"] < time.time() or not r["activo"]:
+        _registrar_fallo_ip()
+        raise HTTPException(410, "Este enlace ya se usó o venció. Pídele a quien administra uno nuevo.")
+    return r
+
+
+def ver_invitacion(token: str) -> dict:
+    with db() as c:
+        r = _invitacion_vigente(c, token)
+    return {"usuario": r["usuario"], "nombre": r["nombre"], "vence_en": r["vence_en"], "clave_min": ajustes.obtener("clave_min")}
+
+
+def aceptar_invitacion(token: str, clave: str) -> dict:
+    """La persona elige su contraseña con el enlace. Si la contraseña no cumple, el enlace no se gasta."""
+    with db() as c:
+        r = _invitacion_vigente(c, token)
+        validar_clave_nueva(clave)
+        if c.execute("UPDATE invitacion SET usada_en=? WHERE id=? AND usada_en IS NULL", (time.time(), r["inv_id"])).rowcount != 1:
+            raise HTTPException(410, "Este enlace ya se usó o venció. Pídele a quien administra uno nuevo.")
+        c.execute("UPDATE usuario SET clave_hash=?, debe_cambiar=0, intentos=0, bloqueado_hasta=NULL, ultimo_ingreso=? WHERE id=?",
+                  (hashear(clave), time.time(), r["id"]))
+        u = _publico(c.execute("SELECT * FROM usuario WHERE id=?", (r["id"],)).fetchone())
+    auditar(u, "invitacion_aceptada")
+    return u
 
 
 def bootstrap_admin() -> str | None:

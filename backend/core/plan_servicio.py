@@ -14,7 +14,7 @@ from pathlib import Path
 
 from .. import config
 from ..db.conexion import db
-from . import plan_excel as X, plan_export as XE, plan_ia as IA, plan_wire as W, plan_word as WD
+from . import plan_branding as B, plan_excel as X, plan_export as XE, plan_ia as IA, plan_wire as W, plan_word as WD
 
 ESQUEMA = """
 CREATE TABLE IF NOT EXISTS plan(
@@ -29,7 +29,7 @@ CREATE TABLE IF NOT EXISTS plan_pieza(
   actualizado REAL, versiones TEXT NOT NULL DEFAULT '[]');
 CREATE INDEX IF NOT EXISTS ix_plan_pieza ON plan_pieza(plan_id, orden);
 """
-OPCIONES_DEFECTO = {"duracion_spot": 10, "duracion_cuna": 20}
+OPCIONES_DEFECTO = {"duracion_spot": 10, "duracion_cuna": 20, "tono": "defecto", "tono_texto": "", "instrucciones": ""}
 LIMITE_MB = 15
 LIMITE_DESCOMPRIMIDO_MB = 200
 MAX_VERSIONES = 8      # versiones anteriores que se guardan por pieza
@@ -120,6 +120,7 @@ def detalle(pid: int) -> dict:
             "archivado_en": p["archivado_en"],
             "hojas": m.get("hojas", []), "descartadas": len(m.get("descartadas", [])), "descartadas_detalle": m.get("descartadas", [])[:60],
             "avisos": m.get("avisos", []), "ignoradas": m.get("ignoradas", []), "opciones": {**OPCIONES_DEFECTO, **m.get("opciones", {})},
+            "tonos": IA.tonos(), "branding": _branding_publico(m), "ia_activa": bool(IA.clave()),
             "tipos": X.TIPOS, "piezas": piezas}
 
 
@@ -199,24 +200,71 @@ def cambiar_tipo(pid: int, hoja: str, tipo: str):
         r, piezas = _leer_con_tipos(Path(p["ruta"]), tipos)
         if hoja not in {h["nombre"] for h in r["hojas"]}:
             raise ErrorPlan("Esa hoja no existe en el archivo.", 404)
-        c.execute("UPDATE plan SET meta=? WHERE id=?", (json.dumps(_meta_de(r, tipos, m.get("opciones", dict(OPCIONES_DEFECTO))), ensure_ascii=False, default=str), pid))
+        nuevo = _meta_de(r, tipos, m.get("opciones", dict(OPCIONES_DEFECTO)))
+        if m.get("branding"):
+            nuevo["branding"] = m["branding"]      # el documento de branding sobrevive a corregir el tipo de una hoja
+        c.execute("UPDATE plan SET meta=? WHERE id=?", (json.dumps(nuevo, ensure_ascii=False, default=str), pid))
         _guardar_piezas(c, pid, piezas)
 
 
-def cambiar_opciones(pid: int, spot: int, cuna: int):
+def cambiar_opciones(pid: int, spot: int, cuna: int, tono: str | None = None, tono_texto: str | None = None, instrucciones: str | None = None):
     for v, lo, hi, n in ((spot, 5, 60, "del spot"), (cuna, 5, 90, "de la cuña")):
         if not isinstance(v, int) or not lo <= v <= hi:
             raise ErrorPlan(f"La duración {n} debe estar entre {lo} y {hi} segundos.")
+    nuevas = {"duracion_spot": spot, "duracion_cuna": cuna}
+    if tono is not None:
+        if tono not in IA.TONOS:
+            raise ErrorPlan("Ese tono no existe. Elige uno de la lista.")
+        nuevas["tono"] = tono
+    if tono_texto is not None:
+        nuevas["tono_texto"] = re.sub(r"\s+", " ", tono_texto).strip()
+        if len(nuevas["tono_texto"]) > IA.LIMITE_TONO_TEXTO:
+            raise ErrorPlan(f"Cuenta el tono en menos de {IA.LIMITE_TONO_TEXTO} letras.")
+    if instrucciones is not None:
+        nuevas["instrucciones"] = instrucciones.replace("\r", "").strip()
+        if len(nuevas["instrucciones"]) > IA.LIMITE_INSTRUCCIONES:
+            raise ErrorPlan(f"Las instrucciones pasan de {IA.LIMITE_INSTRUCCIONES} letras. Déjalas más cortas o sube el documento de branding.")
     with db() as c:
         p = _plan_row(c, pid)
         m = _meta(p)
-        m["opciones"] = {"duracion_spot": spot, "duracion_cuna": cuna}
+        actuales = {**OPCIONES_DEFECTO, **m.get("opciones", {}), **nuevas}
+        if actuales["tono"] == "otro" and not actuales["tono_texto"].strip():
+            raise ErrorPlan("Escribe cómo quieres que suene, o elige otro tono de la lista.")
+        m["opciones"] = actuales
+        c.execute("UPDATE plan SET meta=? WHERE id=?", (json.dumps(m, ensure_ascii=False, default=str), pid))
+
+
+def _branding_publico(m: dict) -> dict | None:
+    b = m.get("branding")
+    return {"nombre": b["nombre"], "caracteres": len(b["texto"]), "recortado": bool(b.get("recortado"))} if b else None
+
+
+def guardar_branding(pid: int, nombre: str, contenido: bytes):
+    """Lee el documento de branding y deja su texto en el plan, para que la IA lo use como guía de estilo."""
+    try:
+        texto, recortado = B.extraer(nombre, contenido)
+    except B.ErrorBranding as e:
+        raise ErrorPlan(str(e))
+    with db() as c:
+        p = _plan_row(c, pid)
+        m = _meta(p)
+        m["branding"] = {"nombre": Path(nombre or "branding").name[:120], "texto": texto, "recortado": recortado}
+        c.execute("UPDATE plan SET meta=? WHERE id=?", (json.dumps(m, ensure_ascii=False, default=str), pid))
+
+
+def quitar_branding(pid: int):
+    with db() as c:
+        p = _plan_row(c, pid)
+        m = _meta(p)
+        m.pop("branding", None)
         c.execute("UPDATE plan SET meta=? WHERE id=?", (json.dumps(m, ensure_ascii=False, default=str), pid))
 
 
 # ---------------------------------------------------------------------------- redacción
 def _opciones(c, pid: int) -> dict:
-    return {**OPCIONES_DEFECTO, **_meta(_plan_row(c, pid)).get("opciones", {})}
+    """Lo que la redacción necesita: las opciones del plan y, aparte, el texto del documento de branding si hay uno."""
+    m = _meta(_plan_row(c, pid))
+    return {**OPCIONES_DEFECTO, **m.get("opciones", {}), "branding": (m.get("branding") or {}).get("texto", "")}
 
 
 def _redactar(pid: int, zid: int, indicacion: str = ""):
@@ -227,9 +275,10 @@ def _redactar(pid: int, zid: int, indicacion: str = ""):
             raise ErrorPlan("No encuentro esa pieza.", 404)
         opciones = _opciones(c, pid)
     din = json.loads(r["filas"])
+    actual = json.loads(r["copy"]) if (indicacion.strip() and r["copy"]) else None
     try:
-        copy, origen = IA.generar(r["tipo"], din, opciones, indicacion)
-        avisos = IA.validar(r["tipo"], copy, din, opciones)
+        copy, origen = IA.generar(r["tipo"], din, opciones, indicacion, actual)
+        avisos = IA.validar(r["tipo"], copy, din, opciones, indicacion)
         estado, msg = "listo", ""
     except IA.ErrorIA as e:
         copy, origen, avisos, estado, msg = None, None, [], "error", str(e)
@@ -245,10 +294,13 @@ def _redactar(pid: int, zid: int, indicacion: str = ""):
 
 
 def regenerar(pid: int, zid: int, indicacion: str = "") -> dict:
+    indicacion = (indicacion or "").strip()
+    if len(indicacion) > IA.LIMITE_INDICACION:
+        raise ErrorPlan(f"Lo que quieres cambiar pasa de {IA.LIMITE_INDICACION} letras. Resúmelo un poco.")
     with db() as c:
         _plan_row(c, pid)
     try:
-        _redactar(pid, zid, indicacion[:400])
+        _redactar(pid, zid, indicacion)
     except IA.ErrorIA as e:
         raise ErrorPlan(str(e), 502)
     with db() as c:

@@ -36,6 +36,15 @@ CREATE INDEX IF NOT EXISTS ix_archivo_campana ON archivo(campana_id);
 """
 
 
+# Enlaces para que cada persona cree su propia contraseña. Solo se guarda la huella del enlace (como una contraseña), nunca el enlace.
+ESQUEMA_INVITACION = """
+CREATE TABLE IF NOT EXISTS invitacion(
+  id INTEGER PRIMARY KEY, usuario_id INTEGER NOT NULL REFERENCES usuario(id) ON DELETE CASCADE,
+  token_hash TEXT NOT NULL UNIQUE, creada_en REAL NOT NULL, vence_en REAL NOT NULL, usada_en REAL, creada_por INTEGER);
+CREATE INDEX IF NOT EXISTS ix_invitacion_usuario ON invitacion(usuario_id);
+"""
+
+
 def conectar() -> sqlite3.Connection:
     c = sqlite3.connect(DB_PATH, timeout=30, check_same_thread=False)
     c.row_factory = sqlite3.Row
@@ -92,6 +101,7 @@ def iniciar():
         _columna(c, "usuario", "acceso", "TEXT")
         _columna(c, "usuario", "cargo", "TEXT")
         _columna(c, "usuario", "correo", "TEXT")
+        c.executescript(ESQUEMA_INVITACION)       # después de migrar la tabla usuario: así su clave foránea nunca apunta a la tabla vieja
         c.executescript(clientes.ESQUEMA)
         c.executescript(plan_servicio.ESQUEMA)
         _columna(c, "plan", "archivado_en", "REAL")

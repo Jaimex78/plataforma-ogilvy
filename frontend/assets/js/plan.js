@@ -68,7 +68,7 @@ async function vistaLista() {
   const EST = { limpio: 'Por generar', generando: 'Escribiendo', listo: 'Con propuestas', error: 'Con error' };
   X.shell(`${X.tit('Jumbo', 'Plan de <b>medios</b>')}
     <div class="hola"><div><b>Sube el Excel que manda Jumbo</b><span>La plataforma deja solo lo de Jumbo, propone el texto de cada pieza y arma un boceto en grises para guiar el diseño. Tú lo revisas, lo ajustas y descargas el Excel.</span></div></div>
-    <label class="zona" id="zPlan"><strong>Arrastra aquí el Excel del plan de medios</strong><span class="sm muted">O haz clic para buscarlo. Tiene que ser un archivo .xlsx con las hojas del cliente: Comercial, Cuña, Digital, Mail...</span><input type="file" accept=".xlsx"></label>
+    <label class="zona" id="zPlan"><strong>Arrastra aquí el Excel del plan de medios</strong><span class="sm muted">O haz clic para buscarlo. Tiene que ser un archivo .xlsx con las hojas del cliente: Comercial, Cuña, Digital, Mail... Después te preguntaré en qué tono quieren los textos y si tienen branding para la IA.</span><input type="file" accept=".xlsx"></label>
     <div style="display:flex;justify-content:space-between;align-items:baseline;margin:40px 0 12px"><h2 class="s" style="margin:0">Planes anteriores</h2></div>
     ${items.length ? `<table class="t"><tr><th>Cuándo</th><th>Archivo</th><th>Quién</th><th>Piezas</th><th>Estado</th><th></th></tr>
       ${items.map(p => `<tr><td class="xs">${X.fecha(p.creado_en, true)}</td><td><b>${X.esc(p.nombre)}</b></td><td>${X.esc(p.autor || '')}</td><td>${p.piezas}</td>
@@ -114,7 +114,7 @@ function vigilar() {
 function pintar() {
   X.shell(`<a class="sm volver" href="#/plan">← Todos los planes</a>
     <div style="margin-top:12px">${X.tit('Jumbo · plan de medios', X.esc(P.nombre))}</div>
-    ${pasos()}${guia()}${resumen()}${listaPiezas()}`, 'm-plan_medios');
+    ${pasos()}${guia()}${P.estado === 'limpio' || P.estado === 'generando' ? '' : estiloDetalle()}${resumen()}${listaPiezas()}`, 'm-plan_medios');
   enlazar();
 }
 
@@ -142,9 +142,9 @@ function guia() {
       <div class="barra" id="progreso" style="margin:14px 0 8px"><i style="width:${Math.round(P.progreso * 100)}%"></i></div><span class="sm muted" id="progresoTxt">${X.esc(P.mensaje)}</span></div>`;
   }
   if (P.estado === 'limpio') {
-    return `<div class="guia"><h2>Paso 2 de 5 · Revisa lo que quedó de Jumbo</h2>
-      <p>Quité las filas de Metro y de otras marcas. Abajo ves qué piezas encontré. Si todo está bien, pulsa <b>«Generar propuestas»</b> y la IA escribe un texto para cada pieza.</p>
-      ${conCopy ? '<div class="guia-bot"><button class="btn p" id="generar">Generar propuestas</button></div>'
+    return `<div class="guia"><h2>Paso 2 de 5 · Revisa lo de Jumbo y cuéntale a la IA cómo quieren los textos</h2>
+      <p>Quité las filas de Metro y de otras marcas. Abajo ves qué piezas encontré. Antes de generar, dime cómo quieren que suenen los textos: así salen más acordes a la marca. Todo es opcional; si no dices nada, la IA usa la voz de siempre de Jumbo.</p>
+      ${conCopy ? `<h3 class="est-t">Tono, branding e instrucciones</h3>${estiloCampos()}<div class="guia-bot"><button class="btn p" id="generar">Generar propuestas</button></div>`
         : '<div class="aviso warn" style="margin-top:12px">En este archivo no hay piezas de Jumbo que lleven texto (spot, cuña, digital o mail). Revisa el tipo de cada hoja en el resumen de abajo.</div>'}</div>`;
   }
   const err = P.estado === 'error' ? `<div class="aviso warn" style="margin-top:14px">${X.esc(P.mensaje)}</div>` : '';
@@ -162,6 +162,70 @@ function guia() {
     <div class="guia-bot"><button class="btn p" id="armar">Armar el Excel</button>
       <button class="btn ghost" id="regenTodo">${P.estado === 'error' ? 'Reintentar' : 'Volver a generar todo'}</button></div>
     <p class="xs muted" style="margin-top:10px">«Volver a generar todo» escribe propuestas nuevas para todas las piezas. Las que tienen ahora no se pierden: quedan en «Versiones anteriores» de cada pieza.</p>${err}${arch}${avisoMuestra}</div>`;
+}
+
+// --- cómo quieren que suenen los textos: tono, instrucciones y documento de branding
+const tonoDe = k => P.tonos.find(x => x.clave === k) || P.tonos[0];
+function estiloCampos() {
+  const o = P.opciones, b = P.branding;
+  return `<div class="est" id="estilo">
+    <div class="est-col">
+      <div class="field"><label for="eTono">Tono de los textos</label>
+        <select id="eTono">${P.tonos.map(x => `<option value="${x.clave}" ${x.clave === o.tono ? 'selected' : ''}>${X.esc(x.nombre)}</option>`).join('')}</select>
+        <p class="ayuda" id="eTonoDesc">${X.esc(tonoDe(o.tono).desc)}</p>
+        <input type="text" id="eTonoTexto" maxlength="200" value="${X.esc(o.tono_texto || '')}" placeholder="Por ejemplo: cálido, con humor suave y sin tecnicismos" aria-label="Cuenta cómo quieres el tono" ${o.tono === 'otro' ? '' : 'class="hide"'}></div>
+      <div class="field" style="margin-bottom:0"><label>¿Te entregaron un documento de branding?</label>
+        <p class="ayuda">PDF, Word o texto. La IA lo lee y lo usa como guía de estilo. Es opcional.</p>
+        ${b ? `<div class="adjunto"><span><b>${X.esc(b.nombre)}</b><span class="xs muted"> · la IA lee ${b.caracteres.toLocaleString('es-CO')} letras${b.recortado ? ' (el documento es más largo: usa solo el principio)' : ''}</span></span><button class="btn sm ghost" type="button" id="bQuitar">Quitar</button></div>`
+          : '<label class="btn sm ghost sube-doc">Subir documento<input type="file" id="bArchivo" accept=".pdf,.docx,.txt,.md" hidden></label>'}</div>
+    </div>
+    <div class="field" style="margin-bottom:0"><label for="eIns">Branding o más instrucciones para la IA</label>
+      <p class="ayuda">Lo que quieras que la IA tenga en cuenta: palabras de la marca, frases que sí o que no, cómo cerrar, a quién le hablan.</p>
+      <textarea id="eIns" rows="7" maxlength="3000" placeholder="Por ejemplo: Siempre decir «Tarjeta Cencosud». No usar la palabra «imperdible». Cerrar con «Jumbo, donde sí rinde». Sin emojis.">${X.esc(o.instrucciones || '')}</textarea>
+      <div class="xs muted" id="eInsCont"></div></div>
+  </div>
+  ${P.ia_activa ? '' : '<div class="aviso warn">Todavía no hay llave de OpenAI: los textos salen de ejemplo y no cambian con el tono ni con las instrucciones. Quien administra la guarda en <b>Jumbo, Configuración, IA para los copys</b>.</div>'}
+  <p class="xs muted" style="margin-top:8px">Se guarda solo. Se usa la próxima vez que se escriban propuestas.</p>`;
+}
+function estiloDetalle() {
+  const o = P.opciones, partes = [`Tono: ${tonoDe(o.tono).nombre}${o.tono === 'otro' && o.tono_texto ? ' (' + corto(o.tono_texto, 40) + ')' : ''}`];
+  if ((o.instrucciones || '').trim()) partes.push('con instrucciones');
+  if (P.branding) partes.push('con branding');
+  return `<details class="panel resumen estilo-d" data-d="estilo" ${abierto.estilo ? 'open' : ''}><summary><h2>Tono e instrucciones para la IA</h2><span class="xs muted">${X.esc(partes.join(' · '))}</span></summary>
+    <div class="resumen-cuerpo"><p class="sm muted" style="margin-bottom:14px">Cambia el tono o las instrucciones y pulsa «Volver a generar todo» (o «Proponer otra versión» en una pieza) para que se apliquen. Las propuestas que ya tienes no cambian solas.</p>${estiloCampos()}</div></details>`;
+}
+async function guardarEstilo() {
+  const sel = X.$('eTono');
+  if (!sel) return true;      // no hay bloque de estilo en pantalla
+  const cuerpo = { duracion_spot: P.opciones.duracion_spot, duracion_cuna: P.opciones.duracion_cuna, tono: sel.value, tono_texto: X.$('eTonoTexto').value, instrucciones: X.$('eIns').value };
+  try { await X.api(`/plan/${P.id}/opciones`, { method: 'PUT', body: cuerpo }); Object.assign(P.opciones, { tono: cuerpo.tono, tono_texto: cuerpo.tono_texto, instrucciones: cuerpo.instrucciones }); return true; }
+  catch (e) { X.toast(e.message, true); return false; }
+}
+function enlazarEstilo() {
+  const sel = X.$('eTono'); if (!sel) return;
+  const cont = () => { X.$('eInsCont').textContent = `${X.$('eIns').value.length} de 3000 letras`; };
+  cont();
+  const guardado = async () => { if (await guardarEstilo()) X.toast('Guardado.'); };
+  sel.onchange = () => {
+    X.$('eTonoDesc').textContent = tonoDe(sel.value).desc;
+    X.$('eTonoTexto').classList.toggle('hide', sel.value !== 'otro');
+    if (sel.value === 'otro') X.$('eTonoTexto').focus(); else guardado();      // «otro» se guarda cuando escribe cómo lo quiere
+  };
+  X.$('eTonoTexto').onchange = guardado;
+  X.$('eIns').oninput = cont;
+  X.$('eIns').onchange = guardado;
+  const sube = X.$('bArchivo');
+  if (sube) sube.onchange = async () => {
+    const f = sube.files[0]; if (!f) return;
+    if (!(await guardarEstilo())) { sube.value = ''; return; }       // primero lo que ya escribió, para no perderlo al repintar
+    try { const fd = new FormData(); fd.append('archivo', f); P = await X.api(`/plan/${P.id}/branding`, { method: 'POST', form: fd }); abierto.estilo = true; pintar(); X.toast('Listo: la IA leerá ese documento.'); }
+    catch (e) { X.toast(e.message, true); sube.value = ''; }
+  };
+  const q = X.$('bQuitar');
+  if (q) q.onclick = async () => {
+    if (!(await guardarEstilo())) return;
+    try { P = await X.api(`/plan/${P.id}/branding`, { method: 'DELETE' }); abierto.estilo = true; pintar(); X.toast('Documento quitado.'); } catch (e) { X.toast(e.message, true); }
+  };
 }
 
 // --- resumen de la limpieza (se abre solo cuando toca revisarlo)
@@ -263,14 +327,19 @@ function acciones(z) {
   return `${seg ? `<div class="cont" data-cont="${Math.round(seg * 2.5)}" data-seg="${seg}"></div>` : ''}
     ${z.avisos.filter(a => !(seg && /palabras/.test(a))).map(a => `<div class="aviso warn">${X.esc(a)}</div>`).join('')}
     <div class="acciones"><button class="btn sm p" data-guardar="${z.id}" disabled>Guardar cambios</button>
-      <button class="btn sm ghost" data-otra="${z.id}">Pedir otra propuesta</button>
       ${z.tipo === 'spot' || z.tipo === 'cuna' ? `<a class="btn sm" data-word="${z.id}" href="/api/plan/${P.id}/piezas/${z.id}/word">Descargar Word</a>` : ''}
       <span class="xs sin-guardar hide" data-sin-guardar="${z.id}">Hay cambios sin guardar.</span></div>
-    <div class="reg hide" data-reg="${z.id}"><label for="ind${z.id}">¿Quieres algo distinto? Cuéntaselo a la IA (es opcional)</label>
-      <input type="text" id="ind${z.id}" maxlength="400" placeholder="Por ejemplo: más corto, más cercano, que arranque con el producto...">
-      <div class="botones" style="margin-top:10px"><button class="btn sm k" data-regen="${z.id}">Escribir de nuevo</button></div>
-      <p class="xs muted" style="margin-top:6px">Tu texto actual no se pierde: queda en «Versiones anteriores».</p></div>`;
+    <div class="otra"><h4>¿Quieres que la IA lo cambie? Dile exactamente qué</h4>
+      <p class="ayuda">Escribe lo que quieres distinto y la IA propone otra versión cambiando solo eso. Tu texto actual no se pierde: queda en «Versiones anteriores».</p>
+      <textarea id="ind${z.id}" rows="3" maxlength="600" data-ind="${z.id}" placeholder="Por ejemplo: Arranca con el precio. Quita la palabra «imperdible». Que quede en 20 palabras."></textarea>
+      <div class="chips" aria-label="Ideas para empezar">${IDEAS.map(i => `<button type="button" class="chip" data-idea="${z.id}" data-t="${X.esc(i[1])}">${X.esc(i[0])}</button>`).join('')}</div>
+      <div class="acciones" style="margin-top:12px"><button class="btn sm k" data-regen="${z.id}" disabled>Proponer otra versión con esto</button>
+        <button class="btn sm ghost" data-otra="${z.id}" title="La IA escribe una propuesta distinta, sin instrucciones tuyas">Otra propuesta distinta, sin instrucciones</button>
+        <span class="xs muted" data-indcont="${z.id}"></span></div></div>`;
 }
+// Ideas rápidas para el cuadro de instrucciones: se suman al texto, para que no haya que escribirlas.
+const IDEAS = [['Más corto', 'Hazlo más corto.'], ['Más cercano', 'Hazlo más cercano y conversacional.'], ['Empezar con el precio', 'Que arranque con el precio.'],
+  ['Sin exclamaciones', 'Quita los signos de exclamación.'], ['Nombrar la Tarjeta Cencosud', 'Menciona la Tarjeta Cencosud.']];
 
 function versiones(z) {
   if (!z.versiones.length) return '';
@@ -342,17 +411,25 @@ function enlazarTarjeta(sec) {
     try { reemplazar(z.id, await X.api(`/plan/${P.id}/piezas/${z.id}`, { method: 'PUT', body: { campos } })); X.toast('Guardado.'); }
     catch (e) { X.toast(e.message, true); g.disabled = false; g.textContent = 'Guardar cambios'; }
   };
-  const otra = sec.querySelector('[data-otra]');
-  if (otra) otra.onclick = () => sec.querySelector('[data-reg]').classList.toggle('hide');
-  const r = sec.querySelector('[data-regen]');
-  if (r) r.onclick = async () => {
-    const ind = sec.querySelector('#ind' + z.id)?.value || '';
-    r.disabled = true; r.textContent = 'Escribiendo…';
+  // otra propuesta: con lo que la persona pidió cambiar (r) o sin instrucciones (otra). Si había cambios sin guardar en la pieza,
+  // se guardan antes: la IA parte del texto que la persona ve, no de uno anterior.
+  const ind = sec.querySelector('[data-ind]'), r = sec.querySelector('[data-regen]'), otra = sec.querySelector('[data-otra]');
+  const pedir = async (texto, boton, rotulo) => {
+    boton.disabled = true; boton.textContent = 'Escribiendo…';
     try {
-      const nueva = await X.api(`/plan/${P.id}/piezas/${z.id}/regenerar`, { method: 'POST', body: { indicacion: ind } });
+      const gd = sec.querySelector('[data-guardar]');
+      if (gd && !gd.disabled) { const campos = {}; sec.querySelectorAll('[data-k]').forEach(i => campos[i.dataset.k] = i.value); await X.api(`/plan/${P.id}/piezas/${z.id}`, { method: 'PUT', body: { campos } }); }
+      const nueva = await X.api(`/plan/${P.id}/piezas/${z.id}/regenerar`, { method: 'POST', body: { indicacion: texto } });
       abierto['v' + z.id] = true; reemplazar(z.id, nueva); X.toast('Listo: hay una propuesta nueva. La anterior quedó en «Versiones anteriores».');
-    } catch (e) { X.toast(e.message, true); r.disabled = false; r.textContent = 'Escribir de nuevo'; }
+    } catch (e) { X.toast(e.message, true); boton.disabled = false; boton.textContent = rotulo; }
   };
+  if (ind && r) {
+    const medir = () => { r.disabled = !ind.value.trim(); sec.querySelector('[data-indcont]').textContent = ind.value.length > 450 ? `${ind.value.length} de 600 letras` : ''; };
+    ind.addEventListener('input', medir);
+    sec.querySelectorAll('[data-idea]').forEach(b => b.onclick = () => { ind.value = (ind.value.trim() ? ind.value.trim() + ' ' : '') + b.dataset.t; ind.focus(); medir(); });
+    r.onclick = () => pedir(ind.value.trim(), r, 'Proponer otra versión con esto');
+  } else if (r) r.onclick = () => pedir('', r, 'Intentar de nuevo');   // pieza con error: «Intentar de nuevo»
+  if (otra) otra.onclick = () => pedir('', otra, 'Otra propuesta distinta, sin instrucciones');
   sec.querySelectorAll('[data-restaurar]').forEach(b => b.onclick = async () => {
     const n = +b.dataset.restaurar.split(':')[1]; b.disabled = true;
     try { abierto['v' + z.id] = true; reemplazar(z.id, await X.api(`/plan/${P.id}/piezas/${z.id}/restaurar`, { method: 'POST', body: { n } })); X.toast('Listo: volviste a esa versión. La que estaba puesta quedó guardada.'); }
@@ -395,11 +472,15 @@ function enlazar() {
   });
   const dur = async () => {
     const a = parseInt(X.$('dSpot').value, 10), b = parseInt(X.$('dCuna').value, 10);
-    try { await X.api(`/plan/${P.id}/opciones`, { method: 'PUT', body: { duracion_spot: a, duracion_cuna: b } }); P.opciones = { duracion_spot: a, duracion_cuna: b }; X.toast('Guardado.'); }
+    try { await X.api(`/plan/${P.id}/opciones`, { method: 'PUT', body: { duracion_spot: a, duracion_cuna: b } }); Object.assign(P.opciones, { duracion_spot: a, duracion_cuna: b }); X.toast('Guardado.'); }
     catch (e) { X.toast(e.message, true); }
   };
   ['dSpot', 'dCuna'].forEach(id => { const e = X.$(id); if (e) e.onchange = dur; });
+  enlazarEstilo();
+  const detEstilo = document.querySelector('details.estilo-d');
+  if (detEstilo) detEstilo.addEventListener('toggle', () => { abierto.estilo = detEstilo.open; });
   const lanzar = async () => {
+    if (!(await guardarEstilo())) return;       // lo que escribió en tono e instrucciones se guarda antes de generar
     try { await X.api(`/plan/${P.id}/generar`, { method: 'POST', body: { incluir_editadas: true } }); P.estado = 'generando'; P.progreso = 0; P.mensaje = 'Empezando…'; pintar(); vigilar(); }
     catch (e) { X.toast(e.message, true); }
   };

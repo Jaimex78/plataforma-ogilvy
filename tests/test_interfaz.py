@@ -68,3 +68,15 @@ def test_los_plurales_de_los_textos_no_se_arman_a_pedazos():
     for archivo in JS.glob("*.js"):
         texto = archivo.read_text(encoding="utf-8")
         assert "'ces'" not in texto and "matrizces" not in texto, f"{archivo.name}: plural armado con un sufijo"
+
+
+def test_no_se_llama_a_funciones_que_no_existen():
+    """Sin navegador en las pruebas, una función borrada por error no avisa hasta que alguien la usa."""
+    from tests.revision_js import sin_definir
+    assert sin_definir([f.read_text(encoding="utf-8") for f in sorted(JS.glob("*.js"))]) == []
+
+
+def test_el_detector_de_funciones_inexistentes_funciona():
+    from tests.revision_js import sin_definir
+    ok = "function a(x){ return x; } const t = `texto (con paréntesis) ${a(1)}`; const s = \"llama noExiste()\"; a(2);"
+    assert sin_definir([ok]) == [] and sin_definir([ok + " funcionFantasma(3);"]) == ["funcionFantasma"]

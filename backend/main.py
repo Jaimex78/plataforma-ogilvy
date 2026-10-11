@@ -133,7 +133,7 @@ def cambiar_clave(d: CambioClave, u: dict = Depends(seg.usuario_actual)):
 class NuevoUsuario(BaseModel):
     usuario: str
     nombre: str
-    clave: str
+    clave: str = ""               # vacía (lo normal): la persona crea su contraseña con un enlace. Con valor: contraseña temporal, como antes
     cargo: str = ""
     correo: str = ""
     rol: str = "usuario"          # 'admin' | 'usuario' (también 'tarjeta' y 'catalogos', de versiones anteriores)
@@ -157,8 +157,12 @@ def _correo_ok(c: str) -> bool:
 def usuarios(u: dict = Depends(seg.requiere_rol())):
     with db() as c:
         filas = c.execute("SELECT id,usuario,nombre,rol,activo,debe_cambiar,ultimo_ingreso,acceso,cargo,correo FROM usuario ORDER BY id").fetchall()
+        pendientes = {r["usuario_id"]: r["v"] for r in c.execute("SELECT usuario_id, MAX(vence_en) AS v FROM invitacion WHERE usada_en IS NULL GROUP BY usuario_id")}
+    ahora = time.time()
     return [{**{k: r[k] for k in ("id", "usuario", "nombre", "rol", "activo", "debe_cambiar", "ultimo_ingreso")},
-             "cargo": r["cargo"] or "", "correo": r["correo"] or "", "acceso": clientes.acceso_de(r["rol"], r["acceso"])} for r in filas]
+             "cargo": r["cargo"] or "", "correo": r["correo"] or "", "acceso": clientes.acceso_de(r["rol"], r["acceso"]),
+             # enlace sin usar: la persona todavía no creó su contraseña (y si ya venció, hay que hacer otro)
+             "invitacion": {"vence_en": pendientes[r["id"]], "vencida": pendientes[r["id"]] < ahora} if r["id"] in pendientes else None} for r in filas]
 
 
 @app.post("/api/usuarios", dependencies=[Depends(seg.anti_csrf)])
@@ -169,16 +173,20 @@ def crear_usuario(d: NuevoUsuario, u: dict = Depends(seg.requiere_rol())):
         raise HTTPException(422, "Falta el usuario o el nombre.")
     if not _correo_ok(d.correo.strip()):
         raise HTTPException(422, "El correo no es válido.")
-    seg.validar_clave_nueva(d.clave)
+    con_enlace = not d.clave.strip()
+    if not con_enlace:
+        seg.validar_clave_nueva(d.clave)
     acceso = json.dumps(clientes.validar_acceso(d.acceso)) if d.acceso is not None and d.rol != "admin" else None
     try:
-        nid = seg.crear_usuario(d.usuario, d.nombre, d.rol, d.clave)
+        nid = seg.crear_usuario(d.usuario, d.nombre, d.rol, seg.clave_inutilizable() if con_enlace else d.clave)
         with db() as c:
             c.execute("UPDATE usuario SET acceso=?, cargo=?, correo=? WHERE id=?", (acceso, d.cargo.strip()[:80] or None, d.correo.strip()[:120] or None, nid))
     except Exception:
         raise HTTPException(409, "Ese usuario ya existe.")
-    seg.auditar(u, "crear_usuario", d.usuario, d.rol + (" · " + acceso if acceso else ""))
-    return {"id": nid}
+    seg.auditar(u, "crear_usuario", d.usuario, d.rol + (" · " + acceso if acceso else "") + (" · con enlace" if con_enlace else ""))
+    if not con_enlace:
+        return {"id": nid}
+    return {"id": nid, "invitacion": seg.crear_invitacion(nid, u["id"])}
 
 
 @app.put("/api/usuarios/{uid}", dependencies=[Depends(seg.anti_csrf)])
@@ -239,6 +247,40 @@ def cambiar_acceso(uid: int, d: CambioAcceso, u: dict = Depends(seg.requiere_rol
 
 class Restablecer(BaseModel):
     clave: str
+
+
+@app.post("/api/usuarios/{uid}/invitacion", dependencies=[Depends(seg.anti_csrf)])
+def invitar(uid: int, u: dict = Depends(seg.requiere_rol())):
+    """Un enlace nuevo para que la persona cree su contraseña (olvidó la suya, o el primero venció). Su contraseña de antes deja de servir."""
+    with db() as c:
+        r = c.execute("SELECT activo FROM usuario WHERE id=?", (uid,)).fetchone()
+        if not r:
+            raise HTTPException(404, "No encontré a esa persona.")
+        if not r["activo"]:
+            raise HTTPException(409, "Esa persona está desactivada. Actívala primero.")
+        c.execute("UPDATE usuario SET clave_hash=?, debe_cambiar=1, intentos=0, bloqueado_hasta=NULL WHERE id=?", (seg.hashear(seg.clave_inutilizable()), uid))
+    seg.auditar(u, "invitacion_creada", str(uid))
+    return {"invitacion": seg.crear_invitacion(uid, u["id"])}
+
+
+class TokenInvitacion(BaseModel):
+    token: str
+
+
+class AceptaInvitacion(BaseModel):
+    token: str
+    clave: str
+
+
+@app.post("/api/invitacion/ver", dependencies=[Depends(seg.anti_csrf)])
+def invitacion_ver(d: TokenInvitacion):
+    return seg.ver_invitacion(d.token)
+
+
+@app.post("/api/invitacion/aceptar", dependencies=[Depends(seg.anti_csrf)])
+def invitacion_aceptar(d: AceptaInvitacion):
+    u = seg.aceptar_invitacion(d.token, d.clave)
+    return {**_yo(u), "token": seg.emitir_token(u["id"])}
 
 
 @app.post("/api/usuarios/{uid}/restablecer", dependencies=[Depends(seg.anti_csrf)])
