@@ -124,7 +124,10 @@ def test_restablecer_con_enlace_deja_sin_efecto_la_clave_de_antes(admin):
     assert "invitacion" not in r
     assert entrar("diana", "Temporal-2026a")
     assert TestClient(app).post("/api/login", json={"usuario": "diana", "clave": CLAVE}, headers=H).status_code == 200
+    abierta = entrar("diana", CLAVE)                                          # una sesión que ya estaba abierta
+    assert abierta.get("/api/yo").status_code == 200
     enlace = admin.post(f"/api/usuarios/{r['id']}/invitacion", headers=H).json()["invitacion"]["token"]
+    assert abierta.get("/api/yo").status_code == 401                          # al hacer un enlace nuevo, esa sesión también deja de servir
     assert TestClient(app).post("/api/login", json={"usuario": "diana", "clave": CLAVE}, headers=H).status_code == 401
     assert aceptar(enlace, "Clave-despues-del-enlace-1").status_code == 200
     assert TestClient(app).post("/api/login", json={"usuario": "diana", "clave": "Clave-despues-del-enlace-1"}, headers=H).status_code == 200

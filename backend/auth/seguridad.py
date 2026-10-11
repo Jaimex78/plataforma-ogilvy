@@ -205,7 +205,9 @@ def intentar_login(usuario: str, clave: str) -> dict:
 def emitir_token(usuario_id: int) -> str:
     """Token firmado y con vencimiento. El navegador lo guarda en la pestaña y lo manda en Authorization: Bearer.
     No se usan cookies: así funciona igual por http, https o detrás de cualquier proxy."""
-    return _ser.dumps({"u": usuario_id})
+    with db() as c:
+        r = c.execute("SELECT sesion_version FROM usuario WHERE id=?", (usuario_id,)).fetchone()
+    return _ser.dumps({"u": usuario_id, "v": int(r["sesion_version"] or 0) if r else 0})
 
 
 def usuario_actual(request: Request) -> dict:
@@ -221,6 +223,8 @@ def usuario_actual(request: Request) -> dict:
         r = c.execute("SELECT * FROM usuario WHERE id=?", (datos["u"],)).fetchone()
     if not r or not r["activo"]:
         raise HTTPException(401, "Inicia sesión.")
+    if int(datos.get("v", 0)) != int(r["sesion_version"] or 0):      # se restableció su acceso: esta sesión es de antes
+        raise HTTPException(401, "Tu sesión terminó. Inicia sesión de nuevo.")
     return _publico(r)
 
 

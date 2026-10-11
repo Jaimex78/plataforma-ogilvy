@@ -101,6 +101,7 @@ def iniciar():
         _columna(c, "usuario", "acceso", "TEXT")
         _columna(c, "usuario", "cargo", "TEXT")
         _columna(c, "usuario", "correo", "TEXT")
+        _columna(c, "usuario", "sesion_version", "INTEGER NOT NULL DEFAULT 0")   # sube al restablecer: las sesiones abiertas de antes dejan de servir
         c.executescript(ESQUEMA_INVITACION)       # después de migrar la tabla usuario: así su clave foránea nunca apunta a la tabla vieja
         c.executescript(clientes.ESQUEMA)
         c.executescript(plan_servicio.ESQUEMA)

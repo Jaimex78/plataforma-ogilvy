@@ -258,7 +258,8 @@ def invitar(uid: int, u: dict = Depends(seg.requiere_rol())):
             raise HTTPException(404, "No encontré a esa persona.")
         if not r["activo"]:
             raise HTTPException(409, "Esa persona está desactivada. Actívala primero.")
-        c.execute("UPDATE usuario SET clave_hash=?, debe_cambiar=1, intentos=0, bloqueado_hasta=NULL WHERE id=?", (seg.hashear(seg.clave_inutilizable()), uid))
+        c.execute("UPDATE usuario SET clave_hash=?, debe_cambiar=1, intentos=0, bloqueado_hasta=NULL, sesion_version=sesion_version+1 WHERE id=?",
+                  (seg.hashear(seg.clave_inutilizable()), uid))
     seg.auditar(u, "invitacion_creada", str(uid))
     return {"invitacion": seg.crear_invitacion(uid, u["id"])}
 
@@ -287,7 +288,7 @@ def invitacion_aceptar(d: AceptaInvitacion):
 def restablecer(uid: int, d: Restablecer, u: dict = Depends(seg.requiere_rol())):
     seg.validar_clave_nueva(d.clave)
     with db() as c:
-        c.execute("UPDATE usuario SET clave_hash=?, debe_cambiar=1, intentos=0, bloqueado_hasta=NULL WHERE id=?",
+        c.execute("UPDATE usuario SET clave_hash=?, debe_cambiar=1, intentos=0, bloqueado_hasta=NULL, sesion_version=sesion_version+1 WHERE id=?",
                   (seg.hashear(d.clave), uid))
     seg.auditar(u, "restablecer_clave", str(uid))
     return {"ok": True}
