@@ -323,7 +323,7 @@ def _panel_copy(s, x, y, w, h, secciones: list[tuple[str, list[tuple[str, str]]]
     """Tarjeta con el copy agrupado: secciones = [(título, [(campo, texto), ...])]."""
     _forma(s, x, y, w, h, BLANCO, borde=BORDE, redondeo=0.03)
     pars = [t for _, cs in secciones for _, t in cs if t]
-    pt = _tamano(pars + [c for _, cs in secciones for c, _ in cs], w - 0.6, h - 0.5 - 0.42 * len(secciones), 14, 8.5, 1.18, espacio=3)
+    pt = _tamano(pars + [c for _, cs in secciones for c, _ in cs], w - 0.6, h - 0.5 - 0.3 * len(secciones), 14, 8.5, 1.18, espacio=3)
     cuerpo: list = []
     for titulo, cs in secciones:
         cs = [(c, t) for c, t in cs if t]
@@ -355,23 +355,84 @@ def _digital(prs, p: dict, n: int, plan: dict, etiqueta: str, png: bytes):
     _nota(s, "\n\n".join(t for t in (_otras_opciones(p), "Revisar: " + " ".join(p.get("avisos") or []) if p.get("avisos") else "") if t))
 
 
-def _mail(prs, p: dict, n: int, plan: dict, etiqueta: str, png: bytes):
-    s = _lamina(prs)
-    _cabecera_pieza(s, p, n, etiqueta, alto_titulo=0.6)
-    y, h = 1.6, 5.3
-    wi = 4.0
+def _recorte(png: bytes, mapa: dict, y0: float, y1: float, x0: float | None = None, x1: float | None = None) -> bytes:
+    """Un pedazo del boceto del mail (en unidades del lienzo). Por defecto solo la franja del mail, sin las notas de armado."""
+    esc = mapa["escala"]
+    x0 = mapa["mx"] if x0 is None else x0
+    x1 = mapa["mx"] + mapa["mw"] if x1 is None else x1
+    with Image.open(io.BytesIO(png)) as im:
+        c = im.crop((int(x0 * esc), int(y0 * esc), int(x1 * esc), min(int(y1 * esc), im.size[1])))
+        b = io.BytesIO()
+        c.save(b, "PNG")
+        return b.getvalue()
+
+
+def _nombre_bloque(g: list[dict]) -> str:
+    b = g[0]
+    if b.get("llamado"):
+        return "Llamado de varias marcas"
+    return _bonito(re.sub(r"\s+", " ", W._nombre(g)).strip())[:70]
+
+
+def _mail(prs, p: dict, n: int, plan: dict, etiqueta: str, png: bytes, mapa: dict) -> int:
+    """El mail en varias láminas para que nada se corte: la primera con asunto, portada y cierre junto a la portada del boceto;
+    después los bloques de a dos, cada uno con su pedazo del boceto al lado del texto. Devuelve cuántas láminas hizo."""
     copy = p.get("copy") or {}
-    grupos: dict[str, list] = {}
-    for c in IA.campos_de("mail", len(p["dinamicas"])):
-        grupos.setdefault(c["grupo"], []).append((c["etiqueta"].replace(" (opcional)", ""), copy.get(c["clave"], "")))
-    wp = ANCHO - 2 * MARGEN - wi - 0.3
-    _panel_copy(s, MARGEN, y, wp, h - 0.5, list(grupos.items()))
+    din = p["dinamicas"]
     nm = W.nombre_diagramacion("mail", p.get("diag", 0))[0]
-    _texto(s, MARGEN, y + h - 0.35, wp, 0.3, f"Boceto en grises a la derecha, diagramación «{nm}». Muestra dónde va cada texto; el diseño final lo hace el equipo creativo.", pt=10, color=GRIS)
-    x2 = ANCHO - MARGEN - wi
+    notas = "\n\n".join(t for t in (_otras_opciones(p), "Revisar: " + " ".join(p.get("avisos") or []) if p.get("avisos") else "") if t)
+    # ---- 1. asunto, portada y cierre
+    s = _lamina(prs)
+    _cabecera_pieza(s, p, n, etiqueta, f"{len(din)} bloque{'s' if len(din) != 1 else ''}", alto_titulo=0.6)
+    y, h = 1.6, 4.4
+    grupos: dict[str, list] = {}
+    for c in IA.campos_de("mail", len(din)):
+        if c["grupo"].startswith("Bloque"):
+            continue
+        grupos.setdefault(c["grupo"], []).append((c["etiqueta"].replace(" (opcional)", ""), copy.get(c["clave"], "")))
+    wp = 5.6
+    _panel_copy(s, MARGEN, y, wp, h, list(grupos.items()))
+    x2 = MARGEN + wp + 0.35
+    wi = ANCHO - MARGEN - x2
     _forma(s, x2, y, wi, h, GRIS_CLARO, redondeo=0.03)
-    _imagen(s, png, x2 + 0.1, y + 0.1, wi - 0.2, h - 0.2)
-    _nota(s, "\n\n".join(t for t in (_otras_opciones(p), "Revisar: " + " ".join(p.get("avisos") or []) if p.get("avisos") else "") if t))
+    cab = _recorte(png, mapa, 60, mapa["portada"][1] + 10, mapa["marg"], mapa["ancho"] - mapa["marg"])
+    _imagen(s, cab, x2 + 0.12, y + 0.12, wi - 0.24, h - 0.5)
+    _texto(s, x2 + 0.12, y + h - 0.36, wi - 0.24, 0.3, f"Boceto en grises, diagramación «{nm}». La portada va arriba; los bloques, en las láminas que siguen.", pt=10, color=GRIS)
+    _nota(s, notas)
+    hechas = 1
+    # ---- 2. los bloques, de a dos
+    for k in range(0, len(din), 2):
+        hechas += 1
+        s = _lamina(prs)
+        _marco(s, n + hechas - 1, etiqueta)
+        ini, fin = k + 1, min(k + 2, len(din))
+        _texto(s, MARGEN, 0.5, 11, 0.7, f"Bloque {ini}" + (f" y {fin}" if fin > ini else "") + f"  ·  {_titulo(p)}", pt=24, negrita=True)
+        alto_fila = 2.65
+        for j, i in enumerate(range(k, min(k + 2, len(din)))):
+            g = din[i]
+            fy = 1.35 + j * (alto_fila + 0.3)
+            _forma(s, MARGEN, fy, ANCHO - 2 * MARGEN, alto_fila, BLANCO, borde=BORDE, redondeo=0.03)
+            a, b = mapa["bloques"][i]
+            _forma(s, MARGEN + 0.15, fy + 0.15, 3.9, alto_fila - 0.3, GRIS_CLARO, redondeo=0.04)
+            _imagen(s, _recorte(png, mapa, a, b), MARGEN + 0.2, fy + 0.2, 3.8, alto_fila - 0.4)
+            tx = MARGEN + 4.35
+            tw = ANCHO - MARGEN - tx - 0.25
+            _etiqueta(s, tx, fy + 0.2, f"BLOQUE {i + 1}")
+            _texto(s, tx, fy + 0.62, tw, 0.4, _nombre_bloque(g), pt=13, color=GRIS, negrita=True)
+            tit, txt = copy.get(f"b{i + 1}_titular", ""), copy.get(f"b{i + 1}_texto", "")
+            if tit or txt:
+                cuerpo = [(tit, {"pt": 0, "negrita": True}), (txt, {"pt": 0})] if tit else [(txt, {"pt": 0})]
+                pt = _tamano([t for t, _ in cuerpo if t], tw, alto_fila - 1.35, 20, 10.5, 1.25, espacio=6)
+                par = []
+                if tit:
+                    par.append((tit, {"pt": pt + 2, "negrita": True, "despues": 6}))
+                if txt:
+                    par.append((txt, {"pt": pt, "color": OSCURO}))
+                _texto(s, tx, fy + 1.05, tw, alto_fila - 1.2, par)
+            else:
+                _texto(s, tx, fy + 1.05, tw, alto_fila - 1.2, "Sin gancho propuesto: este bloque usa la ficha del Excel (precios, características, unidades y garantía).", pt=13, color=GRIS, cursiva=True)
+        _nota(s, notas)
+    return hechas
 
 
 def _sin_texto(prs, grupo: str, ps: list[dict], n: int, etiqueta: str):
@@ -453,7 +514,9 @@ def construir(plan: dict, piezas: list[dict]) -> bytes:
                 _digital(prs, p, n, plan, etiqueta, W.digital_png(copy, p["dinamicas"][0], _titulo(p), p.get("diag", 0)))
             else:
                 copy = p.get("copy") or IA.vacio("mail", len(p["dinamicas"]))
-                _mail(prs, p, n, plan, etiqueta, W.mail_png(copy, p["dinamicas"], f"Mail · {p['hoja']}", p.get("diag", 0)))
+                mapa: dict = {}
+                png = W.mail_png(copy, p["dinamicas"], f"Mail · {p['hoja']}", p.get("diag", 0), mapa)
+                n += _mail(prs, p, n, plan, etiqueta, png, mapa) - 1
     if plan.get("referencias"):
         n += 1
         _referencias(prs, plan["referencias"], n, etiqueta)

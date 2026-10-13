@@ -456,7 +456,7 @@ input[type=checkbox]{width:18px;height:18px;accent-color:var(--primario);margin:
 /* piezas: cerradas hasta que se abren */
 .piezas-cab{display:flex;justify-content:space-between;align-items:baseline;margin:28px 0 2px}
 .hoja-t{font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--g500);margin:22px 0 10px}
-.pz{background:#fff;border:1px solid var(--g150);border-radius:var(--r);box-shadow:var(--shadow);margin:0 0 12px;overflow:hidden}
+.pz{background:#fff;border:1px solid var(--g150);border-radius:var(--r);box-shadow:var(--shadow);margin:0 0 12px;overflow:hidden;overflow:clip}
 .pz>summary{display:flex;align-items:center;gap:16px;padding:16px 20px;cursor:pointer;list-style:none}
 .pz>summary::-webkit-details-marker{display:none}
 .pz>summary:hover{background:var(--g050)}
@@ -616,3 +616,8 @@ details.otra-d[open]>summary{margin-bottom:6px}
 .refs-lista li:last-child{border-bottom:0}
 .refs-bot{display:flex;gap:6px}
 .sube-doc.bloqueada{opacity:.5;pointer-events:none}
+
+/* el boceto del mail marca el bloque que se está leyendo */
+.wf-bloque .wf{position:relative}
+.wf-mark{position:absolute;left:0;right:0;border:2px solid var(--primario);background:rgba(0,166,81,.08);border-radius:6px;pointer-events:none;transition:top .25s var(--ease),height .25s var(--ease)}
+.wf-bloque.mail{align-self:start}

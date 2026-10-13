@@ -157,9 +157,9 @@ function guia() {
       <div class="barra" id="progreso" style="margin:14px 0 8px"><i style="width:${Math.round(P.progreso * 100)}%"></i></div><span class="sm muted" id="progresoTxt">${X.esc(P.mensaje)}</span></div>`;
   }
   if (P.estado === 'limpio') {
-    return `<div class="guia"><h2>Paso 2 de 5 · Revisa lo de Jumbo y cuéntale a la IA cómo quieren los textos</h2>
-      <p>Quité las filas de Metro y de otras marcas. Abajo ves qué piezas encontré. Antes de generar, dime cómo quieren que suenen los textos: así salen más acordes a la marca. Todo es opcional; si no dices nada, la IA escribe una opción por pieza con la voz de siempre de Jumbo.</p>
-      ${conCopy ? `<h3 class="est-t">Opciones de copy, tono, branding e instrucciones</h3>${estiloCampos()}<div class="guia-bot"><button class="btn p" id="generar">Generar propuestas</button></div>`
+    return `<div class="guia"><h2>Paso 2 de 5 · Revisa lo de Jumbo y elige cómo quieren los textos</h2>
+      <p>Quité las filas de Metro y de otras marcas. Todo lo de abajo es opcional.</p>
+      ${conCopy ? `<h3 class="est-t">Cómo quieren los textos</h3>${estiloCampos()}<div class="guia-bot"><button class="btn p" id="generar">Generar propuestas</button></div>`
         : '<div class="aviso warn" style="margin-top:12px">En este archivo no hay piezas de Jumbo que lleven texto (spot, cuña, digital o mail). Revisa el tipo de cada hoja en el resumen de abajo.</div>'}</div>`;
   }
   const err = P.estado === 'error' ? `<div class="aviso warn" style="margin-top:14px">${X.esc(P.mensaje)}</div>` : '';
@@ -190,22 +190,22 @@ function copysCampos() {
   if (!tipos.length) return '';
   const o = P.opciones, nombre = t => P.piezas.find(z => z.tipo === t).tipo_nombre;
   const nums = Array.from({ length: P.max_copys }, (_, i) => i + 1);
-  return `<div class="field"><label>¿Cuántas opciones de copy quieres por categoría?</label>
-      <p class="ayuda">Si el cliente pidió, por ejemplo, 3 opciones para la cuña, ponlo aquí. La IA escribe esas opciones distintas para cada pieza de la categoría y tú eliges cuál va en el plan.</p>
+  return `<div class="field"><label>Opciones de copy por categoría</label>
+      <p class="ayuda">Cuántas propuestas escribe la IA por pieza.</p>
       <div class="ncop">${tipos.map(t => `<label class="ncop-i" for="nc-${t}"><span>${X.esc(nombre(t))}</span><select id="nc-${t}" data-nc="${t}">${nums.map(n => `<option value="${n}" ${n === ((o.n_copys || {})[t] || 1) ? 'selected' : ''}>${n}</option>`).join('')}</select></label>`).join('')}</div></div>
-    <div class="field"><label for="eCampana">¿Qué tipo de campaña es?</label>
-      <p class="ayuda">Opcional. Por ejemplo: Día del padre, aniversario, descuentos de fin de semana. La plataforma aprende qué diagramación le gusta al cliente para cada tipo de campaña.</p>
+    <div class="field"><label for="eCampana">Campaña</label>
+      <p class="ayuda">Ej.: Día del padre. Ayuda a la IA y a sugerir la diagramación.</p>
       <input type="text" id="eCampana" maxlength="80" value="${X.esc(o.campana || '')}" placeholder="Día del padre"></div>`;
 }
 const TIPO_REF = { texto: 'Documento', imagen: 'Imagen', archivo: 'Archivo' };
 function referenciasCampos() {
   const refs = P.referencias || [], lleno = refs.length >= P.referencias_max;
   return `<div class="refs" id="refs"><h3 class="est-t" style="margin-top:22px">Referencias y material extra <span class="xs muted">(opcional)</span></h3>
-    <p class="ayuda" style="max-width:62em">Sube lo que sirva de guía: una PPT de otra semana, un PDF, un Word, fotos de referencia. De los PDF, Word, PPT y textos la IA lee el texto como ejemplo de tono y estructura (nunca como datos de la pieza). Las imágenes y los demás archivos quedan guardados con el plan y van en la última lámina de la PPT.</p>
+    <p class="ayuda">PPT, PDF, Word o fotos de guía. La IA lee el texto como ejemplo de tono. Todo va en la última lámina de la PPT.</p>
     ${refs.length ? `<ul class="refs-lista">${refs.map(r => `<li><span><b>${X.esc(r.nombre)}</b><span class="xs muted"> · ${TIPO_REF[r.tipo] || 'Archivo'} · ${r.kb.toLocaleString('es-CO')} KB${r.tipo === 'texto' ? (r.lee ? ` · la IA lee ${r.lee.toLocaleString('es-CO')} letras` : ' · sin texto que leer') : ''}</span></span>
       <span class="refs-bot"><a class="btn sm ghost" href="/api/plan/${P.id}/referencias/${r.id}">Descargar</a><button class="btn sm ghost" type="button" data-refq="${r.id}">Quitar</button></span></li>`).join('')}</ul>` : ''}
     <label class="btn sm ghost sube-doc ${lleno ? 'bloqueada' : ''}">Subir archivos<input type="file" id="refArchivos" multiple ${lleno ? 'disabled' : ''} accept=".pdf,.docx,.pptx,.xlsx,.txt,.md,.png,.jpg,.jpeg,.webp,.gif" hidden></label>
-    <span class="xs muted" style="margin-left:8px">${refs.length} de ${P.referencias_max} archivos · hasta 25 MB cada uno · PDF, Word, PPT, Excel, texto e imágenes</span></div>`;
+    <span class="xs muted" style="margin-left:8px">${refs.length} de ${P.referencias_max} · hasta 25 MB cada uno</span></div>`;
 }
 function estiloCampos() {
   const o = P.opciones, b = P.branding;
@@ -216,26 +216,26 @@ function estiloCampos() {
         <select id="eTono">${P.tonos.map(x => `<option value="${x.clave}" ${x.clave === o.tono ? 'selected' : ''}>${X.esc(x.nombre)}</option>`).join('')}</select>
         <p class="ayuda" id="eTonoDesc">${X.esc(tonoDe(o.tono).desc)}</p>
         <input type="text" id="eTonoTexto" maxlength="200" value="${X.esc(o.tono_texto || '')}" placeholder="Por ejemplo: cálido, con humor suave y sin tecnicismos" aria-label="Cuenta cómo quieres el tono" ${o.tono === 'otro' ? '' : 'class="hide"'}></div>
-      <div class="field" style="margin-bottom:0"><label>¿Te entregaron un documento de branding?</label>
-        <p class="ayuda">PDF, Word o texto. La IA lo lee y lo usa como guía de estilo. Es opcional.</p>
+      <div class="field" style="margin-bottom:0"><label>Documento de branding</label>
+        <p class="ayuda">PDF, Word o texto. La IA lo lee como guía.</p>
         ${b ? `<div class="adjunto"><span><b>${X.esc(b.nombre)}</b><span class="xs muted"> · la IA lee ${b.caracteres.toLocaleString('es-CO')} letras${b.recortado ? ' (el documento es más largo: usa solo el principio)' : ''}</span></span><button class="btn sm ghost" type="button" id="bQuitar">Quitar</button></div>`
           : '<label class="btn sm ghost sube-doc">Subir documento<input type="file" id="bArchivo" accept=".pdf,.docx,.txt,.md" hidden></label>'}</div>
     </div>
-    <div class="field" style="margin-bottom:0"><label for="eIns">Branding o más instrucciones para la IA</label>
-      <p class="ayuda">Lo que quieras que la IA tenga en cuenta: palabras de la marca, frases que sí o que no, cómo cerrar, a quién le hablan.</p>
-      <textarea id="eIns" rows="7" maxlength="3000" placeholder="Por ejemplo: Siempre decir «Tarjeta Cencosud». No usar la palabra «imperdible». Cerrar con «Jumbo, donde sí rinde». Sin emojis.">${X.esc(o.instrucciones || '')}</textarea>
+    <div class="field" style="margin-bottom:0"><label for="eIns">Instrucciones para la IA</label>
+      <p class="ayuda">Palabras que sí o que no, cómo cerrar, a quién le hablan.</p>
+      <textarea id="eIns" rows="4" maxlength="3000" placeholder="Ej.: Decir siempre «Tarjeta Cencosud». Sin emojis.">${X.esc(o.instrucciones || '')}</textarea>
       <div class="xs muted" id="eInsCont"></div></div>
   </div>
   ${referenciasCampos()}
   ${P.ia_activa ? '' : '<div class="aviso warn">Todavía no hay llave de OpenAI: los textos salen de ejemplo y no cambian con el tono ni con las instrucciones. Quien administra la guarda en <b>Jumbo, Configuración, IA para los copys</b>.</div>'}
-  <p class="xs muted" style="margin-top:8px">Se guarda solo. Se usa la próxima vez que se escriban propuestas.</p>`;
+  <p class="xs muted" style="margin-top:8px">Se guarda solo.</p>`;
 }
 function estiloDetalle() {
   const o = P.opciones, partes = [`Tono: ${tonoDe(o.tono).nombre}${o.tono === 'otro' && o.tono_texto ? ' (' + corto(o.tono_texto, 40) + ')' : ''}`];
   if ((o.instrucciones || '').trim()) partes.push('con instrucciones');
   if (P.branding) partes.push('con branding');
   return `<details class="panel resumen estilo-d" data-d="estilo" ${abierto.estilo ? 'open' : ''}><summary><h2>Opciones de copy, tono e instrucciones</h2><span class="xs muted">${X.esc(partes.join(' · '))}</span></summary>
-    <div class="resumen-cuerpo"><p class="sm muted" style="margin-bottom:14px">Cambia las opciones de copy, el tono o las instrucciones y pulsa «Volver a generar todo» para que se apliquen. Las propuestas que ya tienes no cambian solas.</p>${estiloCampos()}</div></details>`;
+    <div class="resumen-cuerpo"><p class="sm muted" style="margin-bottom:14px">Los cambios se aplican al pulsar «Volver a generar todo».</p>${estiloCampos()}</div></details>`;
 }
 async function guardarEstilo() {
   const sel = X.$('eTono');
@@ -473,6 +473,42 @@ function contar(raiz) {
 
 const ajustar = t => { if (t.offsetParent) { t.style.height = 'auto'; t.style.height = (t.scrollHeight + 2) + 'px'; } };
 
+// El boceto del mail se queda a la vista y se mueve a la parte que se está leyendo (portada, cada bloque, cierre).
+const _seguir = new Map();
+let _raf = 0;
+addEventListener('scroll', () => { if (_raf) return; _raf = requestAnimationFrame(() => { _raf = 0; _seguir.forEach(f => f()); }); }, { passive: true, capture: true });
+async function seguirMail(sec, z) {
+  const caja = sec.querySelector('.wf-bloque.mail'), img = caja && caja.querySelector('img'), btn = caja && caja.querySelector('.wf');
+  if (!caja) return;
+  let mapa;
+  try { mapa = await X.api(`/plan/${P.id}/piezas/${z.id}/wireframe-mapa?v=${z.version}`); } catch { return; }
+  const marca = document.createElement('span'); marca.className = 'wf-mark'; marca.hidden = true; btn.appendChild(marca);
+  const grupos = [...sec.querySelectorAll('.cf-g')].map(g => {
+    const m = g.querySelector('h4').textContent.match(/^Bloque (\d+)/);
+    return { el: g, rango: m ? mapa.bloques[+m[1] - 1] : /^Cierre/.test(g.querySelector('h4').textContent) ? mapa.cierre : mapa.portada, esBloque: !!m };
+  }).filter(g => g.rango);
+  let activo = null;
+  const mover = () => {
+    if (!sec.isConnected) return _seguir.delete(z.id);
+    if (!sec.open || !caja.offsetParent) return;
+    const linea = innerHeight * 0.4;
+    let mejor = null, d = Infinity;
+    for (const g of grupos) {
+      const r = g.el.getBoundingClientRect();
+      const dist = r.top <= linea && r.bottom >= linea ? 0 : Math.min(Math.abs(r.top - linea), Math.abs(r.bottom - linea));
+      if (dist < d) { d = dist; mejor = g; }
+    }
+    if (!mejor || mejor === activo) return;
+    activo = mejor;
+    const [a, b] = mejor.rango;
+    marca.hidden = !mejor.esBloque;
+    marca.style.top = (a * 100) + '%'; marca.style.height = ((b - a) * 100) + '%';
+    caja.scrollTo({ top: Math.max(0, a * img.clientHeight - 14), behavior: 'smooth' });
+  };
+  _seguir.set(z.id, mover);
+  mover();
+}
+
 function enlazarTarjeta(sec) {
   const z = P.piezas.find(p => p.id === +sec.dataset.z); if (!z) return;
   contar(sec);
@@ -553,6 +589,7 @@ function enlazarTarjeta(sec) {
   });
   const v = sec.querySelector('[data-ver]');
   if (v) v.onclick = () => verGrande(z);
+  if (z.tipo === 'mail' && z.copy) seguirMail(sec, z);
 }
 
 function reemplazar(id, nueva) {

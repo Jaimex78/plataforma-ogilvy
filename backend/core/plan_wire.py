@@ -627,9 +627,11 @@ def _producto_arriba(L: Lienzo, x, y, grupo: list[dict], copy: dict, n: int) -> 
     return int(cy - y + 12)
 
 
-def mail_png(copy: dict, dinamicas: list[list[dict]], titulo: str = "", diag: int = 0) -> bytes:
+def mail_png(copy: dict, dinamicas: list[list[dict]], titulo: str = "", diag: int = 0, mapa: dict | None = None) -> bytes:
     """El mail completo: portada, un bloque por dinámica, botón, beneficios y pie. Notas de armado a la izquierda.
-    diag: 0 clásica · 1 portada dividida y foto a la izquierda · 2 banda de titular y foto arriba."""
+    diag: 0 clásica · 1 portada dividida y foto a la izquierda · 2 banda de titular y foto arriba.
+    mapa: si se pasa un dict, se llena con dónde queda cada parte del mail (en unidades del lienzo): sirve para seguir el boceto
+    mientras se lee el copy y para recortar un bloque en la PPT."""
     diag = diag % 3
     ancho = MARG + GUT + MW + MARG
     est = 1000 + sum((520 if not g[0]["llamado"] else 420) + (200 if diag == 2 else 0) for g in dinamicas)
@@ -647,6 +649,8 @@ def mail_png(copy: dict, dinamicas: list[list[dict]], titulo: str = "", diag: in
     top_mail = y
     # portada
     y += _portada(L, mx, y, copy, diag) + 14
+    if mapa is not None:
+        mapa.update({"mx": mx, "mw": MW, "marg": MARG, "ancho": ancho, "portada": [top_mail, y - 14], "bloques": []})
     L.texto(MARG, top_mail + 4, "PORTADA", 11, 800, C["oscuro"])
     L.texto(MARG, top_mail + 20, "Foto de fondo + titular.\nEl sello de campaña va\nsobre la foto.", 11, 500, C["suave"], ancho=GUT - 16, inter=1.35)
     # bloques
@@ -679,9 +683,12 @@ def mail_png(copy: dict, dinamicas: list[list[dict]], titulo: str = "", diag: in
             L.rect(MARG, yy, GUT - 16, alto_n + 28, fill=C["blanco"], line=C["linea"], r=6)
             L.etiqueta(MARG + 8, yy + 7, "NOTA PARA DISEÑO", px=8, peso=800)
             L.texto(MARG + 8, yy + 25, nota, 11, 600, C["oscuro"], ancho=GUT - 32, inter=1.3)
+        if mapa is not None:
+            mapa["bloques"].append([y0, y0 + alto + 14])
         y += alto + 16
     # botón
     y += 6
+    y_boton = y
     L.rect(mx + 150, y, 300, 46, fill=C["oscuro"], r=23)
     L.texto(mx + 150, y + 14, copy.get("cta", "¡Visítanos!"), 17, 800, C["blanco"], ancho=300, align="center")
     L.texto(MARG, y + 4, "BOTÓN", 11, 800, C["oscuro"])
@@ -710,6 +717,8 @@ def mail_png(copy: dict, dinamicas: list[list[dict]], titulo: str = "", diag: in
     L.texto(MARG, y + 20, "Redes y legales: texto\nfijo del cliente.", 11, 500, C["suave"], ancho=GUT - 16, inter=1.35)
     L.texto(ancho - MARG - 260, 20, f"Diagramación {chr(65 + diag)} · {nombre_diagramacion('mail', diag)[0]}", 11, 700, C["suave"], ancho=260, align="right")
     y += 190 + 28
+    if mapa is not None:
+        mapa.update({"alto": min(y, L.h), "cierre": [y_boton, min(y, L.h)], "escala": S})
     return L.png(recorte_alto=y)
 
 
