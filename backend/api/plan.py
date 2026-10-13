@@ -32,6 +32,8 @@ class Opciones(BaseModel):
     tono: str | None = None
     tono_texto: str | None = None
     instrucciones: str | None = None
+    n_copys: dict[str, int] | None = None
+    campana: str | None = None
 
 
 class Edicion(BaseModel):
@@ -83,11 +85,13 @@ def tipo_hoja(pid: int, d: TipoHoja, u: dict = Depends(PLAN)):
 @router.put("/api/plan/{pid}/opciones", dependencies=CSRF)
 def opciones(pid: int, d: Opciones, u: dict = Depends(PLAN)):
     try:
-        S.cambiar_opciones(pid, d.duracion_spot, d.duracion_cuna, d.tono, d.tono_texto, d.instrucciones)
+        S.cambiar_opciones(pid, d.duracion_spot, d.duracion_cuna, d.tono, d.tono_texto, d.instrucciones, d.n_copys, d.campana)
     except S.ErrorPlan as e:
         _err(e)
     if d.tono is not None or d.instrucciones is not None:
         seg.auditar(u, "plan_estilo", str(pid), f"tono {d.tono or '-'} · {len(d.instrucciones or '')} letras de instrucciones")
+    if d.n_copys is not None:
+        seg.auditar(u, "plan_opciones_copy", str(pid), " · ".join(f"{k} {v}" for k, v in d.n_copys.items())[:120])
     return {"ok": True}
 
 
@@ -147,6 +151,49 @@ def regenerar(pid: int, zid: int, d: Regenerar | None = None, u: dict = Depends(
     except S.ErrorPlan as e:
         _err(e)
     seg.auditar(u, "plan_regenerar", f"{pid}/{zid}", (d.indicacion if d else "")[:200])
+    return r
+
+
+class Opcion(BaseModel):
+    slot: int
+
+
+class AjusteCampo(BaseModel):
+    campo: str
+    indicacion: str
+
+
+class Diagramacion(BaseModel):
+    diag: int | None = None      # sin número = la siguiente
+
+
+@router.post("/api/plan/{pid}/piezas/{zid}/opcion", dependencies=CSRF)
+def elegir_opcion(pid: int, zid: int, d: Opcion, u: dict = Depends(PLAN)):
+    try:
+        r = S.elegir_opcion(pid, zid, d.slot)
+    except S.ErrorPlan as e:
+        _err(e)
+    seg.auditar(u, "plan_opcion", f"{pid}/{zid}", str(d.slot + 1))
+    return r
+
+
+@router.post("/api/plan/{pid}/piezas/{zid}/ajustar", dependencies=CSRF)
+def ajustar(pid: int, zid: int, d: AjusteCampo, u: dict = Depends(PLAN)):
+    try:
+        r = S.ajustar_campo(pid, zid, d.campo, d.indicacion)
+    except S.ErrorPlan as e:
+        _err(e)
+    seg.auditar(u, "plan_ajustar", f"{pid}/{zid}", f"{d.campo}: {d.indicacion}"[:200])
+    return r
+
+
+@router.post("/api/plan/{pid}/piezas/{zid}/diagramacion", dependencies=CSRF)
+def diagramacion(pid: int, zid: int, d: Diagramacion | None = None, u: dict = Depends(PLAN)):
+    try:
+        r = S.cambiar_diagramacion(pid, zid, d.diag if d else None)
+    except S.ErrorPlan as e:
+        _err(e)
+    seg.auditar(u, "plan_diagramacion", f"{pid}/{zid}", str(r.get("diag")))
     return r
 
 
@@ -244,6 +291,19 @@ def ia_probar(u: dict = Depends(ADMIN)):
         return IA.probar_conexion()
     except IA.ErrorIA as e:
         raise HTTPException(502, str(e))
+
+
+# ---------------------------------------------------------------- lo que el plan ha aprendido (solo administración)
+@router.get("/api/plan-aprendizaje")
+def aprendizaje(u: dict = Depends(ADMIN)):
+    return S.resumen_aprendizaje()
+
+
+@router.delete("/api/plan-aprendizaje", dependencies=CSRF)
+def aprendizaje_olvidar(u: dict = Depends(ADMIN)):
+    S.olvidar_aprendizaje()
+    seg.auditar(u, "configuracion", "", "plan: se borró lo aprendido")
+    return S.resumen_aprendizaje()
 
 
 # ---------------------------------------------------------------- backup de los Excel del plan (solo administración)

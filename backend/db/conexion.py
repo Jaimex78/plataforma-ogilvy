@@ -94,7 +94,7 @@ def _migrar_usuario(c):
 
 def iniciar():
     from .. import clientes   # aquí y no arriba: clientes usa esta misma conexión
-    from ..core import plan_servicio
+    from ..core import plan_aprendizaje, plan_servicio
     with db() as c:
         c.executescript(ESQUEMA)
         _migrar_usuario(c)
@@ -107,6 +107,10 @@ def iniciar():
         c.executescript(plan_servicio.ESQUEMA)
         _columna(c, "plan", "archivado_en", "REAL")
         _columna(c, "plan_pieza", "versiones", "TEXT NOT NULL DEFAULT '[]'")
+        _columna(c, "plan_pieza", "alternativas", "TEXT NOT NULL DEFAULT '[]'")   # las N opciones de copy de la pieza; `copy` es la elegida
+        _columna(c, "plan_pieza", "slot", "INTEGER NOT NULL DEFAULT 0")
+        _columna(c, "plan_pieza", "diag", "INTEGER")                              # NULL = la disposición que sugiere el plan
+        c.executescript(plan_aprendizaje.ESQUEMA)
         plan_servicio.al_arrancar(c)
         clientes.sembrar(c)
         # migraciones para bases creadas con versiones anteriores

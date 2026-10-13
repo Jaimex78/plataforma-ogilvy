@@ -13,6 +13,7 @@ const ICONOS = {
   columnas: '<path d="M4 4h4v16H4zM10 4h4v16h-4zM16 4h4v16h-4z"/>',
   retencion: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/><path d="M10 11v6M14 11v6"/>',
   ia: '<path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/><path d="M19 15l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8z"/>',
+  aprendizaje: '<path d="M12 3a6 6 0 00-3.5 10.9V17h7v-3.1A6 6 0 0012 3z"/><path d="M9.5 20.5h5"/>',
   backup: '<path d="M3 8l9-5 9 5v1H3z"/><path d="M5 9v10h14V9"/><path d="M9 13h6"/>',
 };
 
@@ -116,6 +117,7 @@ async function secRetencion() {
 
 // Los dos apartados de Jumbo viven en plan.js (junto al módulo al que pertenecen).
 const secIA = async () => ({ html: '<div id="cfgIA"></div>', bind: raiz => import('./plan.js' + V).then(m => m.panelIA(X, raiz.querySelector('#cfgIA'))) });
+const secAprendizaje = async () => ({ html: '<div id="cfgAp"></div>', bind: raiz => import('./plan.js' + V).then(m => m.panelAprendizaje(X, raiz.querySelector('#cfgAp'))) });
 const secBackupPlan = async () => ({ html: '<div id="cfgBk"></div>', bind: raiz => import('./plan.js' + V).then(m => m.panelBackup(X, raiz.querySelector('#cfgBk'))) });
 
 // ---------------------------------------------------------------- registro: qué apartados tiene cada configuración
@@ -138,6 +140,8 @@ const DE_CLIENTE = {
   jumbo: [
     { id: 'ia', titulo: 'IA para los copys', desc: 'Llave de OpenAI, modelo y guía de voz de Jumbo.', icono: 'ia', render: secIA,
       estado: async () => { const d = await X.api('/ia'); return d.configurada ? ['ok', 'Llave guardada'] : ['rev', 'Sin llave: copys de muestra']; } },
+    { id: 'aprendizaje', titulo: 'Lo que ha aprendido el plan', desc: 'Diagramaciones y copys que el cliente ha dejado; se puede borrar.', icono: 'aprendizaje', render: secAprendizaje,
+      estado: async () => { const d = await X.api('/plan-aprendizaje'); const n = d.diagramaciones.length + Object.values(d.copys_aprobados).reduce((a, b) => a + b, 0); return ['', n ? 'Aprendiendo' : 'Sin datos todavía']; } },
     { id: 'backup', titulo: 'Backup de los Excel del plan', desc: 'A los cuántos días pasan a la carpeta de backup, sin borrarse.', icono: 'backup', render: secBackupPlan,
       estado: async () => { const d = await X.api('/plan-backup'); return ['', d.dias ? `A los ${d.dias} días` : 'Apagado']; } },
   ],

@@ -568,3 +568,34 @@ details.mas>summary{list-style:none;cursor:pointer}details.mas>summary::-webkit-
 .enlace-caja .btn{white-space:nowrap}
 .enlace-msg{margin-bottom:14px}.enlace-msg textarea{margin-top:8px;font-size:13px;resize:vertical}
 .estilo-d>summary{flex-wrap:wrap}.estilo-d>summary h2{min-width:max-content}
+
+/* ---- opciones de copy, ajuste por texto y diagramaciones del plan de Jumbo */
+.est-copys{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:22px;align-items:start;max-width:980px;margin-bottom:6px}
+.est-copys .field{margin-bottom:16px}
+.ncop{display:grid;grid-template-columns:repeat(auto-fit,minmax(92px,1fr));gap:10px;margin-top:8px}
+.ncop-i{display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight:700}
+.ncop-i select{width:100%}
+.cf-et{display:flex;justify-content:space-between;align-items:flex-end;gap:8px}
+.cf-et label{flex:1;min-width:0}
+.aj-btn{display:inline-flex;align-items:center;gap:5px;border:1px solid var(--g150);background:#fff;color:var(--primario-ink);border-radius:99px;padding:3px 10px 3px 8px;font-size:11.5px;font-weight:700;cursor:pointer;white-space:nowrap;margin-top:8px;transition:all var(--dur) var(--ease)}
+.aj-btn svg{width:12px;height:12px;fill:currentColor;stroke:none}
+.aj-btn:hover,.aj-btn[aria-expanded='true']{border-color:var(--primario);background:var(--primario-bg)}
+.aj-form{margin-top:8px;padding:10px 12px;border:1px solid var(--g150);border-radius:12px;background:#fff}
+.aj-form.hide{display:none}
+.aj-form textarea{min-height:56px;resize:vertical;line-height:1.45;overflow:auto}
+.aj-form .acciones{margin-top:8px}
+.aj-form p{margin-top:6px}
+.opciones{margin:14px 0 4px}
+.op-fila{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:8px;margin-top:6px}
+.op{display:flex;flex-direction:column;gap:3px;text-align:left;border:1px solid var(--g150);background:#fff;border-radius:12px;padding:10px 12px;cursor:pointer;font:inherit;color:var(--ink);transition:all var(--dur) var(--ease)}
+.op b{font-size:12px}
+.op span{font-size:12px;color:var(--g700);line-height:1.4}
+.op:hover{border-color:var(--primario)}
+.op.on{border-color:var(--primario);background:var(--primario-bg);box-shadow:inset 0 0 0 1px var(--primario)}
+.diag{margin-top:10px}
+.diag .btn{margin-top:4px}
+.chip.on{border-color:var(--primario);background:var(--primario-bg);color:var(--primario-ink)}
+.chip:disabled{opacity:.55;cursor:wait}
+details.otra-d>summary{cursor:pointer;font-weight:700;font-size:14px}
+details.otra-d[open]>summary{margin-bottom:6px}
+.diag-desc{margin:6px 0 8px}

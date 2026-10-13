@@ -14,7 +14,7 @@ from pathlib import Path
 
 from .. import config
 from ..db.conexion import db
-from . import plan_branding as B, plan_excel as X, plan_export as XE, plan_ia as IA, plan_wire as W, plan_word as WD
+from . import plan_aprendizaje as AP, plan_branding as B, plan_excel as X, plan_export as XE, plan_ia as IA, plan_wire as W, plan_word as WD
 
 ESQUEMA = """
 CREATE TABLE IF NOT EXISTS plan(
@@ -29,7 +29,10 @@ CREATE TABLE IF NOT EXISTS plan_pieza(
   actualizado REAL, versiones TEXT NOT NULL DEFAULT '[]');
 CREATE INDEX IF NOT EXISTS ix_plan_pieza ON plan_pieza(plan_id, orden);
 """
-OPCIONES_DEFECTO = {"duracion_spot": 10, "duracion_cuna": 20, "tono": "defecto", "tono_texto": "", "instrucciones": ""}
+TIPOS_COPY = ("spot", "cuna", "digital", "mail")
+MAX_COPYS = 5          # opciones de copy que se pueden pedir por categoría
+OPCIONES_DEFECTO = {"duracion_spot": 10, "duracion_cuna": 20, "tono": "defecto", "tono_texto": "", "instrucciones": "",
+                    "n_copys": {t: 1 for t in TIPOS_COPY}, "campana": ""}
 LIMITE_MB = 15
 LIMITE_DESCOMPRIMIDO_MB = 200
 MAX_VERSIONES = 8      # versiones anteriores que se guardan por pieza
@@ -97,30 +100,69 @@ def _archivar(r, versiones: list) -> list:
     return versiones[:MAX_VERSIONES]
 
 
-def pieza_json(r) -> dict:
+def _n_copys(opciones: dict, tipo: str) -> int:
+    n = (opciones.get("n_copys") or {}).get(tipo, 1)
+    return n if isinstance(n, int) and 1 <= n <= MAX_COPYS else 1
+
+
+def _alternativas(r) -> list[dict]:
+    """Las opciones de copy de la pieza. Una pieza de antes de las opciones tiene su copy y nada más: ese copy es su única opción."""
+    alts = json.loads(r["alternativas"] or "[]")
+    if not alts and r["copy"]:
+        alts = [{"copy": json.loads(r["copy"]), "origen": r["origen"], "avisos": json.loads(r["avisos"] or "[]")}]
+    return alts
+
+
+def _defectos(c, pid: int) -> dict:
+    """La disposición con la que arranca cada tipo de pieza en este plan (lo aprendido, o una que cambia según la campaña)."""
+    p = _plan_row(c, pid)
+    campana = {**OPCIONES_DEFECTO, **_meta(p).get("opciones", {})}["campana"]
+    return {t: AP.diag_defecto(c, t, campana, p["nombre"]) for t in ("digital", "mail")}
+
+
+def _diag_de(r, defectos: dict) -> int:
+    n = W.n_diagramaciones(r["tipo"])
+    d = r["diag"] if r["diag"] is not None else defectos.get(r["tipo"], 0)
+    return d % n if n else 0
+
+
+def pieza_json(r, defectos: dict | None = None) -> dict:
     din = json.loads(r["filas"])
     tipo = r["tipo"]
     n_bl = len(din) if tipo == "mail" else 0
     copy = json.loads(r["copy"]) if r["copy"] else None
-    return {"id": r["id"], "orden": r["orden"], "hoja": r["hoja"], "tipo": tipo, "tipo_nombre": X.TIPOS.get(tipo, tipo),
-            "con_copy": tipo in X.CON_COPY, "titulo": _titulo(din, tipo, r["hoja"]), "estado": r["estado"], "mensaje": r["mensaje"],
-            "origen": r["origen"], "avisos": json.loads(r["avisos"] or "[]"), "copy": copy,
-            "campos": IA.campos_de(tipo, n_bl), "wireframe": tipo in ("digital", "mail"), "version": int((r["actualizado"] or 0) * 1000),
-            "versiones": [{"n": v["n"], "origen": v["origen"], "ts": v["ts"], "resumen": _resumen_copy(tipo, v["copy"])} for v in json.loads(r["versiones"] or "[]")],
-            "dinamicas": [_resumen_dinamica(g) for g in din]}
+    alts = _alternativas(r)
+    out = {"id": r["id"], "orden": r["orden"], "hoja": r["hoja"], "tipo": tipo, "tipo_nombre": X.TIPOS.get(tipo, tipo),
+           "con_copy": tipo in X.CON_COPY, "titulo": _titulo(din, tipo, r["hoja"]), "estado": r["estado"], "mensaje": r["mensaje"],
+           "origen": r["origen"], "avisos": json.loads(r["avisos"] or "[]"), "copy": copy,
+           "campos": IA.campos_de(tipo, n_bl), "wireframe": tipo in ("digital", "mail"), "version": int((r["actualizado"] or 0) * 1000),
+           "slot": min(r["slot"] or 0, max(len(alts) - 1, 0)),
+           "alternativas": [{"slot": i, "origen": a["origen"], "resumen": _resumen_copy(tipo, a["copy"])} for i, a in enumerate(alts)] if len(alts) > 1 else [],
+           "versiones": [{"n": v["n"], "origen": v["origen"], "ts": v["ts"], "resumen": _resumen_copy(tipo, v["copy"])} for v in json.loads(r["versiones"] or "[]")],
+           "dinamicas": [_resumen_dinamica(g) for g in din]}
+    if tipo in ("digital", "mail") and defectos is not None:
+        n = W.n_diagramaciones(tipo)
+        out.update({"diag": _diag_de(r, defectos), "diag_elegida": r["diag"] is not None,
+                    "diagramaciones": [{"nombre": W.nombre_diagramacion(tipo, i)[0], "desc": W.nombre_diagramacion(tipo, i)[1]} for i in range(n)]})
+    return out
+
+
+def _pieza(c, pid: int, zid: int) -> dict:
+    return pieza_json(c.execute("SELECT * FROM plan_pieza WHERE id=?", (zid,)).fetchone(), _defectos(c, pid))
 
 
 def detalle(pid: int) -> dict:
     with db() as c:
         p = _plan_row(c, pid)
-        piezas = [pieza_json(r) for r in c.execute("SELECT * FROM plan_pieza WHERE plan_id=? ORDER BY orden", (pid,))]
+        defectos = _defectos(c, pid)
+        piezas = [pieza_json(r, defectos) for r in c.execute("SELECT * FROM plan_pieza WHERE plan_id=? ORDER BY orden", (pid,))]
     m = _meta(p)
     return {"id": p["id"], "nombre": p["nombre"], "autor": p["autor"], "creado_en": p["creado_en"], "estado": p["estado"],
             "progreso": p["progreso"], "mensaje": p["mensaje"], "archivo_export": bool(p["archivo_export"]), "exportado_en": p["exportado_en"],
             "archivado_en": p["archivado_en"],
             "hojas": m.get("hojas", []), "descartadas": len(m.get("descartadas", [])), "descartadas_detalle": m.get("descartadas", [])[:60],
             "avisos": m.get("avisos", []), "ignoradas": m.get("ignoradas", []), "opciones": {**OPCIONES_DEFECTO, **m.get("opciones", {})},
-            "tonos": IA.tonos(), "branding": _branding_publico(m), "ia_activa": bool(IA.clave()),
+            "tonos": IA.tonos(), "max_copys": MAX_COPYS, "branding": _branding_publico(m), "ia_activa": bool(IA.clave()),
             "tipos": X.TIPOS, "piezas": piezas}
 
 
@@ -207,7 +249,8 @@ def cambiar_tipo(pid: int, hoja: str, tipo: str):
         _guardar_piezas(c, pid, piezas)
 
 
-def cambiar_opciones(pid: int, spot: int, cuna: int, tono: str | None = None, tono_texto: str | None = None, instrucciones: str | None = None):
+def cambiar_opciones(pid: int, spot: int, cuna: int, tono: str | None = None, tono_texto: str | None = None, instrucciones: str | None = None,
+                     n_copys: dict | None = None, campana: str | None = None):
     for v, lo, hi, n in ((spot, 5, 60, "del spot"), (cuna, 5, 90, "de la cuña")):
         if not isinstance(v, int) or not lo <= v <= hi:
             raise ErrorPlan(f"La duración {n} debe estar entre {lo} y {hi} segundos.")
@@ -224,6 +267,20 @@ def cambiar_opciones(pid: int, spot: int, cuna: int, tono: str | None = None, to
         nuevas["instrucciones"] = instrucciones.replace("\r", "").strip()
         if len(nuevas["instrucciones"]) > IA.LIMITE_INSTRUCCIONES:
             raise ErrorPlan(f"Las instrucciones pasan de {IA.LIMITE_INSTRUCCIONES} letras. Déjalas más cortas o sube el documento de branding.")
+    if n_copys is not None:
+        if not isinstance(n_copys, dict):
+            raise ErrorPlan("Las opciones de copy por categoría no llegaron bien.")
+        previo = {}
+        for t in TIPOS_COPY:
+            v = n_copys.get(t, 1)
+            if not isinstance(v, int) or isinstance(v, bool) or not 1 <= v <= MAX_COPYS:
+                raise ErrorPlan(f"Las opciones de copy de {X.TIPOS.get(t, t).lower()} deben ser de 1 a {MAX_COPYS}.")
+            previo[t] = v
+        nuevas["n_copys"] = previo
+    if campana is not None:
+        nuevas["campana"] = re.sub(r"\s+", " ", campana).strip()
+        if len(nuevas["campana"]) > 80:
+            raise ErrorPlan("Cuenta de qué campaña es en menos de 80 letras.")
     with db() as c:
         p = _plan_row(c, pid)
         m = _meta(p)
@@ -267,26 +324,46 @@ def _opciones(c, pid: int) -> dict:
     return {**OPCIONES_DEFECTO, **m.get("opciones", {}), "branding": (m.get("branding") or {}).get("texto", "")}
 
 
-def _redactar(pid: int, zid: int, indicacion: str = ""):
-    """Redacta una pieza y guarda el resultado. Deja el error en la pieza si falla."""
+def _redactar(pid: int, zid: int, indicacion: str = "", todas: bool = False):
+    """Redacta una pieza y guarda el resultado. Con `todas` escribe las N opciones que pidió el plan (la primera queda elegida);
+    si no, vuelve a escribir solo la opción elegida (con `indicacion`, a partir de ella). Deja el error en la pieza si falla."""
     with db() as c:
         r = c.execute("SELECT * FROM plan_pieza WHERE id=? AND plan_id=?", (zid, pid)).fetchone()
         if not r:
             raise ErrorPlan("No encuentro esa pieza.", 404)
         opciones = _opciones(c, pid)
+        ejemplos = AP.ejemplos(c, r["tipo"], pid)
     din = json.loads(r["filas"])
-    actual = json.loads(r["copy"]) if (indicacion.strip() and r["copy"]) else None
+    alts = _alternativas(r)
+    slot = min(r["slot"] or 0, max(len(alts) - 1, 0))
+    nuevas: list[dict] = []
     try:
-        copy, origen = IA.generar(r["tipo"], din, opciones, indicacion, actual)
-        avisos = IA.validar(r["tipo"], copy, din, opciones, indicacion)
+        if todas:
+            for _ in range(_n_copys(opciones, r["tipo"])):
+                copy, origen = IA.generar(r["tipo"], din, opciones, ejemplos=ejemplos, previas=[x["copy"] for x in nuevas] or None)
+                nuevas.append({"copy": copy, "origen": origen, "avisos": IA.validar(r["tipo"], copy, din, opciones)})
+                if origen == "muestra":
+                    break      # sin llave todas saldrían iguales: una sola, y el plan lo dice
+        else:
+            actual = json.loads(r["copy"]) if (indicacion.strip() and r["copy"]) else None
+            otras = [x["copy"] for i, x in enumerate(alts) if i != slot]
+            copy, origen = IA.generar(r["tipo"], din, opciones, indicacion, actual, otras or None, ejemplos)
+            nuevas.append({"copy": copy, "origen": origen, "avisos": IA.validar(r["tipo"], copy, din, opciones, indicacion)})
         estado, msg = "listo", ""
     except IA.ErrorIA as e:
-        copy, origen, avisos, estado, msg = None, None, [], "error", str(e)
+        estado, msg = "error", str(e)
     with db() as c:
         if estado == "listo":
             versiones = _archivar(r, json.loads(r["versiones"] or "[]"))   # lo que había queda como versión anterior
-            c.execute("UPDATE plan_pieza SET copy=?, origen=?, avisos=?, versiones=?, estado='listo', mensaje='', actualizado=? WHERE id=?",
-                      (json.dumps(copy, ensure_ascii=False), origen, json.dumps(avisos, ensure_ascii=False), json.dumps(versiones, ensure_ascii=False), time.time(), zid))
+            if todas:
+                lista, slot = nuevas, 0
+            else:
+                lista = alts[:] or [None]
+                lista[slot] = nuevas[0]
+            el = lista[slot]
+            c.execute("UPDATE plan_pieza SET copy=?, origen=?, avisos=?, alternativas=?, slot=?, versiones=?, estado='listo', mensaje='', actualizado=? WHERE id=?",
+                      (json.dumps(el["copy"], ensure_ascii=False), el["origen"], json.dumps(el["avisos"], ensure_ascii=False),
+                       json.dumps(lista, ensure_ascii=False), slot, json.dumps(versiones, ensure_ascii=False), time.time(), zid))
         elif not r["copy"]:   # si ya había un copy, un intento fallido no lo esconde: solo se avisa
             c.execute("UPDATE plan_pieza SET estado='error', mensaje=?, actualizado=? WHERE id=?", (msg, time.time(), zid))
     if estado == "error":
@@ -294,6 +371,7 @@ def _redactar(pid: int, zid: int, indicacion: str = ""):
 
 
 def regenerar(pid: int, zid: int, indicacion: str = "") -> dict:
+    """Otra versión de la opción elegida (sola, o a partir de lo que pide la persona). Las otras opciones de la pieza no se tocan."""
     indicacion = (indicacion or "").strip()
     if len(indicacion) > IA.LIMITE_INDICACION:
         raise ErrorPlan(f"Lo que quieres cambiar pasa de {IA.LIMITE_INDICACION} letras. Resúmelo un poco.")
@@ -305,7 +383,82 @@ def regenerar(pid: int, zid: int, indicacion: str = "") -> dict:
         raise ErrorPlan(str(e), 502)
     with db() as c:
         c.execute("UPDATE plan SET estado='listo', mensaje='' WHERE id=? AND estado IN ('limpio','error')", (pid,))
-        return pieza_json(c.execute("SELECT * FROM plan_pieza WHERE id=?", (zid,)).fetchone())
+        return _pieza(c, pid, zid)
+
+
+def _pieza_para_editar(c, pid: int, zid: int):
+    _plan_row(c, pid)
+    r = c.execute("SELECT * FROM plan_pieza WHERE id=? AND plan_id=?", (zid, pid)).fetchone()
+    if not r:
+        raise ErrorPlan("No encuentro esa pieza.", 404)
+    return r
+
+
+def _poner_en_slot(c, r, copy: dict, origen: str, avisos: list, versiones: list | None = None):
+    """Guarda `copy` como la opción elegida de la pieza y deja `alternativas` al día: lo que se ve y lo que se descarga es siempre lo último."""
+    alts = _alternativas(r) or [None]
+    slot = min(r["slot"] or 0, len(alts) - 1)
+    alts[slot] = {"copy": copy, "origen": origen, "avisos": avisos}
+    c.execute("UPDATE plan_pieza SET copy=?, origen=?, avisos=?, alternativas=?, slot=?, versiones=?, estado='listo', mensaje='', actualizado=? WHERE id=?",
+              (json.dumps(copy, ensure_ascii=False), origen, json.dumps(avisos, ensure_ascii=False), json.dumps(alts, ensure_ascii=False), slot,
+               r["versiones"] if versiones is None else json.dumps(versiones, ensure_ascii=False), time.time(), r["id"]))
+
+
+def elegir_opcion(pid: int, zid: int, slot: int) -> dict:
+    with db() as c:
+        r = _pieza_para_editar(c, pid, zid)
+        alts = _alternativas(r)
+        if not isinstance(slot, int) or not 0 <= slot < len(alts):
+            raise ErrorPlan("Esa opción no existe.", 404)
+        el = alts[slot]
+        c.execute("UPDATE plan_pieza SET copy=?, origen=?, avisos=?, slot=?, actualizado=? WHERE id=?",
+                  (json.dumps(el["copy"], ensure_ascii=False), el["origen"], json.dumps(el["avisos"], ensure_ascii=False), slot, time.time(), zid))
+        return _pieza(c, pid, zid)
+
+
+def ajustar_campo(pid: int, zid: int, campo: str, indicacion: str) -> dict:
+    """Reescribe con IA un solo campo del copy elegido. Lo anterior queda en las versiones."""
+    indicacion = (indicacion or "").strip()
+    if not indicacion:
+        raise ErrorPlan("Cuéntale a la IA qué quieres cambiar en este texto.")
+    if len(indicacion) > IA.LIMITE_INDICACION:
+        raise ErrorPlan(f"Lo que quieres cambiar pasa de {IA.LIMITE_INDICACION} letras. Resúmelo un poco.")
+    with db() as c:
+        r = _pieza_para_editar(c, pid, zid)
+        if r["tipo"] not in X.CON_COPY or not r["copy"]:
+            raise ErrorPlan("Esta pieza todavía no tiene un texto que ajustar.")
+        opciones = _opciones(c, pid)
+        ejemplos = AP.ejemplos(c, r["tipo"], pid)
+    din = json.loads(r["filas"])
+    copy = json.loads(r["copy"])
+    try:
+        nuevo = IA.ajustar_campo(r["tipo"], din, opciones, copy, campo, indicacion, ejemplos)
+    except IA.ErrorIA as e:
+        raise ErrorPlan(str(e), 502)
+    copy[campo] = nuevo
+    avisos = IA.validar(r["tipo"], copy, din, opciones, indicacion)
+    with db() as c:
+        r = _pieza_para_editar(c, pid, zid)   # por si cambió mientras la IA escribía
+        versiones = _archivar(r, json.loads(r["versiones"] or "[]"))
+        actual = json.loads(r["copy"]) if r["copy"] else {}
+        actual[campo] = nuevo
+        _poner_en_slot(c, r, actual, "ia", avisos, versiones)
+        return _pieza(c, pid, zid)
+
+
+def cambiar_diagramacion(pid: int, zid: int, diag: int | None = None) -> dict:
+    """Otra propuesta de rediagramación para el wireframe. Sin `diag` pasa a la siguiente."""
+    with db() as c:
+        r = _pieza_para_editar(c, pid, zid)
+        if r["tipo"] not in ("digital", "mail"):
+            raise ErrorPlan("Solo las piezas digitales y los mails tienen diagramación.")
+        n = W.n_diagramaciones(r["tipo"])
+        if diag is None:
+            diag = (_diag_de(r, _defectos(c, pid)) + 1) % n
+        if not isinstance(diag, int) or isinstance(diag, bool) or not 0 <= diag < n:
+            raise ErrorPlan("Esa diagramación no existe.", 404)
+        c.execute("UPDATE plan_pieza SET diag=?, actualizado=? WHERE id=?", (diag, time.time(), zid))
+        return _pieza(c, pid, zid)
 
 
 def _correr(pid: int, incluir_editadas: bool):
@@ -319,7 +472,7 @@ def _correr(pid: int, incluir_editadas: bool):
         def una(zid):
             nonlocal hechas
             try:
-                _redactar(pid, zid)
+                _redactar(pid, zid, todas=True)
             except IA.ErrorIA as e:
                 with lock:
                     fallos.append(str(e))
@@ -389,10 +542,9 @@ def guardar_copy(pid: int, zid: int, nuevo: dict) -> dict:
         opciones = _opciones(c, pid)
         avisos = IA.validar(r["tipo"], actual, din, opciones)
         if cambio:
-            c.execute("UPDATE plan_pieza SET copy=?, origen='editado', avisos=?, estado='listo', mensaje='', actualizado=? WHERE id=?",
-                      (json.dumps(actual, ensure_ascii=False), json.dumps(avisos, ensure_ascii=False), time.time(), zid))
+            _poner_en_slot(c, r, actual, "editado", avisos)
             c.execute("UPDATE plan SET estado='listo' WHERE id=? AND estado='limpio'", (pid,))
-        return pieza_json(c.execute("SELECT * FROM plan_pieza WHERE id=?", (zid,)).fetchone())
+        return _pieza(c, pid, zid)
 
 
 def restaurar(pid: int, zid: int, n: int) -> dict:
@@ -409,9 +561,8 @@ def restaurar(pid: int, zid: int, n: int) -> dict:
         resto = _archivar(r, [x for x in versiones if x["n"] != n])
         din = json.loads(r["filas"])
         avisos = IA.validar(r["tipo"], v["copy"], din, _opciones(c, pid))
-        c.execute("UPDATE plan_pieza SET copy=?, origen=?, avisos=?, versiones=?, estado='listo', mensaje='', actualizado=? WHERE id=?",
-                  (json.dumps(v["copy"], ensure_ascii=False), v["origen"], json.dumps(avisos, ensure_ascii=False), json.dumps(resto, ensure_ascii=False), time.time(), zid))
-        return pieza_json(c.execute("SELECT * FROM plan_pieza WHERE id=?", (zid,)).fetchone())
+        _poner_en_slot(c, r, v["copy"], v["origen"], avisos, resto)
+        return _pieza(c, pid, zid)
 
 
 # ---------------------------------------------------------------------------- wireframe y Excel
@@ -419,40 +570,68 @@ def wireframe(pid: int, zid: int) -> bytes:
     with db() as c:
         _plan_row(c, pid)
         r = c.execute("SELECT * FROM plan_pieza WHERE id=? AND plan_id=?", (zid, pid)).fetchone()
+        defectos = _defectos(c, pid)
     if not r or r["tipo"] not in ("digital", "mail"):
         raise ErrorPlan("Esta pieza no tiene wireframe.", 404)
     din = json.loads(r["filas"])
     copy = json.loads(r["copy"]) if r["copy"] else IA.vacio(r["tipo"], len(din) if r["tipo"] == "mail" else 0)
+    diag = _diag_de(r, defectos)
     if r["tipo"] == "digital":
-        return W.digital_png(copy, din[0], _titulo(din, "digital", r["hoja"]))
-    return W.mail_png(copy, din, f"Mail · {r['hoja']}")
+        return W.digital_png(copy, din[0], _titulo(din, "digital", r["hoja"]), diag)
+    return W.mail_png(copy, din, f"Mail · {r['hoja']}", diag)
 
 
 def exportar(pid: int) -> Path:
+    """Arma el Excel con el copy elegido de cada pieza tal como está ahora (incluidas las ediciones y los ajustes con IA)."""
     with db() as c:
         p = _plan_row(c, pid)
         filas = c.execute("SELECT * FROM plan_pieza WHERE plan_id=? ORDER BY orden", (pid,)).fetchall()
+        defectos = _defectos(c, pid)
     if not any(r["copy"] for r in filas if r["tipo"] in X.CON_COPY) and any(r["tipo"] in X.CON_COPY for r in filas):
         raise ErrorPlan("Primero genera las propuestas de copy.")
-    piezas = [{"hoja": r["hoja"], "tipo": r["tipo"], "dinamicas": json.loads(r["filas"]), "copy": json.loads(r["copy"]) if r["copy"] else None,
-               "origen": r["origen"], "avisos": json.loads(r["avisos"] or "[]")} for r in filas]
+    piezas = [{"id": r["id"], "hoja": r["hoja"], "tipo": r["tipo"], "dinamicas": json.loads(r["filas"]), "copy": json.loads(r["copy"]) if r["copy"] else None,
+               "origen": r["origen"], "avisos": json.loads(r["avisos"] or "[]"), "slot": min(r["slot"] or 0, max(len(_alternativas(r)) - 1, 0)),
+               "alternativas": _alternativas(r), "diag": _diag_de(r, defectos) if r["tipo"] in ("digital", "mail") else 0} for r in filas]
+    m = _meta(p)
     destino = config.EXPORTS / f"plan-{pid}.xlsx"   # un solo archivo por plan: volver a armar lo reemplaza
-    XE.construir({"meta": _meta(p), "nombre": p["nombre"]}, piezas, destino)
+    XE.construir({"meta": m, "nombre": p["nombre"]}, piezas, destino)
     with db() as c:
-        c.execute("UPDATE plan SET archivo_export=?, exportado_en=? WHERE id=?", (destino.name, time.time(), pid))
+        m["pref_contado"] = AP.registrar(c, pid, piezas, {**OPCIONES_DEFECTO, **m.get("opciones", {})}["campana"], p["nombre"], m.get("pref_contado", {}))
+        c.execute("UPDATE plan SET archivo_export=?, exportado_en=?, meta=? WHERE id=?",
+                  (destino.name, time.time(), json.dumps(m, ensure_ascii=False, default=str), pid))
     return destino
+
+
+def _excel_desactualizado(c, p) -> bool:
+    """¿Alguna pieza cambió (copy, ajuste, opción elegida, diagramación) después de armar el Excel?"""
+    ult = c.execute("SELECT MAX(actualizado) FROM plan_pieza WHERE plan_id=?", (p["id"],)).fetchone()[0] or 0
+    return ult > (p["exportado_en"] or 0)
 
 
 def ruta_excel(pid: int) -> tuple[Path, str]:
     with db() as c:
         p = _plan_row(c, pid)
+        viejo = bool(p["archivo_export"]) and _excel_desactualizado(c, p)
     if not p["archivo_export"]:
         raise ErrorPlan("El Excel pasó al backup. Pulsa «Volver a armar el Excel» para generarlo de nuevo." if p["archivado_en"]
                         else "Todavía no se ha armado el Excel.", 404)
     ruta = config.EXPORTS / Path(p["archivo_export"]).name
-    if not ruta.exists():
-        raise ErrorPlan("El archivo ya no está en el servidor. Vuelve a armarlo.", 404)
+    if viejo or not ruta.exists():
+        # lo que se descarga siempre es lo último que se ve en pantalla: si algo cambió después de armarlo, se arma de nuevo
+        if ruta.exists() or not p["archivado_en"]:
+            ruta = exportar(pid)
     return ruta, XE.nombre_descarga(p["nombre"])
+
+
+def resumen_aprendizaje() -> dict:
+    with db() as c:
+        return AP.resumen(c)
+
+
+def olvidar_aprendizaje():
+    with db() as c:
+        AP.olvidar(c)
+        c.execute("UPDATE plan SET meta=json_remove(meta, '$.pref_contado') WHERE json_extract(meta, '$.pref_contado') IS NOT NULL")
 
 
 # ---------------------------------------------------------------------------- Word del spot
