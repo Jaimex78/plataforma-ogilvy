@@ -6,6 +6,7 @@ from __future__ import annotations
 import io
 import json
 import re
+import secrets
 import threading
 import time
 import zipfile
@@ -14,7 +15,7 @@ from pathlib import Path
 
 from .. import config
 from ..db.conexion import db
-from . import plan_aprendizaje as AP, plan_branding as B, plan_excel as X, plan_export as XE, plan_ia as IA, plan_ppt as PPT, plan_wire as W, plan_word as WD
+from . import plan_aprendizaje as AP, plan_branding as B, plan_excel as X, plan_export as XE, plan_ia as IA, plan_ppt as PPT, plan_referencias as RF, plan_wire as W, plan_word as WD
 
 ESQUEMA = """
 CREATE TABLE IF NOT EXISTS plan(
@@ -164,7 +165,7 @@ def detalle(pid: int) -> dict:
             "archivado_en": p["archivado_en"],
             "biblia": m.get("biblia", "electro"), "biblias": X.BIBLIAS, "aprobado": aprobado, "hojas": m.get("hojas", []), "descartadas": len(m.get("descartadas", [])), "descartadas_detalle": m.get("descartadas", [])[:60],
             "avisos": m.get("avisos", []), "ignoradas": m.get("ignoradas", []), "opciones": {**OPCIONES_DEFECTO, **m.get("opciones", {})},
-            "tonos": IA.tonos(), "max_copys": MAX_COPYS, "branding": _branding_publico(m), "ia_activa": bool(IA.clave()),
+            "tonos": IA.tonos(), "max_copys": MAX_COPYS, "branding": _branding_publico(m), "referencias": _referencias_publicas(m), "referencias_max": RF.MAX_ARCHIVOS, "ia_activa": bool(IA.clave()),
             "tipos": X.TIPOS, "piezas": piezas}
 
 
@@ -248,8 +249,9 @@ def cambiar_tipo(pid: int, hoja: str, tipo: str):
         if hoja not in {h["nombre"] for h in r["hojas"]}:
             raise ErrorPlan("Esa hoja no existe en el archivo.", 404)
         nuevo = _meta_de(r, tipos, m.get("opciones", dict(OPCIONES_DEFECTO)), m.get("biblia", "electro"))
-        if m.get("branding"):
-            nuevo["branding"] = m["branding"]      # el documento de branding sobrevive a corregir el tipo de una hoja
+        for k in ("branding", "referencias"):
+            if m.get(k):
+                nuevo[k] = m[k]      # el branding y las referencias sobreviven a corregir el tipo de una hoja
         c.execute("UPDATE plan SET meta=? WHERE id=?", (json.dumps(nuevo, ensure_ascii=False, default=str), pid))
         _guardar_piezas(c, pid, piezas)
 
@@ -322,11 +324,101 @@ def quitar_branding(pid: int):
         c.execute("UPDATE plan SET meta=? WHERE id=?", (json.dumps(m, ensure_ascii=False, default=str), pid))
 
 
+# ---------------------------------------------------------------------------- referencias y material extra
+def _referencias_publicas(m: dict) -> list[dict]:
+    return [{"id": r["id"], "nombre": r["nombre"], "tipo": r["tipo"], "kb": max(1, round(r["bytes"] / 1024)), "lee": len(r.get("texto") or ""),
+             "por": r.get("por", ""), "ts": r.get("ts")} for r in m.get("referencias", [])]
+
+
+def _carpeta_refs(pid: int) -> Path:
+    return config.UPLOADS / "plan-refs" / str(pid)
+
+
+def agregar_referencias(pid: int, archivos: list[tuple[str, bytes]], por: str) -> list[dict]:
+    """Guarda varios archivos de referencia. Se revisan todos primero: si uno no sirve, no se guarda ninguno."""
+    if not archivos:
+        raise ErrorPlan("No llegó ningún archivo.")
+    with db() as c:
+        m = _meta(_plan_row(c, pid))
+    actuales = m.get("referencias", [])
+    if len(actuales) + len(archivos) > RF.MAX_ARCHIVOS:
+        raise ErrorPlan(f"Un plan admite hasta {RF.MAX_ARCHIVOS} archivos de referencia. Quita alguno para subir más.")
+    if sum(r["bytes"] for r in actuales) + sum(len(d) for _, d in archivos) > RF.MAX_TOTAL:
+        raise ErrorPlan(f"Los archivos de referencia de un plan no pueden pasar de {RF.MAX_TOTAL // (1024 * 1024)} MB en total.")
+    listos = []
+    for nombre, datos in archivos:
+        try:
+            tipo, texto = RF.revisar(nombre, datos)
+        except RF.ErrorReferencia as e:
+            raise ErrorPlan(str(e))
+        listos.append((nombre, datos, tipo, texto))
+    carpeta = _carpeta_refs(pid)
+    carpeta.mkdir(parents=True, exist_ok=True)
+    nuevos = []
+    for nombre, datos, tipo, texto in listos:
+        rid = secrets.token_hex(6)
+        seguro = RF.nombre_seguro(nombre)
+        (carpeta / f"{rid}{Path(seguro).suffix.lower()}").write_bytes(datos)
+        nuevos.append({"id": rid, "nombre": seguro, "tipo": tipo, "bytes": len(datos), "texto": texto, "por": por, "ts": time.time()})
+    with db() as c:
+        m = _meta(_plan_row(c, pid))
+        m["referencias"] = m.get("referencias", []) + nuevos
+        c.execute("UPDATE plan SET meta=? WHERE id=?", (json.dumps(m, ensure_ascii=False, default=str), pid))
+    return nuevos
+
+
+def _archivo_de_referencia(pid: int, rid: str) -> tuple[dict, Path]:
+    with db() as c:
+        m = _meta(_plan_row(c, pid))
+    r = next((x for x in m.get("referencias", []) if x["id"] == rid), None)
+    if not r:
+        raise ErrorPlan("Ese archivo de referencia ya no está.", 404)
+    return r, _carpeta_refs(pid) / f"{rid}{Path(r['nombre']).suffix.lower()}"
+
+
+def ruta_referencia(pid: int, rid: str) -> tuple[Path, str, str]:
+    r, ruta = _archivo_de_referencia(pid, rid)
+    if not ruta.exists():
+        raise ErrorPlan("El archivo ya no está en el servidor. Vuelve a subirlo.", 404)
+    return ruta, r["nombre"], r["tipo"]
+
+
+def quitar_referencia(pid: int, rid: str):
+    r, ruta = _archivo_de_referencia(pid, rid)
+    ruta.unlink(missing_ok=True)
+    with db() as c:
+        m = _meta(_plan_row(c, pid))
+        m["referencias"] = [x for x in m.get("referencias", []) if x["id"] != rid]
+        c.execute("UPDATE plan SET meta=? WHERE id=?", (json.dumps(m, ensure_ascii=False, default=str), pid))
+
+
+def _referencias_para_ppt(pid: int, m: dict) -> list[dict]:
+    """Nombres de todos los archivos y, de las imágenes, una versión liviana para la lámina final."""
+    from PIL import Image
+    out = []
+    for r in m.get("referencias", []):
+        item = {"nombre": r["nombre"], "tipo": r["tipo"], "kb": max(1, round(r["bytes"] / 1024)), "imagen": None}
+        ruta = _carpeta_refs(pid) / f"{r['id']}{Path(r['nombre']).suffix.lower()}"
+        if r["tipo"] == "imagen" and ruta.exists() and sum(1 for o in out if o["imagen"]) < 6:
+            try:
+                with Image.open(ruta) as im:
+                    im = im.convert("RGB")
+                    im.thumbnail((900, 900))
+                    buf = io.BytesIO()
+                    im.save(buf, "JPEG", quality=80)
+                    item["imagen"] = buf.getvalue()
+            except Exception:
+                pass
+        out.append(item)
+    return out
+
+
 # ---------------------------------------------------------------------------- redacción
 def _opciones(c, pid: int) -> dict:
     """Lo que la redacción necesita: las opciones del plan y, aparte, el texto del documento de branding si hay uno."""
     m = _meta(_plan_row(c, pid))
-    return {**OPCIONES_DEFECTO, **m.get("opciones", {}), "branding": (m.get("branding") or {}).get("texto", "")}
+    return {**OPCIONES_DEFECTO, **m.get("opciones", {}), "branding": (m.get("branding") or {}).get("texto", ""),
+            "referencias": RF.texto_para_ia(m.get("referencias", []))}
 
 
 def _redactar(pid: int, zid: int, indicacion: str = "", todas: bool = False):
@@ -668,7 +760,7 @@ def ppt(pid: int) -> tuple[bytes, str]:
     m = _meta(p)
     opc = {**OPCIONES_DEFECTO, **m.get("opciones", {})}
     datos = PPT.construir({"nombre": p["nombre"], "biblia": m.get("biblia", "electro"), "campana": opc["campana"], "duracion_spot": opc["duracion_spot"],
-                           "duracion_cuna": opc["duracion_cuna"], "aprobado": a}, _piezas_de_salida(filas, defectos))
+                           "duracion_cuna": opc["duracion_cuna"], "aprobado": a, "referencias": _referencias_para_ppt(pid, m)}, _piezas_de_salida(filas, defectos))
     return datos, PPT.nombre_descarga(p["nombre"], m.get("biblia", "electro"))
 
 

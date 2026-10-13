@@ -197,6 +197,16 @@ function copysCampos() {
       <p class="ayuda">Opcional. Por ejemplo: Día del padre, aniversario, descuentos de fin de semana. La plataforma aprende qué diagramación le gusta al cliente para cada tipo de campaña.</p>
       <input type="text" id="eCampana" maxlength="80" value="${X.esc(o.campana || '')}" placeholder="Día del padre"></div>`;
 }
+const TIPO_REF = { texto: 'Documento', imagen: 'Imagen', archivo: 'Archivo' };
+function referenciasCampos() {
+  const refs = P.referencias || [], lleno = refs.length >= P.referencias_max;
+  return `<div class="refs" id="refs"><h3 class="est-t" style="margin-top:22px">Referencias y material extra <span class="xs muted">(opcional)</span></h3>
+    <p class="ayuda" style="max-width:62em">Sube lo que sirva de guía: una PPT de otra semana, un PDF, un Word, fotos de referencia. De los PDF, Word, PPT y textos la IA lee el texto como ejemplo de tono y estructura (nunca como datos de la pieza). Las imágenes y los demás archivos quedan guardados con el plan y van en la última lámina de la PPT.</p>
+    ${refs.length ? `<ul class="refs-lista">${refs.map(r => `<li><span><b>${X.esc(r.nombre)}</b><span class="xs muted"> · ${TIPO_REF[r.tipo] || 'Archivo'} · ${r.kb.toLocaleString('es-CO')} KB${r.tipo === 'texto' ? (r.lee ? ` · la IA lee ${r.lee.toLocaleString('es-CO')} letras` : ' · sin texto que leer') : ''}</span></span>
+      <span class="refs-bot"><a class="btn sm ghost" href="/api/plan/${P.id}/referencias/${r.id}">Descargar</a><button class="btn sm ghost" type="button" data-refq="${r.id}">Quitar</button></span></li>`).join('')}</ul>` : ''}
+    <label class="btn sm ghost sube-doc ${lleno ? 'bloqueada' : ''}">Subir archivos<input type="file" id="refArchivos" multiple ${lleno ? 'disabled' : ''} accept=".pdf,.docx,.pptx,.xlsx,.txt,.md,.png,.jpg,.jpeg,.webp,.gif" hidden></label>
+    <span class="xs muted" style="margin-left:8px">${refs.length} de ${P.referencias_max} archivos · hasta 25 MB cada uno · PDF, Word, PPT, Excel, texto e imágenes</span></div>`;
+}
 function estiloCampos() {
   const o = P.opciones, b = P.branding;
   return `<div class="est-copys">${copysCampos()}</div>
@@ -216,6 +226,7 @@ function estiloCampos() {
       <textarea id="eIns" rows="7" maxlength="3000" placeholder="Por ejemplo: Siempre decir «Tarjeta Cencosud». No usar la palabra «imperdible». Cerrar con «Jumbo, donde sí rinde». Sin emojis.">${X.esc(o.instrucciones || '')}</textarea>
       <div class="xs muted" id="eInsCont"></div></div>
   </div>
+  ${referenciasCampos()}
   ${P.ia_activa ? '' : '<div class="aviso warn">Todavía no hay llave de OpenAI: los textos salen de ejemplo y no cambian con el tono ni con las instrucciones. Quien administra la guarda en <b>Jumbo, Configuración, IA para los copys</b>.</div>'}
   <p class="xs muted" style="margin-top:8px">Se guarda solo. Se usa la próxima vez que se escriban propuestas.</p>`;
 }
@@ -258,6 +269,21 @@ function enlazarEstilo() {
     try { const fd = new FormData(); fd.append('archivo', f); P = await X.api(`/plan/${P.id}/branding`, { method: 'POST', form: fd }); abierto.estilo = true; pintar(); X.toast('Listo: la IA leerá ese documento.'); }
     catch (e) { X.toast(e.message, true); sube.value = ''; }
   };
+  const ref = X.$('refArchivos');
+  if (ref) ref.onchange = async () => {
+    const fs = [...ref.files]; if (!fs.length) return;
+    if (!(await guardarEstilo())) { ref.value = ''; return; }
+    try {
+      const fd = new FormData(); fs.forEach(f => fd.append('archivos', f));
+      P = await X.api(`/plan/${P.id}/referencias`, { method: 'POST', form: fd }); abierto.estilo = true; pintar();
+      X.toast(`Listo: ${fs.length === 1 ? 'se adjuntó 1 archivo' : 'se adjuntaron ' + fs.length + ' archivos'}.`);
+    } catch (e) { X.toast(e.message, true); ref.value = ''; }
+  };
+  document.querySelectorAll('[data-refq]').forEach(b => b.onclick = async () => {
+    if (!(await guardarEstilo())) return;
+    try { P = await X.api(`/plan/${P.id}/referencias/${b.dataset.refq}`, { method: 'DELETE' }); abierto.estilo = true; pintar(); X.toast('Archivo quitado.'); }
+    catch (e) { X.toast(e.message, true); }
+  });
   const q = X.$('bQuitar');
   if (q) q.onclick = async () => {
     if (!(await guardarEstilo())) return;

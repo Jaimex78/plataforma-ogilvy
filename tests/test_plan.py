@@ -999,3 +999,96 @@ def test_la_ppt_de_food(admin, monkeypatch):
     # el Excel de apoyo se arma solo la primera vez
     assert c.get(f"/api/plan/{pid}/excel").status_code == 200
     admin.put("/api/ia", json={"clave": ""}, headers=H)
+
+
+# ----------------------------------------------------------------------------- referencias y material extra
+def _pdf_con_texto(texto: str) -> bytes:
+    import pymupdf
+    doc = pymupdf.open()
+    doc.new_page().insert_text((72, 72), texto)
+    return doc.tobytes()
+
+
+def _pptx_con_texto(texto: str) -> bytes:
+    from pptx import Presentation
+    prs = Presentation()
+    sl = prs.slides.add_slide(prs.slide_layouts[5])
+    sl.shapes.title.text = texto
+    b = io.BytesIO()
+    prs.save(b)
+    return b.getvalue()
+
+
+def _png() -> bytes:
+    from PIL import Image
+    b = io.BytesIO()
+    Image.new("RGB", (400, 300), (0, 166, 81)).save(b, "PNG")
+    return b.getvalue()
+
+
+def test_referencias_y_material_extra(admin, monkeypatch):
+    admin.put("/api/ia", json={"clave": "sk-test-" + "m" * 40}, headers=H)
+    ia = _ia_falsa(monkeypatch)
+    c = _usuario(admin, "plan25", {"jumbo": ["plan_medios"]})
+    pid = c.post("/api/plan", files={"archivo": ("p.xlsx", _libro(), "application/octet-stream")}, headers=H).json()["id"]
+    url = f"/api/plan/{pid}/referencias"
+    assert c.get(f"/api/plan/{pid}").json()["referencias"] == []
+    arch = lambda *fs: [("archivos", f) for f in fs]      # noqa: E731
+    pdf = ("guia.pdf", _pdf_con_texto("Siempre decimos Jumbo, donde si rinde y cerramos con una invitacion."), "application/pdf")
+    ppt = ("Semana anterior.pptx", _pptx_con_texto("Aniversario Jumbo con la tarjeta de siempre"), "application/octet-stream")
+    img = ("foto referencia.png", _png(), "image/png")
+    xl = ("datos.xlsx", _libro(), "application/octet-stream")
+    # sin la cabecera anti-CSRF, un tipo que no sirve o un archivo que no es lo que dice: no se guarda nada
+    assert c.post(url, files=arch(pdf)).status_code == 403
+    mal = c.post(url, files=arch(("virus.exe", b"MZ....", "application/octet-stream")), headers=H)
+    assert mal.status_code == 422 and "no se puede adjuntar" in mal.json()["detail"]
+    mal = c.post(url, files=arch(("falso.pdf", b"esto no es un pdf", "application/pdf")), headers=H)
+    assert mal.status_code == 422 and "no es un PDF válido" in mal.json()["detail"]
+    mal = c.post(url, files=arch(("falsa.png", b"no es imagen", "image/png")), headers=H)
+    assert mal.status_code == 422 and "no es una imagen válida" in mal.json()["detail"]
+    mal = c.post(url, files=arch(pdf, ("falso.docx", b"nada", "application/octet-stream")), headers=H)       # uno malo: ninguno entra
+    assert mal.status_code == 422 and c.get(f"/api/plan/{pid}").json()["referencias"] == []
+    # varios a la vez
+    r = c.post(url, files=arch(pdf, ppt, img, xl, ("notas.txt", "Nunca prometer entregas el mismo dia.".encode(), "text/plain")), headers=H)
+    assert r.status_code == 200, r.text
+    refs = r.json()["referencias"]
+    assert [x["nombre"] for x in refs] == ["guia.pdf", "Semana anterior.pptx", "foto referencia.png", "datos.xlsx", "notas.txt"]
+    assert [x["tipo"] for x in refs] == ["texto", "texto", "imagen", "archivo", "texto"]
+    assert refs[0]["lee"] > 20 and refs[1]["lee"] > 20 and refs[2]["lee"] == 0 and refs[3]["lee"] == 0
+    assert "texto" not in refs[0]                                         # a la pantalla llega el resumen, no el texto
+    # se bajan tal cual, siempre como descarga
+    d = c.get(f"{url}/{refs[2]['id']}")
+    assert d.status_code == 200 and d.content == _png() and "attachment" in d.headers["content-disposition"]
+    assert d.headers["x-content-type-options"] == "nosniff"
+    assert c.get(f"{url}/noexiste").status_code == 404
+    # la IA ve el texto de los documentos como ejemplo, no el de las imágenes ni los datos de las pieza
+    c.post(f"/api/plan/{pid}/generar", json={}, headers=H)
+    assert _esperar(c, pid)["estado"] == "listo"
+    todos = " ".join(ia["prompts"])
+    assert "Material de referencia que subió quien arma el plan" in todos and "donde si rinde" in todos
+    assert "Aniversario Jumbo con la tarjeta de siempre" in todos and "Nunca prometer entregas" in todos
+    assert "NO son de esta pieza" in todos
+    # corregir el tipo de una hoja (antes de generar) no pierde las referencias: se prueba con otro plan
+    otro = c.post("/api/plan", files={"archivo": ("o.xlsx", _libro(), "application/octet-stream")}, headers=H).json()["id"]
+    c.post(f"/api/plan/{otro}/referencias", files=arch(pdf), headers=H)
+    assert c.put(f"/api/plan/{otro}/hojas", json={"hoja": "Digital", "tipo": "digital"}, headers=H).json()["referencias"][0]["nombre"] == "guia.pdf"
+    # en la PPT va una lámina final con lo adjuntado
+    assert c.post(f"/api/plan/{pid}/aprobar", headers=H).status_code == 200
+    textos, _ = _textos_pptx(c.get(f"/api/plan/{pid}/ppt").content)
+    assert "Material de referencia" in textos[-1] and "foto referencia.png" in textos[-1] and "guia.pdf" in textos[-1]
+    # quitar
+    q = c.delete(f"{url}/{refs[0]['id']}", headers=H)
+    assert q.status_code == 200 and [x["nombre"] for x in q.json()["referencias"]][0] == "Semana anterior.pptx"
+    assert c.get(f"{url}/{refs[0]['id']}").status_code == 404
+    # sin referencias la PPT no lleva esa lámina
+    for x in q.json()["referencias"]:
+        c.delete(f"{url}/{x['id']}", headers=H)
+    c.post(f"/api/plan/{pid}/aprobar", headers=H)
+    assert "Material de referencia" not in " ".join(_textos_pptx(c.get(f"/api/plan/{pid}/ppt").content)[0])
+    # límites y permisos
+    muchos = [("archivos", (f"n{i}.txt", f"Texto de prueba numero {i} con suficiente largo.".encode(), "text/plain")) for i in range(13)]
+    lim = c.post(url, files=muchos, headers=H)
+    assert lim.status_code == 422 and "hasta 12" in lim.json()["detail"]
+    sin = _usuario(admin, "sinplan3", {"tarjeta": ["generar"]})
+    assert sin.post(url, files=arch(pdf), headers=H).status_code == 403 and sin.get(f"{url}/x").status_code == 403
+    admin.put("/api/ia", json={"clave": ""}, headers=H)

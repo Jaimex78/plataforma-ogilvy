@@ -77,6 +77,11 @@ def estilo(opciones: dict) -> str:
     br = (opciones.get("branding") or "").strip()
     if br:
         partes.append(f"Documento de branding que entregó el cliente, como guía de estilo:\n{br}")
+    refs = opciones.get("referencias") or []
+    if refs:
+        partes.append("Material de referencia que subió quien arma el plan (otros planes, presentaciones o documentos). Úsalo solo para captar tono, estructura y estilo; "
+                      "los datos, precios, marcas, fechas y condiciones que traiga NO son de esta pieza:\n"
+                      + "\n\n".join(f"[{r['nombre']}]\n{r['texto']}" for r in refs))
     if not partes:
         return ""
     return ("\n\nESTILO DE ESTE PLAN. Aplícalo a cómo escribes: tiene prioridad sobre la voz por defecto, pero NUNCA sobre los datos de la pieza ni sobre las reglas de cifras. "
