@@ -35,8 +35,8 @@ ANCHO, ALTO = 13.333, 7.5            # pulgadas, 16:9
 MARGEN = 0.6
 BOGOTA = timezone(timedelta(hours=-5))
 
-GRUPOS = [("spot", "TV", "Spots de TV"), ("cuna", "CUÑAS", "Cuñas de radio"), ("digital", "DIGITAL", "Dinámicas digitales"), ("mail", "MAIL", "Mails"),
-          ("whatsapp", "WHATSAPP", "WhatsApp"), ("sms", "SMS", "SMS"), ("radio_digital", "RADIO DIGITAL", "Radio digital"), ("otro", "OTROS", "Otras piezas")]
+GRUPOS = [("spot", "TV", "Spots de TV"), ("cuna", "CUÑAS", "Cuñas de radio"), ("digital", "DIGITAL", "Dinámicas digitales"),
+          ("whatsapp", "WHATSAPP", "WhatsApp"), ("mail", "MAIL", "Mails"), ("sms", "SMS", "SMS"), ("radio_digital", "RADIO DIGITAL", "Radio digital"), ("otro", "OTROS", "Otras piezas")]
 NOMBRE_MEDIO = {"spot": "Spot de TV", "cuna": "Cuña de radio", "digital": "Digital", "mail": "Mail", "whatsapp": "WhatsApp", "sms": "SMS",
                 "radio_digital": "Radio digital", "otro": "Otro"}
 ETIQUETA_MEDIO = {"spot": "SPOT DE TV", "cuna": "CUÑA DE RADIO", "digital": "DIGITAL", "mail": "MAIL", "whatsapp": "WHATSAPP", "sms": "SMS",
@@ -76,7 +76,7 @@ def _tamano(parrafos: list[str], ancho: float, alto: float, maximo: float, minim
     """El tamaño de letra más grande (entre maximo y minimo) con el que el texto cabe en la caja."""
     pt = maximo
     while pt > minimo:
-        total = sum(_lineas(p, pt, ancho) * pt * interlineado / 72 for p in parrafos) + espacio * max(len(parrafos) - 1, 0)
+        total = sum(_lineas(p, pt, ancho) * pt * interlineado / 72 for p in parrafos) + espacio * max(len(parrafos) - 1, 0) / 72
         if total <= alto:
             return pt
         pt -= 0.5
@@ -355,6 +355,24 @@ def _digital(prs, p: dict, n: int, plan: dict, etiqueta: str, png: bytes):
     _nota(s, "\n\n".join(t for t in (_otras_opciones(p), "Revisar: " + " ".join(p.get("avisos") or []) if p.get("avisos") else "") if t))
 
 
+def _whatsapp(prs, p: dict, n: int, plan: dict, etiqueta: str, png: bytes):
+    """El chat de boceto con el arte y el mensaje, y el copy al lado. El arte lo manda el cliente o lo hace el equipo."""
+    s = _lamina(prs)
+    _cabecera_pieza(s, p, n, etiqueta)
+    y, h = 1.9, 4.7
+    wi = 6.6
+    _forma(s, MARGEN, y, wi, h, GRIS_CLARO, redondeo=0.03)
+    _imagen(s, png, MARGEN + 0.12, y + 0.12, wi - 0.24, h - 0.24)
+    copy = p.get("copy") or {}
+    grupos: dict[str, list] = {}
+    for c in IA.campos_de("whatsapp"):
+        grupos.setdefault(c["grupo"], []).append((c["etiqueta"].replace(" (opcional)", ""), copy.get(c["clave"], "")))
+    x2 = MARGEN + wi + 0.35
+    _panel_copy(s, x2, y, ANCHO - MARGEN - x2, h, list(grupos.items()))
+    _texto(s, MARGEN, y + h + 0.05, wi, 0.3, "Boceto en grises: el arte lo manda el cliente o lo hace el equipo creativo.", pt=10, color=GRIS)
+    _nota(s, "\n\n".join(t for t in (_otras_opciones(p), "Revisar: " + " ".join(p.get("avisos") or []) if p.get("avisos") else "") if t))
+
+
 def _recorte(png: bytes, mapa: dict, y0: float, y1: float, x0: float | None = None, x1: float | None = None) -> bytes:
     """Un pedazo del boceto del mail (en unidades del lienzo). Por defecto solo la franja del mail, sin las notas de armado."""
     esc = mapa["escala"]
@@ -509,6 +527,9 @@ def construir(plan: dict, piezas: list[dict]) -> bytes:
             n += 1
             if tipo in ("spot", "cuna"):
                 _locucion(prs, p, n, plan, etiqueta)
+            elif tipo == "whatsapp":
+                copy = p.get("copy") or IA.vacio("whatsapp")
+                _whatsapp(prs, p, n, plan, etiqueta, W.whatsapp_png(copy, p["dinamicas"][0], _titulo(p)))
             elif tipo == "digital":
                 copy = p.get("copy") or IA.vacio("digital")
                 _digital(prs, p, n, plan, etiqueta, W.digital_png(copy, p["dinamicas"][0], _titulo(p), p.get("diag", 0)))

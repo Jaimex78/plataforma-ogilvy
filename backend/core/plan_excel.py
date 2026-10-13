@@ -56,7 +56,7 @@ TIPOS = {
     "sms": "SMS", "whatsapp": "WhatsApp", "radio_digital": "Radio digital", "otro": "Otro (solo limpiar)",
 }
 # Los tipos para los que la plataforma propone copy.
-CON_COPY = ("spot", "cuna", "digital", "mail")
+CON_COPY = ("spot", "cuna", "digital", "whatsapp", "mail")
 
 
 def _t(v) -> str:
