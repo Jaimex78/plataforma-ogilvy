@@ -63,30 +63,45 @@ export function montar(ctx, h) {
 }
 
 // ---------------------------------------------------------------- lista y subida
+const BIBLIAS = {
+  electro: { nombre: 'Electro', desc: 'Una hoja por canal (Comercial, Cuña, Digital, Mail...), con una fila por producto y sus precios.', zona: 'Un .xlsx con las hojas del cliente: Comercial, Cuña, Digital, Mail...' },
+  food: { nombre: 'Food', desc: 'El plan de dinámicas por descuento, con los medios de cada una (TV, cuña, digital, WhatsApp).', zona: 'Un .xlsx con la tabla de la propuesta de dinámicas: bandera, descripción, vigencia y propuesta de planificación.' },
+};
 async function vistaLista() {
   const items = await X.api('/plan');
   const EST = { limpio: 'Por generar', generando: 'Escribiendo', listo: 'Con propuestas', error: 'Con error' };
   X.shell(`${X.tit('Jumbo', 'Plan de <b>medios</b>')}
-    <div class="hola"><div><b>Sube el Excel que manda Jumbo</b><span>La plataforma deja solo lo de Jumbo, propone el texto de cada pieza y arma un boceto en grises para guiar el diseño. Tú lo revisas, lo ajustas y descargas el Excel.</span></div></div>
-    <label class="zona" id="zPlan"><strong>Arrastra aquí el Excel del plan de medios</strong><span class="sm muted">O haz clic para buscarlo. Tiene que ser un archivo .xlsx con las hojas del cliente: Comercial, Cuña, Digital, Mail... Después te preguntaré en qué tono quieren los textos y si tienen branding para la IA.</span><input type="file" accept=".xlsx"></label>
+    <div class="hola"><div><b>Sube el Excel que manda Jumbo</b><span>La plataforma deja solo lo de Jumbo, propone el texto de cada pieza y arma un boceto en grises para guiar el diseño. Tú lo revisas, lo ajustas, das el check y descargas la PPT para el cliente.</span></div></div>
+    <div class="biblias" role="radiogroup" aria-label="¿Qué biblia vas a subir?"><div class="cap">1. ¿Qué biblia vas a subir?</div>
+      <div class="biblias-fila">${Object.entries(BIBLIAS).map(([k, b]) => `<button type="button" class="biblia" role="radio" aria-checked="false" data-biblia="${k}"><b>${b.nombre}</b><span>${b.desc}</span></button>`).join('')}</div></div>
+    <label class="zona bloqueada" id="zPlan"><strong>2. Primero elige la biblia</strong><span class="sm muted" id="zAyuda">Elige arriba si es la de Electro o la de Food. Después aquí subes el Excel .xlsx.</span><input type="file" accept=".xlsx" disabled></label>
     <div style="display:flex;justify-content:space-between;align-items:baseline;margin:40px 0 12px"><h2 class="s" style="margin:0">Planes anteriores</h2></div>
     ${items.length ? `<table class="t"><tr><th>Cuándo</th><th>Archivo</th><th>Quién</th><th>Piezas</th><th>Estado</th><th></th></tr>
-      ${items.map(p => `<tr><td class="xs">${X.fecha(p.creado_en, true)}</td><td><b>${X.esc(p.nombre)}</b></td><td>${X.esc(p.autor || '')}</td><td>${p.piezas}</td>
-        <td>${X.esc(EST[p.estado] || p.estado)}</td><td style="white-space:nowrap">${p.exportado_en ? `<a class="btn sm ghost" href="/api/plan/${p.id}/excel">Descargar Excel</a> ` : ''}<a class="btn sm ghost" href="#/plan/${p.id}">Abrir</a></td></tr>`).join('')}</table>`
+      ${items.map(p => `<tr><td class="xs">${X.fecha(p.creado_en, true)}</td><td><b>${X.esc(p.nombre)}</b> <span class="tag gris">${X.esc((BIBLIAS[p.biblia] || BIBLIAS.electro).nombre)}</span></td><td>${X.esc(p.autor || '')}</td><td>${p.piezas}</td>
+        <td>${X.esc(EST[p.estado] || p.estado)}</td><td style="white-space:nowrap">${p.aprobado ? `<a class="btn sm ghost" href="/api/plan/${p.id}/ppt">Descargar PPT</a> ` : ''}<a class="btn sm ghost" href="#/plan/${p.id}">Abrir</a></td></tr>`).join('')}</table>`
       : '<p class="muted">Todavía no has subido ningún plan.</p>'}`, 'm-plan_medios');
   const z = X.$('zPlan'), inp = z.querySelector('input');
+  let biblia = '';
+  document.querySelectorAll('[data-biblia]').forEach(b => b.onclick = () => {
+    biblia = b.dataset.biblia;
+    document.querySelectorAll('[data-biblia]').forEach(x => { const on = x === b; x.classList.toggle('on', on); x.setAttribute('aria-checked', String(on)); });
+    z.classList.remove('bloqueada'); inp.disabled = false;
+    z.querySelector('strong').textContent = `2. Arrastra aquí el Excel de la biblia de ${BIBLIAS[biblia].nombre}`;
+    X.$('zAyuda').textContent = BIBLIAS[biblia].zona + ' Después te preguntaré cuántas opciones de copy quieren, en qué tono y si tienen branding para la IA.';
+  });
   const subir = async f => {
     if (!f) return;
+    if (!biblia) return X.toast('Primero elige si la biblia es de Electro o de Food.', true);
     if (!/\.xlsx$/i.test(f.name)) return X.toast('Sube un archivo .xlsx. Si es un .xls antiguo, ábrelo en Excel y guárdalo como .xlsx.', true);
     z.classList.add('sobre'); z.querySelector('strong').textContent = 'Leyendo el Excel…';
     try {
-      const fd = new FormData(); fd.append('archivo', f);
+      const fd = new FormData(); fd.append('archivo', f); fd.append('biblia', biblia);
       const r = await X.api('/plan', { method: 'POST', form: fd });
       X.go('#/plan/' + r.id);
-    } catch (e) { X.toast(e.message, true); z.classList.remove('sobre'); z.querySelector('strong').textContent = 'Arrastra aquí el Excel del plan de medios'; }
+    } catch (e) { X.toast(e.message, true); z.classList.remove('sobre'); z.querySelector('strong').textContent = `2. Arrastra aquí el Excel de la biblia de ${BIBLIAS[biblia].nombre}`; inp.value = ''; }
   };
   inp.onchange = () => subir(inp.files[0]);
-  ['dragover', 'dragenter'].forEach(ev => z.addEventListener(ev, e => { e.preventDefault(); z.classList.add('sobre'); }));
+  ['dragover', 'dragenter'].forEach(ev => z.addEventListener(ev, e => { e.preventDefault(); if (biblia) z.classList.add('sobre'); }));
   ['dragleave', 'drop'].forEach(ev => z.addEventListener(ev, e => { e.preventDefault(); z.classList.remove('sobre'); }));
   z.addEventListener('drop', e => subir(e.dataTransfer.files[0]));
 }
@@ -119,12 +134,12 @@ function pintar() {
 }
 
 // --- en qué paso va la persona
-const PASOS = ['Subir el Excel', 'Revisar lo de Jumbo', 'Generar propuestas', 'Leer y ajustar', 'Descargar el Excel'];
+const PASOS = ['Subir el Excel', 'Revisar lo de Jumbo', 'Generar propuestas', 'Leer y ajustar', 'Check y PPT'];
 function paso() {
   if (P.estado === 'limpio') return 2;
   if (P.estado === 'generando') return 3;
   if (P.estado === 'error' && !P.piezas.some(z => z.copy)) return 3;
-  return P.archivo_export ? 5 : 4;
+  return P.aprobado && P.aprobado.vigente ? 5 : 4;
 }
 function pasos() {
   const p = paso();
@@ -152,16 +167,19 @@ function guia() {
     return `<div class="guia"><h2>Paso 3 de 5 · No se pudieron escribir las propuestas</h2><p>Revisa el mensaje de abajo. Si no lo entiendes, avisa a quien administra la plataforma.</p>${err}
       <div class="guia-bot"><button class="btn p" id="regenTodo">Reintentar</button></div></div>`;
   }
-  if (P.archivo_export) {
-    return `<div class="guia"><h2>Paso 5 de 5 · Descarga tu Excel</h2>
-      <p>El Excel está listo (armado el ${X.fecha(P.exportado_en, true)}). Siempre se descarga con lo último que ves en pantalla: si cambias un texto, eliges otra opción o cambias la diagramación después, el Excel se arma de nuevo con eso al descargarlo.</p>
-      <div class="guia-bot"><a class="btn p" href="/api/plan/${P.id}/excel">Descargar Excel</a><button class="btn ghost" id="armar">Volver a armar el Excel</button></div>${err}${avisoMuestra}</div>`;
+  const ap = P.aprobado;
+  if (ap && ap.vigente) {
+    return `<div class="guia"><h2>Paso 5 de 5 · El plan está aprobado: descarga la PPT</h2>
+      <p>${X.esc(ap.por || 'Alguien')} le dio el check (${X.fecha(ap.en, true)}). La PPT se arma con lo último que ves aquí: los textos elegidos, los ajustes y las diagramaciones. Si cambias algo, el check se quita y hay que volver a darlo.</p>
+      <div class="guia-bot"><a class="btn p" href="/api/plan/${P.id}/ppt">Descargar PPT</a><a class="btn" href="/api/plan/${P.id}/excel">Excel de apoyo</a><button class="btn ghost" id="quitarCheck">Quitar el check para seguir editando</button></div>
+      <p class="xs muted" style="margin-top:10px">El Excel de apoyo trae los datos limpios y todas las opciones de copy. La PPT lleva solo la opción elegida de cada pieza; las otras van en las notas de la lámina.</p>${err}${avisoMuestra}</div>`;
   }
+  const viejo = ap && !ap.vigente ? `<div class="aviso warn" style="margin-top:14px">Cambiaste algo después del check que dio ${X.esc(ap.por || 'alguien')} (${X.fecha(ap.en, true)}). Revísalo y vuelve a darlo para que la PPT lleve lo último.</div>` : '';
   return `<div class="guia"><h2>Paso 4 de 5 · Lee y ajusta cada pieza</h2>
-    <p>Abre cada pieza de la lista para leer lo que escribió la IA. Si pediste varias opciones, elige cuál va en el plan (las otras quedan en la hoja «Opciones de copy» del Excel). Cada texto tiene su botón <b>«Ajustar con IA»</b>, y los bocetos tienen otras propuestas de diagramación. Cuando termines, pulsa <b>«Armar el Excel»</b>.</p>
-    <div class="guia-bot"><button class="btn p" id="armar">Armar el Excel</button>
+    <p>Abre cada pieza de la lista para leer lo que escribió la IA. Si pediste varias opciones, elige cuál va en el plan. Cada texto tiene su botón <b>«Ajustar con IA»</b>, y los bocetos tienen otras propuestas de diagramación. Cuando todo esté bien, pulsa <b>«Dar el check»</b>: el plan queda aprobado y se arma la PPT para el cliente.</p>
+    <div class="guia-bot"><button class="btn p" id="aprobar">Dar el check</button>
       <button class="btn ghost" id="regenTodo">${P.estado === 'error' ? 'Reintentar' : 'Volver a generar todo'}</button></div>
-    <p class="xs muted" style="margin-top:10px">«Volver a generar todo» escribe propuestas nuevas para todas las piezas. Las que tienen ahora no se pierden: quedan en «Versiones anteriores» de cada pieza.</p>${err}${arch}${avisoMuestra}</div>`;
+    <p class="xs muted" style="margin-top:10px">«Volver a generar todo» escribe propuestas nuevas para todas las piezas. Las que tienen ahora no se pierden: quedan en «Versiones anteriores» de cada pieza.</p>${viejo}${err}${arch}${avisoMuestra}</div>`;
 }
 
 // --- cómo quieren que suenen los textos: tono, instrucciones y documento de branding
@@ -285,7 +303,7 @@ function listaPiezas() {
 
 const tipoDe = z => {
   const d = z.dinamicas[0] || {};
-  return z.tipo_nombre + (['spot', 'cuna', 'digital'].includes(z.tipo) ? (d.llamado ? ' · varias marcas' : ' · producto') : '');
+  return z.tipo_nombre + (['spot', 'cuna', 'digital'].includes(z.tipo) ? (d.biblia === 'food' ? ' · dinámica de descuento' : d.llamado ? ' · varias marcas' : ' · producto') : '');
 };
 const tituloDe = z => {
   if (z.tipo === 'mail') return `${z.dinamicas.length} bloque${z.dinamicas.length === 1 ? '' : 's'}: ${corto(z.dinamicas.map(d => d.llamado ? 'llamado' : d.nombre).join(', '), 70)}`;
@@ -310,11 +328,12 @@ function etiquetas(z) {
 
 function datosExcel(z) {
   const filas = z.dinamicas.map((d, i) => `<div class="dato">
-    <div class="cap">${z.dinamicas.length > 1 ? `Bloque ${i + 1} · ` : ''}${d.llamado ? 'Llamado de varias marcas' : 'Producto'}${d.seccion ? ` · sección ${X.esc(d.seccion)}` : ''}</div>
+    <div class="cap">${z.dinamicas.length > 1 ? `Bloque ${i + 1} · ` : ''}${d.biblia === 'food' ? 'Dinámica de descuento' : d.llamado ? 'Llamado de varias marcas' : 'Producto'}${d.seccion ? ` · sección ${X.esc(d.seccion)}` : ''}</div>
     <div class="sm"><b>${X.esc(d.llamado ? d.texto : d.nombre)}</b></div>
     ${d.apoyo.length ? `<div class="xs muted">Incluye: ${d.apoyo.map(X.esc).join(', ')}</div>` : ''}
     <div class="xs muted">${[d.pvp_regular ? 'Regular ' + pesos(d.pvp_regular) : '', d.pvp_oferta ? 'Oferta ' + pesos(d.pvp_oferta) : '', d.pvp_tmc ? 'Con tarjeta ' + pesos(d.pvp_tmc) : '',
         d.unidades !== '' && d.unidades != null ? X.esc(d.unidades) + ' unidades' : '', d.garantia ? 'garantía ' + X.esc(String(d.garantia).toLowerCase()) : '', d.vigencia ? 'vigencia ' + X.esc(String(d.vigencia).toLowerCase()) : ''].filter(Boolean).join(' · ')}</div>
+    ${d.legales ? `<div class="xs muted">Legales del cliente: ${X.esc(corto(d.legales, 220))}</div>` : ''}
     ${d.obs_agencia ? `<div class="nota-d">Nota del cliente para la agencia: ${X.esc(d.obs_agencia)}</div>` : ''}</div>`).join('');
   return `<details class="datos" data-d="d${z.id}" ${abierto['d' + z.id] ? 'open' : ''}><summary>De dónde sale: datos del Excel</summary>${filas}</details>`;
 }
@@ -342,7 +361,7 @@ function tituloGrupo(z, nombre) {
   const m = nombre.match(/^Bloque (\d+)$/);
   if (!m) return nombre;
   const d = z.dinamicas[+m[1] - 1] || {};
-  return `Bloque ${m[1]} · ${d.llamado ? 'Llamado de varias marcas' : corto(d.nombre, 48)}`;
+  return `Bloque ${m[1]} · ${d.biblia === 'food' ? corto(d.nombre, 48) : d.llamado ? 'Llamado de varias marcas' : corto(d.nombre, 48)}`;
 }
 
 function acciones(z) {
@@ -514,6 +533,7 @@ function reemplazar(id, nueva) {
   const i = P.piezas.findIndex(p => p.id === id);
   P.piezas[i] = nueva; abierto[id] = true;
   const viejo = document.querySelector(`.pz[data-z="${id}"]`);
+  if (P.aprobado && P.aprobado.vigente) { P.aprobado.vigente = false; const y = scrollY; pintar(); scrollTo(0, y); return; }   // cambió algo después del check
   if (P.estado !== 'listo') {   // el cuadro de arriba cambia (de «generar» o «error» a «armar el Excel»)
     P.estado = 'listo'; P.mensaje = ''; const y = scrollY; pintar(); scrollTo(0, y); return;
   }
@@ -558,6 +578,18 @@ function enlazar() {
   if (X.$('generar')) X.$('generar').onclick = lanzar;
   if (X.$('regenTodo')) X.$('regenTodo').onclick = () => {
     if (P.estado === 'error' || confirm('Se escribirán propuestas nuevas para todas las piezas. Las que tienen ahora no se pierden: quedan en «Versiones anteriores» de cada pieza. ¿Continuar?')) lanzar();
+  };
+  if (X.$('aprobar')) X.$('aprobar').onclick = async e => {
+    const rev = P.piezas.filter(z => z.avisos.length).length, mues = P.piezas.some(z => z.origen === 'muestra');
+    const aviso = [rev ? `Hay ${rev} pieza${rev === 1 ? '' : 's'} con avisos de «Revisar».` : '', mues ? 'Algunos textos son de ejemplo, no de la IA.' : ''].filter(Boolean).join(' ');
+    if (aviso && !confirm(aviso + ' ¿Das el check igual?')) return;
+    e.target.disabled = true; e.target.textContent = 'Dando el check…';
+    try { P = await X.api(`/plan/${P.id}/aprobar`, { method: 'POST' }); pintar(); scrollTo(0, 0); X.toast('Plan aprobado. Ya puedes descargar la PPT.'); }
+    catch (x) { X.toast(x.message, true); e.target.disabled = false; e.target.textContent = 'Dar el check'; }
+  };
+  if (X.$('quitarCheck')) X.$('quitarCheck').onclick = async () => {
+    try { P = await X.api(`/plan/${P.id}/aprobar`, { method: 'DELETE' }); pintar(); scrollTo(0, 0); X.toast('Check quitado: puedes seguir editando.'); }
+    catch (x) { X.toast(x.message, true); }
   };
   if (X.$('armar')) X.$('armar').onclick = async e => {
     e.target.disabled = true; e.target.textContent = 'Armando el Excel…';

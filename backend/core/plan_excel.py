@@ -289,6 +289,153 @@ def limpiar(ruta: Path) -> dict:
     return {"hojas": hojas, "descartadas": descartadas, "avisos": avisos, "ignoradas": ignoradas}
 
 
+# ---------------------------------------------------------------------------- biblia de Food
+# La biblia de Food no es una lista de productos: es el plan de dinámicas por descuento («40% TMC o 30% OMP en pollo»).
+# Cada fila dice en qué medios va (MASIVOS, DIGITAL, DIRIGIDAS y «Propuesta Planificación», p. ej. «TV JUMBO // CUÑA METRO»).
+BIBLIAS = {"electro": "Electro", "food": "Food"}
+_ENCABEZADOS_FOOD = [
+    ("propuesta", r"propuesta planificacion"), ("foto_ubic", r"ubicacion de foto"), ("legales", r"^legales"),
+    ("bandera", r"^bandera"), ("seccion", r"^seccion"), ("sector", r"^sector"), ("tipo", r"^tipo$"),
+    ("desc", r"^descripcion$"), ("vigencia", r"vigencia"), ("masivos", r"^masivos"), ("digital", r"^digital$"), ("dirigidas", r"^dirigidas"),
+]
+_CANALES_FOOD = ("spot", "cuna", "digital", "mail", "whatsapp", "sms", "radio_digital")
+_MESES = {"ene": "enero", "feb": "febrero", "mar": "marzo", "abr": "abril", "may": "mayo", "jun": "junio", "jul": "julio",
+          "ago": "agosto", "sep": "septiembre", "sept": "septiembre", "oct": "octubre", "nov": "noviembre", "dic": "diciembre"}
+
+
+def _mes_largo(v: str) -> str:
+    """'09 AL 12 OCT' -> '09 AL 12 OCTUBRE' (la locución dice el mes completo)."""
+    return re.sub(r"\b(ene|feb|mar|abr|may|jun|jul|ago|sept?|oct|nov|dic)\b\.?", lambda m: _MESES[m.group(1).lower()].upper(), v, flags=re.I)
+
+
+def _canal_de(token: str) -> str | None:
+    n = norm(token)
+    if not n.strip():
+        return None
+    if "radio" in n and "digital" in n:
+        return "radio_digital"
+    if re.search(r"cu[nñ]a|\bcuna|radio", n):
+        return "cuna"
+    if "whats" in n or "wapp" in n:
+        return "whatsapp"
+    if re.search(r"\bsms\b", n):
+        return "sms"
+    if re.search(r"mail|correo", n):
+        return "mail"
+    if "digital" in n:
+        return "digital"
+    if re.search(r"\btv\b|spot|comercial|televis", n):
+        return "spot"
+    return None
+
+
+def _canales_de_fila(textos: list[str]) -> tuple[set, set]:
+    """(canales de Jumbo, canales solo de otra bandera) según lo que dicen las columnas de medios."""
+    jumbo, otros = set(), set()
+    for t in textos:
+        for tok in re.split(r"//|\n|;", _t(t)):
+            c = _canal_de(tok)
+            if not c:
+                continue
+            n = norm(tok)
+            (otros if ("metro" in n and "jumbo" not in n) else jumbo).add(c)
+    return jumbo, otros
+
+
+def _buscar_encabezado_food(ws):
+    for r_idx, fila in enumerate(ws.iter_rows(min_row=1, max_row=40, values_only=True), 1):
+        cols: dict[str, int] = {}
+        for i, c in enumerate(fila):
+            n = re.sub(r"\s+", " ", norm(c)).strip()
+            for campo, pat in _ENCABEZADOS_FOOD:
+                if n and campo not in cols and re.search(pat, n):
+                    cols[campo] = i
+                    break
+        if {"bandera", "desc", "vigencia", "propuesta"} <= set(cols):
+            return r_idx, cols
+    return None
+
+
+def limpiar_food(ruta: Path) -> dict:
+    """Misma salida que `limpiar`, para la biblia de Food. Una «hoja» por medio de Jumbo (TV, cuña, digital...), con una
+    dinámica por fila. Cada dinámica se guarda como un llamado: su texto es la descripción del descuento."""
+    try:
+        wb = openpyxl.load_workbook(ruta, data_only=True)
+    except Exception as e:
+        raise ValueError("No pude abrir el Excel. Guárdalo como .xlsx (Libro de Excel) y vuelve a subirlo.") from e
+    por_canal: dict[str, list[list[dict]]] = {c: [] for c in _CANALES_FOOD}
+    totales = {c: 0 for c in _CANALES_FOOD}
+    descartadas, avisos, ignoradas, sin_medio = [], [], [], []
+    leidas = False
+    for ws in wb.worksheets:
+        if ws.sheet_state != "visible":
+            avisos.append(f"La hoja «{ws.title}» está oculta en el Excel del cliente: no la incluí.")
+            continue
+        enc = _buscar_encabezado_food(ws)
+        if not enc:
+            ignoradas.append(ws.title)
+            continue
+        leidas = True
+        h_idx, cols = enc
+        for r_idx, fila in enumerate(ws.iter_rows(min_row=h_idx + 1, values_only=True), h_idx + 1):
+            get = lambda k: _t(fila[cols[k]]) if k in cols and cols[k] < len(fila) else ""  # noqa: E731
+            desc = get("desc")
+            if not desc:
+                continue
+            bandera = get("bandera")
+            medios = [get(k) for k in ("masivos", "digital", "dirigidas", "propuesta")]
+            jumbo, otros = _canales_de_fila(medios)
+            for c in otros | jumbo:
+                totales[c] += 1
+            if MARCA not in norm(bandera):
+                descartadas.append({"hoja": ws.title, "agrupado": bandera, "detalle": desc[:90]})
+                continue
+            if not jumbo:
+                sin_medio.append(f"fila {r_idx}" if not otros else f"fila {r_idx} (solo Metro)")
+                if otros:
+                    descartadas.append({"hoja": ws.title, "agrupado": "Medios de Metro", "detalle": desc[:90]})
+                continue
+            extras = {"Sector": get("sector"), "Tipo": get("tipo"), "Propuesta Planificación": get("propuesta"),
+                      "Legales": get("legales"), "Ubicación de foto": get("foto_ubic")}
+            base = {k: "" for k, _ in CAMPOS}
+            base.update({p: None for p in PRECIOS})
+            base.update({"agrupado": bandera, "seccion": get("seccion"), "desc_sistema": desc, "vigencia": _mes_largo(get("vigencia")),
+                         "llamado": True, "texto_llamado": desc, "eans": [], "fila_origen": r_idx, "biblia": "food",
+                         "extras": {k: v for k, v in extras.items() if v}})
+            for c in jumbo:
+                d = dict(base)
+                d["extras"] = dict(base["extras"])
+                d["no"] = str(len(por_canal[c]) + 1)
+                por_canal[c].append([d])
+    if not leidas:
+        raise ValueError("No encontré la tabla de la biblia de Food (columnas Bandera, Descripción, Fecha vigencia y Propuesta Planificación). ¿Es el archivo correcto?")
+    if sin_medio:
+        avisos.append(f"{len(sin_medio)} dinámica(s) no dicen en qué medio de Jumbo van (columnas de medios vacías o solo de Metro): no generé piezas para ellas ({', '.join(sin_medio[:6])}{'…' if len(sin_medio) > 6 else ''}).")
+    nombres = {"spot": "Food · TV", "cuna": "Food · Cuña", "digital": "Food · Digital", "mail": "Food · Mail", "whatsapp": "Food · WhatsApp",
+               "sms": "Food · SMS", "radio_digital": "Food · Radio digital"}
+    hojas = [{"nombre": nombres[c], "tipo": c, "tipo_detectado": c, "total": totales[c], "jumbo": len(por_canal[c]), "dinamicas": por_canal[c]}
+             for c in _CANALES_FOOD if por_canal[c]]
+    if not hojas:
+        raise ValueError("En esta biblia de Food no hay dinámicas de Jumbo con medio asignado (TV, cuña, digital...). Revisa las columnas de medios.")
+    return {"hojas": hojas, "descartadas": descartadas, "avisos": avisos, "ignoradas": ignoradas}
+
+
+def limpiar_biblia(ruta: Path, biblia: str = "electro") -> dict:
+    """Lee la biblia que eligió la persona. Si el archivo es de la otra, lo dice en vez de leerlo mal."""
+    if biblia not in BIBLIAS:
+        raise ValueError("Elige si la biblia es de Electro o de Food.")
+    lector = {"electro": limpiar, "food": limpiar_food}
+    try:
+        return lector[biblia](ruta)
+    except ValueError as e:
+        otra = "food" if biblia == "electro" else "electro"
+        try:
+            lector[otra](ruta)
+        except Exception:
+            raise e
+        raise ValueError(f"Este Excel parece la biblia de {BIBLIAS[otra]}, y elegiste {BIBLIAS[biblia]}. Elige la otra opción y vuelve a subirlo.") from e
+
+
 # ---------------------------------------------------------------------------- piezas
 def armar_piezas(hojas: list[dict]) -> list[dict]:
     """De las hojas limpias a las piezas que se redactan:
@@ -312,7 +459,12 @@ def datos_para_ia(grupo: list[dict]) -> dict:
     """Lo que la IA necesita saber de una dinámica, en limpio y sin campos vacíos. La IA no ve nada más."""
     base = grupo[0]
     out: dict = {}
-    if base["llamado"]:
+    if base.get("biblia") == "food":
+        out["tipo_de_dinamica"] = "dinámica de descuento de Food (la descripción trae el descuento según el medio de pago y las categorías o productos)"
+        out["texto_del_cliente"] = base["texto_llamado"]
+        out["nota_de_la_biblia"] = ("TMC es la Tarjeta Cencosud; OMP es otro medio de pago; «clientes Puntos» o Puntos son los clientes inscritos en Puntos Cencosud; "
+                                    "AVAL son las tarjetas del Grupo Aval. Di cada porcentaje con su medio de pago tal como viene y con el nombre completo, nunca las siglas.")
+    elif base["llamado"]:
         out["tipo_de_dinamica"] = "llamado (varios productos o marcas, el texto base lo escribió el cliente)"
         out["texto_del_cliente"] = base["texto_llamado"]
         if base["marca"]:

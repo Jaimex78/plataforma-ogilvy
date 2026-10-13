@@ -64,6 +64,9 @@ def estilo(opciones: dict) -> str:
     """El bloque de «cómo escribir» de este plan: tono, instrucciones y documento de branding. Vacío si no hay nada que decir.
     Va después de los datos de la pieza y siempre queda por debajo de ellos: el estilo nunca cambia una cifra, una marca ni una condición."""
     partes = []
+    camp = (opciones.get("campana") or "").strip()
+    if camp:
+        partes.append(f"La campaña de este plan se llama «{camp}»: úsala como el nombre de la campaña cuando encaje, por ejemplo al abrir («¡{camp}!»). No la conviertas en un dato nuevo.")
     tono = opciones.get("tono") or "defecto"
     desc = (opciones.get("tono_texto") or "").strip() if tono == "otro" else TONOS.get(tono, {}).get("prompt", "")
     if desc:
@@ -357,6 +360,7 @@ def _prompt(tipo: str, dinamicas: list[list[dict]], opciones: dict, indicacion: 
                "Si es un llamado: el porcentaje de descuento, las categorías y las marcas que traiga el texto del cliente, y hasta cuándo. "
                "Si el precio o el descuento es con Tarjeta Cencosud, dilo cuando quepa. Nada de «precio especial» o «descuentos» sin la cifra, cuando la cifra existe. "
                "Si no cabe todo en el tiempo, deja lo menos importante, nunca el precio ni el porcentaje.\n\n"
+               + _cierre_food(tipo, dinamicas) +
                f"Referencia de cómo escribe Jumbo (solo tono y estructura, no copies sus datos):\nDATOS: {_json(ref['spot']['entrada'])}\n"
                f"SALIDA: {ref['spot']['salida']['locucion']}\nNOTA: {ref['spot']['nota']}\n\n"
                f"Datos de esta pieza:\n{_json(X.datos_para_ia(dinamicas[0]))}{extra}")
@@ -390,6 +394,16 @@ def _prompt(tipo: str, dinamicas: list[list[dict]], opciones: dict, indicacion: 
                f"Bloques:\n{_json(bloques)}{extra}")
         return txt, campos
     raise ErrorIA("Este tipo de hoja no lleva copy.")
+
+
+def _cierre_food(tipo: str, dinamicas: list[list[dict]]) -> str:
+    """Lo que se ve en las piezas reales de la biblia de Food: se dice el descuento de cada medio de pago, y el cierre cambia según el medio."""
+    if not dinamicas or dinamicas[0][0].get("biblia") != "food":
+        return ""
+    cierre = ("Cierra con «¡Te esperamos!»." if tipo == "spot"
+              else "Cierra con «Aplica términos y condiciones, vigilada superintendencia financiera de Colombia.».")
+    return ("Es una dinámica de descuento de Food: di el porcentaje de cada medio de pago como viene (por ejemplo, «40% con Tarjeta Cencosud o 30% con otro medio de pago»), "
+            "las categorías o los productos y hasta cuándo. Si trae un precio (precio ahora, plata + puntos), dilo en pesos con dígitos. " + cierre + "\n\n")
 
 
 def _guia() -> str:
