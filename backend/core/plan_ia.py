@@ -317,9 +317,27 @@ def _json(o) -> str:
     return json.dumps(o, ensure_ascii=False, indent=1)
 
 
-def _prompt(tipo: str, dinamicas: list[list[dict]], opciones: dict, indicacion: str, actual: dict | None = None) -> tuple[str, list[str]]:
+def _bloque_ejemplos(ejemplos: list[dict] | None) -> str:
+    """Textos que el cliente ya dio por buenos en otros planes: para captar qué le gusta, no para copiarles los datos."""
+    if not ejemplos:
+        return ""
+    lineas = "\n".join(f"- {_json(e)[:1500]}" for e in ejemplos[:3])
+    return ("\n\nTextos de este mismo tipo que el cliente ya aprobó en otros planes. Úsalos solo para captar qué le gusta (tono, largo, estructura): "
+            "no copies sus datos, precios, marcas ni fechas; los datos de esta pieza son los de abajo.\n" + lineas)
+
+
+def _bloque_previas(previas: list[dict] | None) -> str:
+    if not previas:
+        return ""
+    lineas = "\n".join(f"- {_json(e)[:1500]}" for e in previas)
+    return ("\n\nOpciones que ya escribiste para esta misma pieza. La nueva tiene que ser claramente distinta (otro gancho, otra forma de abrir y de cerrar), "
+            "con los mismos datos y las mismas reglas:\n" + lineas)
+
+
+def _prompt(tipo: str, dinamicas: list[list[dict]], opciones: dict, indicacion: str, actual: dict | None = None,
+            previas: list[dict] | None = None, ejemplos: list[dict] | None = None) -> tuple[str, list[str]]:
     ref = _refs()
-    extra = estilo(opciones)
+    extra = estilo(opciones) + _bloque_ejemplos(ejemplos) + _bloque_previas(previas)
     if indicacion.strip():
         if actual:   # pidió cambiar algo concreto: se parte de lo que hay y se cambia solo eso
             extra += (f"\n\nTexto actual de esta pieza, que la persona quiere cambiar:\n{_json(actual)}\n"
@@ -378,7 +396,8 @@ def _guia() -> str:
     return (ajustes.obtener("plan_guia") or "").strip() or GUIA_DEFECTO
 
 
-def generar(tipo: str, dinamicas: list[list[dict]], opciones: dict, indicacion: str = "", actual: dict | None = None) -> tuple[dict, str]:
+def generar(tipo: str, dinamicas: list[list[dict]], opciones: dict, indicacion: str = "", actual: dict | None = None,
+            previas: list[dict] | None = None, ejemplos: list[dict] | None = None) -> tuple[dict, str]:
     """Devuelve (copy, origen). origen: 'ia' con llave, 'muestra' sin llave."""
     if tipo not in X.CON_COPY:
         return {}, "sin_copy"
@@ -386,7 +405,7 @@ def generar(tipo: str, dinamicas: list[list[dict]], opciones: dict, indicacion: 
         if indicacion.strip():   # un texto de ejemplo no puede obedecer una instrucción: mejor decirlo que devolver lo mismo
             raise ErrorIA("Sin la llave de OpenAI no puedo aplicar tus instrucciones: los textos son de ejemplo. Quien administra la guarda en Jumbo, Configuración, IA para los copys.")
         return muestra(tipo, dinamicas, opciones), "muestra"
-    usuario, campos = _prompt(tipo, dinamicas, opciones, indicacion, actual)
+    usuario, campos = _prompt(tipo, dinamicas, opciones, indicacion, actual, previas, ejemplos)
     copy = _llamar_ia(_guia() + "\n\nResponde solo con el JSON pedido.", usuario, campos)
     # Spots y cuñas: si se pasa de largo, un solo reintento pidiendo recortar.
     if tipo in ("spot", "cuna"):
@@ -395,6 +414,23 @@ def generar(tipo: str, dinamicas: list[list[dict]], opciones: dict, indicacion: 
             copy = _llamar_ia(_guia(), usuario + f"\n\nTu versión anterior tenía {_contar(copy['locucion'])} palabras y es muy larga. "
                               f"Recórtala a unas {palabras_objetivo(seg)} palabras conservando los datos clave.\nVersión anterior: {copy['locucion']}", campos)
     return copy, "ia"
+
+
+def ajustar_campo(tipo: str, dinamicas: list[list[dict]], opciones: dict, copy: dict, campo: str, indicacion: str,
+                  ejemplos: list[dict] | None = None) -> str:
+    """Reescribe UN solo campo de la pieza con lo que pide la persona. Los demás campos no se tocan."""
+    n_bl = len(dinamicas) if tipo == "mail" else 0
+    etiqueta = next((f["etiqueta"] for f in campos_de(tipo, n_bl) if f["clave"] == campo), None)
+    if etiqueta is None:
+        raise ErrorIA("Ese campo no existe en esta pieza.")
+    if not clave():
+        raise ErrorIA("Sin la llave de OpenAI no puedo ajustar el texto con IA: los textos son de ejemplo. Quien administra la guarda en Jumbo, Configuración, IA para los copys.")
+    base, _ = _prompt(tipo, dinamicas, opciones, "", None, None, ejemplos)
+    usuario = (base + f"\n\nTexto actual de la pieza:\n{_json(copy)}\n\n"
+               f"Vas a reescribir SOLO el campo «{etiqueta}» ({campo}). Los demás campos no cambian: no los devuelvas. "
+               f"Cambio que pide la persona, aplícalo exactamente y deja igual lo que no menciona: {indicacion.strip()}\n"
+               "Respeta el largo y la forma que tiene ese campo. Este cambio tiene prioridad sobre el estilo, nunca sobre los datos de la pieza.")
+    return _llamar_ia(_guia() + "\n\nResponde solo con el JSON pedido.", usuario, [campo])[campo]
 
 
 # ---------------------------------------------------------------------------- copy de muestra (sin IA)

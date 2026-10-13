@@ -637,3 +637,191 @@ def test_tono_instrucciones_y_branding_llegan_a_la_ia(admin, monkeypatch):
     assert not any("3" in a and "cuotas" not in a and "no está en el Excel" in a for a in r.json()["avisos"])
     assert c.post(f"/api/plan/{pid}/piezas/{spot['id']}/regenerar", json={"indicacion": "y" * (IA.LIMITE_INDICACION + 1)}, headers=H).status_code == 422
     admin.put("/api/ia", json={"clave": ""}, headers=H)
+
+
+# ----------------------------------------------------------------------------- opciones de copy, ajuste por campo, diagramaciones y aprendizaje
+def _ia_falsa(monkeypatch):
+    """Una IA que escribe un texto distinto en cada llamada (sin cifras, para no mezclar con los avisos) y registra los prompts."""
+    import json as j
+    palabras = ["alfa", "bravo", "cobre", "delta", "eco", "fuego", "gala", "hielo", "isla", "jade", "kilo", "lima"]
+    estado = {"n": 0, "prompts": []}
+
+    def falso(ruta, cuerpo, k, timeout=90, metodo="POST"):
+        estado["prompts"].append(cuerpo["messages"][1]["content"])
+        props = cuerpo["response_format"]["json_schema"]["schema"]["properties"]
+        w = palabras[estado["n"] % len(palabras)]
+        estado["n"] += 1
+        if "Vas a reescribir SOLO" in cuerpo["messages"][1]["content"]:       # ajuste de un solo campo
+            texto = {next(iter(props)): f"Ajustado con {w}"}
+        else:
+            texto = {c: "" for c in props}
+            if "locucion" in props:
+                texto["locucion"] = f"¡En Jumbo, {w}! Ven por tu oferta."
+            elif "ap_titular" in props:
+                texto.update(ap_titular=f"Titular {w}", pr_titular=f"Producto {w}", ci_texto="Visítanos")
+            else:
+                texto.update(asunto=f"Asunto {w}", hero_titular=f"Portada {w}", cta="¡Visítanos!")
+        return {"choices": [{"message": {"content": j.dumps(texto)}}]}
+    monkeypatch.setattr(IA, "_post", falso)
+    return estado
+
+
+def test_opciones_de_copy_por_categoria_y_el_excel_usa_la_elegida(admin, monkeypatch):
+    admin.delete("/api/plan-aprendizaje", headers=H)
+    admin.put("/api/ia", json={"clave": "sk-test-" + "e" * 40}, headers=H)
+    ia = _ia_falsa(monkeypatch)
+    c = _usuario(admin, "plan10", {"jumbo": ["plan_medios"]})
+    pid = c.post("/api/plan", files={"archivo": ("p.xlsx", _libro(), "application/octet-stream")}, headers=H).json()["id"]
+    d = c.get(f"/api/plan/{pid}").json()
+    assert d["opciones"]["n_copys"] == {"spot": 1, "cuna": 1, "digital": 1, "mail": 1} and d["max_copys"] == 5
+    op = f"/api/plan/{pid}/opciones"
+    base = {"duracion_spot": 10, "duracion_cuna": 20}
+    for malo in (0, 6, "tres"):
+        assert c.put(op, json={**base, "n_copys": {"spot": malo}}, headers=H).status_code == 422
+    assert c.put(op, json={**base, "n_copys": {"spot": 3, "cuna": 1, "digital": 2, "mail": 1}, "campana": "Día del padre"}, headers=H).status_code == 200
+    o = c.get(f"/api/plan/{pid}").json()["opciones"]
+    assert o["n_copys"]["spot"] == 3 and o["campana"] == "Día del padre"
+    # cambiar otra cosa no borra lo que se pidió
+    assert c.put(op, json={"duracion_spot": 12, "duracion_cuna": 20}, headers=H).status_code == 200
+    assert c.get(f"/api/plan/{pid}").json()["opciones"]["n_copys"]["spot"] == 3
+    c.post(f"/api/plan/{pid}/generar", json={}, headers=H)
+    assert _esperar(c, pid)["estado"] == "listo"
+    d = c.get(f"/api/plan/{pid}").json()
+    spots = [p for p in d["piezas"] if p["tipo"] == "spot"]
+    assert all(len(p["alternativas"]) == 3 and p["slot"] == 0 for p in spots)
+    assert len({a["resumen"] for a in spots[0]["alternativas"]}) == 3                # tres opciones distintas, no la misma tres veces
+    digital = next(p for p in d["piezas"] if p["tipo"] == "digital")
+    cuna = next(p for p in d["piezas"] if p["tipo"] == "cuna")
+    assert len(digital["alternativas"]) == 2 and cuna["alternativas"] == []          # con una sola opción no hay selector
+    # las opciones nuevas se escriben sabiendo cuáles ya existen
+    assert any("Opciones que ya escribiste" in p for p in ia["prompts"])
+    # elegir otra opción cambia el copy de la pieza; elegir una que no existe no
+    z = spots[0]["id"]
+    elegida = spots[0]["alternativas"][2]["resumen"]
+    r = c.post(f"/api/plan/{pid}/piezas/{z}/opcion", json={"slot": 2}, headers=H)
+    assert r.status_code == 200 and r.json()["slot"] == 2 and r.json()["copy"]["locucion"][:20] == elegida[:20]
+    assert c.post(f"/api/plan/{pid}/piezas/{z}/opcion", json={"slot": 3}, headers=H).status_code == 404
+    # editar a mano toca la opción elegida, no las demás
+    r = c.put(f"/api/plan/{pid}/piezas/{z}", json={"campos": {"locucion": "Texto de una persona."}}, headers=H).json()
+    assert r["alternativas"][2]["resumen"] == "Texto de una persona." and r["alternativas"][0]["resumen"] == spots[0]["alternativas"][0]["resumen"]
+    # «otra versión» reescribe solo la opción elegida y la hace distinta de las otras
+    r = c.post(f"/api/plan/{pid}/piezas/{z}/regenerar", json={}, headers=H).json()
+    assert r["slot"] == 2 and len(r["alternativas"]) == 3 and r["alternativas"][2]["resumen"] != "Texto de una persona."
+    assert r["alternativas"][0]["resumen"] == spots[0]["alternativas"][0]["resumen"]
+    # el Excel lleva la opción elegida en el plan y todas en su hoja
+    assert c.post(f"/api/plan/{pid}/exportar", headers=H).status_code == 200
+    wb = openpyxl.load_workbook(io.BytesIO(c.get(f"/api/plan/{pid}/excel").content))
+    assert "Opciones de copy" in wb.sheetnames
+    filas = list(wb["Opciones de copy"].iter_rows(min_row=2, values_only=True))
+    assert sum(1 for f in filas if f[4] == "Elegida") == 3                           # spot 1, spot 2 y digital
+    assert sum(1 for f in filas if f[2] and f[2].startswith("Opción")) == 3 + 3 + 2
+    # un plan donde todo es una sola opción no trae esa hoja
+    admin.put("/api/ia", json={"clave": ""}, headers=H)
+
+
+def test_ajustar_un_campo_con_ia_solo_toca_ese_campo(admin, monkeypatch):
+    admin.put("/api/ia", json={"clave": "sk-test-" + "f" * 40}, headers=H)
+    ia = _ia_falsa(monkeypatch)
+    c = _usuario(admin, "plan11", {"jumbo": ["plan_medios"]})
+    pid = c.post("/api/plan", files={"archivo": ("p.xlsx", _libro(), "application/octet-stream")}, headers=H).json()["id"]
+    c.post(f"/api/plan/{pid}/generar", json={}, headers=H)
+    assert _esperar(c, pid)["estado"] == "listo"
+    dig = next(p for p in c.get(f"/api/plan/{pid}").json()["piezas"] if p["tipo"] == "digital")
+    url = f"/api/plan/{pid}/piezas/{dig['id']}/ajustar"
+    assert c.post(url, json={"campo": "ap_titular", "indicacion": "  "}, headers=H).status_code == 422
+    assert c.post(url, json={"campo": "no_existe", "indicacion": "más corto"}, headers=H).status_code == 502
+    antes = dig["copy"]
+    r = c.post(url, json={"campo": "pr_titular", "indicacion": "más corto"}, headers=H)
+    assert r.status_code == 200, r.text
+    r = r.json()
+    assert r["copy"]["pr_titular"].startswith("Ajustado con") and r["origen"] == "ia"
+    assert all(r["copy"][k] == antes[k] for k in antes if k != "pr_titular")         # los demás campos quedan igual
+    assert len(r["versiones"]) == 1 and "Producto" in r["versiones"][0]["resumen"] + antes["pr_titular"]
+    assert "Texto actual de la pieza" in ia["prompts"][-1] and "más corto" in ia["prompts"][-1]
+    # el Excel que se baja ya trae el ajuste, sin que nadie lo vuelva a armar
+    assert c.post(f"/api/plan/{pid}/exportar", headers=H).status_code == 200
+    time.sleep(0.05)
+    r2 = c.post(url, json={"campo": "ap_titular", "indicacion": "más alegre"}, headers=H).json()
+    wb = openpyxl.load_workbook(io.BytesIO(c.get(f"/api/plan/{pid}/excel").content))
+    ws = wb["Plan Jumbo"]
+    col = [x.value for x in ws[1]].index("Propuesta copy") + 1
+    textos = " ".join(str(ws.cell(row=i, column=col).value or "") for i in range(2, ws.max_row + 1))
+    assert r2["copy"]["ap_titular"] in textos
+    # sin llave no se puede ajustar con IA y se explica
+    admin.put("/api/ia", json={"clave": ""}, headers=H)
+    r = c.post(url, json={"campo": "pr_titular", "indicacion": "más corto"}, headers=H)
+    assert r.status_code == 502 and "llave" in r.json()["detail"]
+
+
+def test_diagramaciones_y_lo_que_aprende(admin, monkeypatch):
+    admin.delete("/api/plan-aprendizaje", headers=H)
+    admin.put("/api/ia", json={"clave": "sk-test-" + "g" * 40}, headers=H)
+    _ia_falsa(monkeypatch)
+    c = _usuario(admin, "plan12", {"jumbo": ["plan_medios"]})
+    sin_admin = c.get("/api/plan-aprendizaje")
+    assert sin_admin.status_code == 403 and c.delete("/api/plan-aprendizaje", headers=H).status_code == 403
+
+    def nuevo(campana):
+        pid = c.post("/api/plan", files={"archivo": ("p.xlsx", _libro(), "application/octet-stream")}, headers=H).json()["id"]
+        c.put(f"/api/plan/{pid}/opciones", json={"duracion_spot": 10, "duracion_cuna": 20, "campana": campana}, headers=H)
+        c.post(f"/api/plan/{pid}/generar", json={}, headers=H)
+        assert _esperar(c, pid)["estado"] == "listo"
+        return pid, {p["tipo"]: p for p in c.get(f"/api/plan/{pid}").json()["piezas"] if p["tipo"] in ("digital", "mail")}
+
+    pid, ps = nuevo("Día del padre")
+    dig, mail = ps["digital"], ps["mail"]
+    assert len(dig["diagramaciones"]) == 3 and len(mail["diagramaciones"]) == 3 and dig["diag_elegida"] is False
+    # la misma campaña arranca siempre con la misma disposición; otra campaña puede arrancar con otra
+    assert nuevo("Día del padre")[1]["digital"]["diag"] == dig["diag"]
+    # pasar a la siguiente cambia el wireframe (otra imagen, otra versión) y da la vuelta
+    png0 = c.get(f"/api/plan/{pid}/piezas/{dig['id']}/wireframe.png?v={dig['version']}").content
+    r = c.post(f"/api/plan/{pid}/piezas/{dig['id']}/diagramacion", json={}, headers=H).json()
+    assert r["diag"] == (dig["diag"] + 1) % 3 and r["diag_elegida"] is True and r["version"] > dig["version"]
+    png1 = c.get(f"/api/plan/{pid}/piezas/{dig['id']}/wireframe.png?v={r['version']}").content
+    assert png1[:8] == b"\x89PNG\r\n\x1a\n" and png1 != png0
+    for _ in range(2):
+        r = c.post(f"/api/plan/{pid}/piezas/{dig['id']}/diagramacion", json={}, headers=H).json()
+    assert r["diag"] == dig["diag"]
+    assert c.post(f"/api/plan/{pid}/piezas/{dig['id']}/diagramacion", json={"diag": 3}, headers=H).status_code == 404
+    assert c.post(f"/api/plan/{pid}/piezas/{dig['id']}/diagramacion", json={"diag": 2}, headers=H).json()["diag"] == 2
+    spot = next(p for p in c.get(f"/api/plan/{pid}").json()["piezas"] if p["tipo"] == "spot")
+    assert c.post(f"/api/plan/{pid}/piezas/{spot['id']}/diagramacion", json={}, headers=H).status_code == 422
+    # el mail también tiene sus disposiciones
+    m1 = c.post(f"/api/plan/{pid}/piezas/{mail['id']}/diagramacion", json={"diag": 1}, headers=H).json()
+    assert m1["diag"] == 1
+    # al descargar el Excel, la campaña queda aprendida
+    assert c.post(f"/api/plan/{pid}/exportar", headers=H).status_code == 200
+    ap = admin.get("/api/plan-aprendizaje").json()
+    assert {(x["tipo"], x["campana"], x["diag"], x["veces"]) for x in ap["diagramaciones"]} == {("digital", "día del padre", 2, 1), ("mail", "día del padre", 1, 1)}
+    assert ap["copys_aprobados"]["spot"] >= 1
+    # volver a descargar no suma dos veces, y si cambió la disposición se corrige el conteo
+    assert c.post(f"/api/plan/{pid}/exportar", headers=H).status_code == 200
+    c.post(f"/api/plan/{pid}/piezas/{dig['id']}/diagramacion", json={"diag": 0}, headers=H)
+    c.get(f"/api/plan/{pid}/excel")                                                # desactualizado: se arma solo con la disposición nueva
+    ap = admin.get("/api/plan-aprendizaje").json()
+    assert {(x["tipo"], x["diag"], x["veces"]) for x in ap["diagramaciones"]} == {("digital", 0, 1), ("mail", 1, 1)}
+    # un plan nuevo de la misma campaña arranca con lo que se dejó
+    pid2, ps2 = nuevo("Día del padre")
+    assert ps2["digital"]["diag"] == 0 and ps2["mail"]["diag"] == 1
+    # lo aprendido se lo muestran a la IA como ejemplo (sin datos de otro plan en los campos)
+    # y la administración puede borrarlo
+    assert admin.delete("/api/plan-aprendizaje", headers=H).json() == {"diagramaciones": [], "copys_aprobados": {"spot": 0, "cuna": 0, "digital": 0, "mail": 0}}
+    admin.put("/api/ia", json={"clave": ""}, headers=H)
+
+
+def test_el_excel_se_arma_de_nuevo_si_algo_cambio(admin, monkeypatch):
+    admin.put("/api/ia", json={"clave": "sk-test-" + "h" * 40}, headers=H)
+    _ia_falsa(monkeypatch)
+    c = _usuario(admin, "plan13", {"jumbo": ["plan_medios"]})
+    pid = c.post("/api/plan", files={"archivo": ("p.xlsx", _libro(), "application/octet-stream")}, headers=H).json()["id"]
+    c.post(f"/api/plan/{pid}/generar", json={}, headers=H)
+    assert _esperar(c, pid)["estado"] == "listo"
+    c.post(f"/api/plan/{pid}/exportar", headers=H)
+    spot = next(p for p in c.get(f"/api/plan/{pid}").json()["piezas"] if p["tipo"] == "spot")
+    time.sleep(0.05)
+    c.put(f"/api/plan/{pid}/piezas/{spot['id']}", json={"campos": {"locucion": "Locución de última hora, cambiada después de armar."}}, headers=H)
+    wb = openpyxl.load_workbook(io.BytesIO(c.get(f"/api/plan/{pid}/excel").content))
+    ws = wb["Plan Jumbo"]
+    col = [x.value for x in ws[1]].index("Propuesta copy") + 1
+    assert any("última hora" in str(ws.cell(row=i, column=col).value or "") for i in range(2, ws.max_row + 1))
+    admin.put("/api/ia", json={"clave": ""}, headers=H)

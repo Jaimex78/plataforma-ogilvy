@@ -50,7 +50,7 @@ def _titulo_pieza(p: dict) -> str:
 
 
 def construir(plan: dict, piezas: list[dict], destino: Path) -> Path:
-    """piezas: [{hoja, tipo, dinamicas, copy, origen, avisos}] en el orden del archivo."""
+    """piezas: [{hoja, tipo, dinamicas, copy, origen, avisos, diag, alternativas}] en el orden del archivo."""
     wb = Workbook()
     ws = wb.active
     ws.title = "Plan Jumbo"
@@ -75,10 +75,10 @@ def construir(plan: dict, piezas: list[dict], destino: Path) -> Path:
         # imagen de la pieza
         img_bytes, img_w, img_h = None, 0, 0
         if tipo == "digital" and copy:
-            img_bytes = W.digital_png(copy, p["dinamicas"][0], _titulo_pieza(p))
+            img_bytes = W.digital_png(copy, p["dinamicas"][0], _titulo_pieza(p), p.get("diag", 0))
             vista_w = 640
         elif tipo == "mail" and copy:
-            img_bytes = W.mail_png(copy, p["dinamicas"], f"Mail · {p['hoja']}")
+            img_bytes = W.mail_png(copy, p["dinamicas"], f"Mail · {p['hoja']}", p.get("diag", 0))
             vista_w = 470
         if img_bytes:
             from PIL import Image
@@ -183,6 +183,28 @@ def construir(plan: dict, piezas: list[dict], destino: Path) -> Path:
                 _poner(w2, i, 2, p["copy"].get(k) or None, alignment=Alignment(wrap_text=True, vertical="top"))
             w2.column_dimensions["A"].width, w2.column_dimensions["B"].width = 22, 90
             break
+
+    # ---- opciones de copy (solo si alguna pieza tiene más de una)
+    con_opciones = [p for p in piezas if len(p.get("alternativas") or []) > 1]
+    if con_opciones:
+        w4 = wb.create_sheet("Opciones de copy")
+        for j, t in enumerate(("Hoja", "Pieza", "Opción", "Texto", "En el plan"), 1):
+            _poner(w4, 1, j, t, font=Font(bold=True, color="FFFFFF"), fill=PatternFill("solid", fgColor=VERDE))
+        f4 = 2
+        for p in con_opciones:
+            n_bl = len(p["dinamicas"]) if p["tipo"] == "mail" else 0
+            for i, a in enumerate(p["alternativas"]):
+                txt = "\n\n".join(f"{c['etiqueta']}: {a['copy'].get(c['clave'], '')}" for c in IA.campos_de(p["tipo"], n_bl) if a["copy"].get(c["clave"]))
+                _poner(w4, f4, 1, p["hoja"], font=Font(bold=True), alignment=Alignment(vertical="top"))
+                _poner(w4, f4, 2, f"{X.TIPOS.get(p['tipo'], p['tipo'])} · {_titulo_pieza(p)}", alignment=Alignment(wrap_text=True, vertical="top"))
+                _poner(w4, f4, 3, f"Opción {i + 1}", alignment=Alignment(vertical="top"))
+                _poner(w4, f4, 4, txt, alignment=Alignment(wrap_text=True, vertical="top"))
+                _poner(w4, f4, 5, "Elegida" if i == p.get("slot", 0) else None, font=Font(bold=True, color=VERDE), alignment=Alignment(vertical="top"))
+                w4.row_dimensions[f4].height = min(max(18, _lineas(txt, 80) * 14.5 + 6), 400)
+                f4 += 1
+        for col, w in zip("ABCDE", (14, 36, 11, 80, 11)):
+            w4.column_dimensions[col].width = w
+        w4.freeze_panes = "A2"
 
     # ---- limpieza
     w3 = wb.create_sheet("Limpieza")
