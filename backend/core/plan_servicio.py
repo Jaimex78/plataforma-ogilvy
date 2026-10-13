@@ -30,7 +30,7 @@ CREATE TABLE IF NOT EXISTS plan_pieza(
   actualizado REAL, versiones TEXT NOT NULL DEFAULT '[]');
 CREATE INDEX IF NOT EXISTS ix_plan_pieza ON plan_pieza(plan_id, orden);
 """
-TIPOS_COPY = ("spot", "cuna", "digital", "mail")
+TIPOS_COPY = ("spot", "cuna", "digital", "whatsapp", "mail")
 MAX_COPYS = 5          # opciones de copy que se pueden pedir por categoría
 OPCIONES_DEFECTO = {"duracion_spot": 10, "duracion_cuna": 20, "tono": "defecto", "tono_texto": "", "instrucciones": "",
                     "n_copys": {t: 1 for t in TIPOS_COPY}, "campana": ""}
@@ -49,6 +49,8 @@ class ErrorPlan(Exception):
 def al_arrancar(c):
     """Si el servidor se reinició mientras se redactaba, el hilo murió: el plan no puede quedar «generando» para siempre."""
     c.execute("UPDATE plan SET estado='error', progreso=1, mensaje='La redacción se interrumpió porque el servidor se reinició. Pulsa Reintentar.' WHERE estado='generando'")
+    # WhatsApp pasó a llevar copy: las piezas de planes anteriores esperan su propuesta en vez de quedar «sin copy»
+    c.execute("UPDATE plan_pieza SET estado='pendiente' WHERE tipo='whatsapp' AND estado='sin_copy'")
 
 
 # ---------------------------------------------------------------------------- lectura
@@ -86,6 +88,8 @@ def _resumen_copy(tipo: str, copy: dict) -> str:
     """Una línea para reconocer una versión sin abrirla."""
     if tipo in ("spot", "cuna"):
         t = copy.get("locucion", "")
+    elif tipo == "whatsapp":
+        t = " · ".join(x for x in (copy.get("titular"), copy.get("oferta")) if x)
     elif tipo == "digital":
         t = " · ".join(x for x in (copy.get("ap_titular"), copy.get("pr_titular")) if x)
     else:
@@ -137,7 +141,7 @@ def pieza_json(r, defectos: dict | None = None) -> dict:
     out = {"id": r["id"], "orden": r["orden"], "hoja": r["hoja"], "tipo": tipo, "tipo_nombre": X.TIPOS.get(tipo, tipo),
            "con_copy": tipo in X.CON_COPY, "titulo": _titulo(din, tipo, r["hoja"]), "estado": r["estado"], "mensaje": r["mensaje"],
            "origen": r["origen"], "avisos": json.loads(r["avisos"] or "[]"), "copy": copy,
-           "campos": IA.campos_de(tipo, n_bl), "wireframe": tipo in ("digital", "mail"), "version": int((r["actualizado"] or 0) * 1000),
+           "campos": IA.campos_de(tipo, n_bl), "wireframe": tipo in ("digital", "whatsapp", "mail"), "version": int((r["actualizado"] or 0) * 1000),
            "slot": min(r["slot"] or 0, max(len(alts) - 1, 0)),
            "alternativas": [{"slot": i, "origen": a["origen"], "resumen": _resumen_copy(tipo, a["copy"])} for i, a in enumerate(alts)] if len(alts) > 1 else [],
            "versiones": [{"n": v["n"], "origen": v["origen"], "ts": v["ts"], "resumen": _resumen_copy(tipo, v["copy"])} for v in json.loads(r["versiones"] or "[]")],
@@ -561,7 +565,7 @@ def cambiar_diagramacion(pid: int, zid: int, diag: int | None = None) -> dict:
 def _correr(pid: int, incluir_editadas: bool):
     try:
         with db() as c:
-            zs = [r["id"] for r in c.execute("SELECT id, origen, copy FROM plan_pieza WHERE plan_id=? AND tipo IN ('spot','cuna','digital','mail') ORDER BY orden", (pid,))
+            zs = [r["id"] for r in c.execute("SELECT id, origen, copy FROM plan_pieza WHERE plan_id=? AND tipo IN ('spot','cuna','digital','whatsapp','mail') ORDER BY orden", (pid,))
                   if incluir_editadas or r["origen"] != "editado"]
         total, hechas, fallos = len(zs), 0, []
         lock = threading.Lock()
@@ -598,7 +602,7 @@ def lanzar(pid: int, incluir_editadas: bool = False):
         p = _plan_row(c, pid)
         if pid in _vivos:
             raise ErrorPlan("Ya se están redactando las propuestas.", 409)
-        n = c.execute("SELECT COUNT(*) FROM plan_pieza WHERE plan_id=? AND tipo IN ('spot','cuna','digital','mail')", (pid,)).fetchone()[0]
+        n = c.execute("SELECT COUNT(*) FROM plan_pieza WHERE plan_id=? AND tipo IN ('spot','cuna','digital','whatsapp','mail')", (pid,)).fetchone()[0]
         if not n:
             raise ErrorPlan("En este archivo no hay piezas de Jumbo que lleven copy (spot, cuña, digital o mail).")
         c.execute("UPDATE plan SET estado='generando', progreso=0, mensaje='Empezando…' WHERE id=?", (pid,))
@@ -668,13 +672,15 @@ def wireframe(pid: int, zid: int) -> bytes:
         _plan_row(c, pid)
         r = c.execute("SELECT * FROM plan_pieza WHERE id=? AND plan_id=?", (zid, pid)).fetchone()
         defectos = _defectos(c, pid)
-    if not r or r["tipo"] not in ("digital", "mail"):
+    if not r or r["tipo"] not in ("digital", "whatsapp", "mail"):
         raise ErrorPlan("Esta pieza no tiene wireframe.", 404)
     din = json.loads(r["filas"])
     copy = json.loads(r["copy"]) if r["copy"] else IA.vacio(r["tipo"], len(din) if r["tipo"] == "mail" else 0)
     diag = _diag_de(r, defectos)
     if r["tipo"] == "digital":
         return W.digital_png(copy, din[0], _titulo(din, "digital", r["hoja"]), diag)
+    if r["tipo"] == "whatsapp":
+        return W.whatsapp_png(copy, din[0], _titulo(din, "whatsapp", r["hoja"]))
     return W.mail_png(copy, din, f"Mail · {r['hoja']}", diag)
 
 

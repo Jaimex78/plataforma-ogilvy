@@ -112,6 +112,9 @@ def campos_de(tipo: str, n_bloques: int = 0) -> list[dict]:
                 c("pr_detalle", "Qué incluye", "Pantalla 2 · Producto y oferta", True, 400),
                 c("pr_nota", "Nota corta (opcional)", "Pantalla 2 · Producto y oferta"),
                 c("ci_texto", "Texto de cierre", "Pantalla 3 · Cierre"), c("ci_url", "Dirección del botón (vacía si solo es en tienda)", "Pantalla 3 · Cierre")]
+    if tipo == "whatsapp":
+        return [c("titular", "Titular del arte", "Textos del arte", True, 200), c("oferta", "Oferta o precio", "Textos del arte", False, 140),
+                c("cierre", "Llamado de cierre", "Textos del arte", False, 80)]
     if tipo == "mail":
         out = [c("asunto", "Asunto", "Mail"), c("preheader", "Preheader", "Mail", max_=140),
                c("hero_titular", "Titular de portada", "Portada"), c("hero_apoyo", "Apoyo de portada (opcional)", "Portada"),
@@ -187,6 +190,12 @@ def validar(tipo: str, copy: dict, dinamicas: list[list[dict]], opciones: dict, 
         for k in ("ap_titular", "pr_titular"):
             if not copy.get(k, "").strip():
                 avisos.append(f"Falta completar «{next(f['etiqueta'] for f in campos_de(tipo) if f['clave'] == k)}».")
+    elif tipo == "whatsapp":
+        for k, nombre in (("titular", "Titular del arte"), ("oferta", "Oferta o precio")):
+            if not copy.get(k, "").strip():
+                avisos.append(f"Falta completar «{nombre}».")
+        if _contar(copy.get("titular", "")) > 28:
+            avisos.append("El titular es largo para un arte cuadrado: conviene dejarlo en unas 18 palabras.")
     elif tipo == "mail":
         for k in ("asunto", "hero_titular"):
             if not copy.get(k, "").strip():
@@ -383,6 +392,16 @@ def _prompt(tipo: str, dinamicas: list[list[dict]], opciones: dict, indicacion: 
                f"Referencias de cómo escribe Jumbo (tono y estructura, no copies sus datos):\n{ejemplos}\n\n"
                f"Datos de esta pieza:\n{_json(X.datos_para_ia(dinamicas[0]))}{extra}")
         return txt, [f["clave"] for f in campos_de("digital")]
+    if tipo == "whatsapp":
+        txt = ("Escribe los textos del arte de WhatsApp de Jumbo: una imagen cuadrada que manda el cliente o que hace el equipo (no es un mensaje de chat). "
+               "La vigencia y los legales ya van fijos en el arte: no los repitas.\n"
+               "titular: el producto, las categorías o las marcas de la dinámica, máximo 18 palabras, como lo diría la pieza («Cadera de res, solomo extranjero, tetafula o bola de pierna x 500 g»).\n"
+               "oferta: lo que cuesta o el descuento, máximo 14 palabras, con las cifras y el medio de pago tal como vienen («$18.990 c/u o $19.990 c/u», "
+               "«40% con Tarjeta Cencosud o 30% con otro medio de pago»).\n"
+               "cierre: la invitación final, máximo 8 palabras («¡Te esperamos en Jumbo!»). Si el dato dice que solo aplica en tienda, invita a visitar la tienda.\n\n"
+               + _cierre_food(tipo, dinamicas) +
+               f"Datos de esta pieza:\n{_json(X.datos_para_ia(dinamicas[0]))}{extra}")
+        return txt, [f["clave"] for f in campos_de("whatsapp")]
     if tipo == "mail":
         campos = [f["clave"] for f in campos_de("mail", len(dinamicas))]
         bloques = [{"bloque": i, **X.datos_para_ia(g)} for i, g in enumerate(dinamicas, 1)]
@@ -405,8 +424,8 @@ def _cierre_food(tipo: str, dinamicas: list[list[dict]]) -> str:
     """Lo que se ve en las piezas reales de la biblia de Food: se dice el descuento de cada medio de pago, y el cierre cambia según el medio."""
     if not dinamicas or dinamicas[0][0].get("biblia") != "food":
         return ""
-    cierre = ("Cierra con «¡Te esperamos!»." if tipo == "spot"
-              else "Cierra con «Aplica términos y condiciones, vigilada superintendencia financiera de Colombia.».")
+    cierre = {"spot": "Cierra con «¡Te esperamos!».",
+              "cuna": "Cierra con «Aplica términos y condiciones, vigilada superintendencia financiera de Colombia.»."}.get(tipo, "")
     return ("Es una dinámica de descuento de Food: di el porcentaje de cada medio de pago como viene (por ejemplo, «40% con Tarjeta Cencosud o 30% con otro medio de pago»), "
             "las categorías o los productos y hasta cuándo. Si trae un precio (precio ahora, plata + puntos), dilo en pesos con dígitos. " + cierre + "\n\n")
 
@@ -495,6 +514,11 @@ def muestra(tipo: str, dinamicas: list[list[dict]], opciones: dict) -> dict:
                 "pr_oferta": "Pagando con Tarjeta Cencosud" if b["pvp_tmc"] else "", "pr_detalle": b["caracteristicas"].replace("//", " · "), "pr_nota": "",
                 "ci_texto": "¡Te esperamos en tu tienda Jumbo!" if solo_tienda else "Visítanos o compra en",
                 "ci_url": "" if solo_tienda else "www.jumbocolombia.com"}
+    if tipo == "whatsapp":
+        b = dinamicas[0][0]
+        base = b["texto_llamado"] if b["llamado"] else (b["desc_folleto"] or b["desc_sistema"])
+        vig = X.vigencia_corta(b["vigencia"])
+        return {"titular": _recortar(base, 18), "oferta": _precio_final(b) if (b["pvp_tmc"] or b["pvp_oferta"] or b["pvp_regular"]) else "", "cierre": "¡Te esperamos en Jumbo!"}
     if tipo == "mail":
         vig = X.vigencia_corta(dinamicas[0][0]["vigencia"])
         out = {"asunto": "¡Ahorra en grande con Jumbo este fin de semana!", "preheader": f"Ofertas {vig} en Jumbo".strip(),
@@ -515,6 +539,8 @@ def resumen_texto(tipo: str, copy: dict, n_bloques: int = 0) -> str:
     """El copy como texto plano para la columna «Propuesta copy» del Excel."""
     if tipo in ("spot", "cuna"):
         return copy.get("locucion", "")
+    if tipo == "whatsapp":
+        return "\n".join(t for t in (copy.get("titular", ""), copy.get("oferta", ""), copy.get("cierre", "")) if t)
     if tipo == "digital":
         partes = [("PANTALLA 1 · APERTURA", ["ap_titular", "ap_apoyo"]), ("PANTALLA 2 · PRODUCTO Y OFERTA", ["pr_titular", "pr_oferta", "pr_detalle", "pr_nota"]),
                   ("PANTALLA 3 · CIERRE", ["ci_texto", "ci_url"])]

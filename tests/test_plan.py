@@ -656,6 +656,8 @@ def _ia_falsa(monkeypatch):
                 texto["locucion"] = f"¡En Jumbo, {w}! Ven por tu oferta."
             elif "ap_titular" in props:
                 texto.update(ap_titular=f"Titular {w}", pr_titular=f"Producto {w}", ci_texto="Visítanos")
+            elif "oferta" in props and "cierre" in props:
+                texto.update(titular=f"Arte {w}", oferta="40% con Tarjeta Cencosud o 30% con otro medio de pago", cierre="¡Te esperamos en Jumbo!")
             else:
                 texto.update(asunto=f"Asunto {w}", hero_titular=f"Portada {w}", cta="¡Visítanos!")
         return {"choices": [{"message": {"content": j.dumps(texto)}}]}
@@ -670,7 +672,7 @@ def test_opciones_de_copy_por_categoria_y_el_excel_usa_la_elegida(admin, monkeyp
     c = _usuario(admin, "plan10", {"jumbo": ["plan_medios"]})
     pid = c.post("/api/plan", files={"archivo": ("p.xlsx", _libro(), "application/octet-stream")}, headers=H).json()["id"]
     d = c.get(f"/api/plan/{pid}").json()
-    assert d["opciones"]["n_copys"] == {"spot": 1, "cuna": 1, "digital": 1, "mail": 1} and d["max_copys"] == 5
+    assert d["opciones"]["n_copys"] == {"spot": 1, "cuna": 1, "digital": 1, "whatsapp": 1, "mail": 1} and d["max_copys"] == 5
     op = f"/api/plan/{pid}/opciones"
     base = {"duracion_spot": 10, "duracion_cuna": 20}
     for malo in (0, 6, "tres"):
@@ -802,7 +804,7 @@ def test_diagramaciones_y_lo_que_aprende(admin, monkeypatch):
     assert ps2["digital"]["diag"] == 0 and ps2["mail"]["diag"] == 1
     # lo aprendido se lo muestran a la IA como ejemplo (sin datos de otro plan en los campos)
     # y la administración puede borrarlo
-    assert admin.delete("/api/plan-aprendizaje", headers=H).json() == {"diagramaciones": [], "copys_aprobados": {"spot": 0, "cuna": 0, "digital": 0, "mail": 0}}
+    assert admin.delete("/api/plan-aprendizaje", headers=H).json() == {"diagramaciones": [], "copys_aprobados": {"spot": 0, "cuna": 0, "digital": 0, "whatsapp": 0, "mail": 0}}
     admin.put("/api/ia", json={"clave": ""}, headers=H)
 
 
@@ -867,7 +869,7 @@ def test_la_biblia_de_food_se_lee_por_medio(admin):
     # una pieza por dinámica y por medio de Jumbo: los medios de Metro quedan fuera
     assert [(p["tipo"], p["hoja"]) for p in d["piezas"]] == [
         ("spot", "Food · TV"), ("spot", "Food · TV"), ("cuna", "Food · Cuña"), ("digital", "Food · Digital"), ("whatsapp", "Food · WhatsApp")]
-    assert [p["con_copy"] for p in d["piezas"]] == [True, True, True, True, False]
+    assert [p["con_copy"] for p in d["piezas"]] == [True, True, True, True, True]      # WhatsApp también lleva copy
     assert any("no dicen en qué medio" in a for a in d["avisos"]) and d["ignoradas"] == ["Propuesta Dinamica FDS  (3)"]
     assert {x["agrupado"] for x in d["descartadas_detalle"]} == {"METRO"}
     pollo = d["piezas"][0]["dinamicas"][0]
@@ -996,7 +998,7 @@ def test_la_ppt_de_food(admin, monkeypatch):
     assert "BIBLIA FOOD" in textos[0] and "Biblia Food" in todo
     assert "en pollo refrigerado bucanero" in todo                   # el título de la dinámica en frase, no en mayúsculas sostenidas
     assert "2.000 Unidades nacionales" in todo                    # los legales del cliente van con su dinámica
-    assert "WHATSAPP" in todo and "se trabaja a mano" in todo     # el medio sin texto va resumido
+    assert "WHATSAPP" in todo and "Textos del arte".upper() in todo    # WhatsApp es una pieza más, con los textos del arte
     # el Excel de apoyo se arma solo la primera vez
     assert c.get(f"/api/plan/{pid}/excel").status_code == 200
     admin.put("/api/ia", json={"clave": ""}, headers=H)
@@ -1119,4 +1121,62 @@ def test_el_boceto_del_mail_dice_donde_esta_cada_bloque(admin, monkeypatch):
     assert c.get(f"/api/plan/{pid}/piezas/{spot['id']}/wireframe-mapa").status_code == 404
     sin = _usuario(admin, "sinplan4", {"tarjeta": ["generar"]})
     assert sin.get(f"/api/plan/{pid}/piezas/{mail['id']}/wireframe-mapa").status_code == 403
+    admin.put("/api/ia", json={"clave": ""}, headers=H)
+
+
+def test_whatsapp_es_una_pieza_con_copy_despues_de_digital(admin, monkeypatch):
+    admin.put("/api/ia", json={"clave": "sk-test-" + "o" * 40}, headers=H)
+    ia = _ia_falsa(monkeypatch)
+    c = _usuario(admin, "plan27", {"jumbo": ["plan_medios"]})
+    pid = c.post("/api/plan", files={"archivo": ("Food.xlsx", _libro_food(), "application/octet-stream")}, data={"biblia": "food"}, headers=H).json()["id"]
+    d = c.get(f"/api/plan/{pid}").json()
+    wa = next(p for p in d["piezas"] if p["tipo"] == "whatsapp")
+    assert wa["con_copy"] and wa["wireframe"] and wa["estado"] == "pendiente"
+    assert [x["clave"] for x in wa["campos"]] == ["titular", "oferta", "cierre"]
+    assert c.put(f"/api/plan/{pid}/opciones", json={"duracion_spot": 10, "duracion_cuna": 10, "n_copys": {"whatsapp": 2}}, headers=H).status_code == 200
+    c.post(f"/api/plan/{pid}/generar", json={}, headers=H)
+    assert _esperar(c, pid)["estado"] == "listo"
+    d = c.get(f"/api/plan/{pid}").json()
+    wa = next(p for p in d["piezas"] if p["tipo"] == "whatsapp")
+    assert wa["estado"] == "listo" and wa["copy"]["titular"].startswith("Arte ") and len(wa["alternativas"]) == 2
+    prompt = next(p for p in ia["prompts"] if "arte de WhatsApp" in p)
+    assert "no es un mensaje de chat" in prompt and "dinámica de descuento de Food" in prompt
+    # el boceto es el arte cuadrado con los textos
+    w = c.get(f"/api/plan/{pid}/piezas/{wa['id']}/wireframe.png?v={wa['version']}")
+    assert w.status_code == 200 and w.content[:8] == b"\x89PNG\r\n\x1a\n"
+    # ajustar un texto del arte con IA
+    r = c.post(f"/api/plan/{pid}/piezas/{wa['id']}/ajustar", json={"campo": "oferta", "indicacion": "más corto"}, headers=H)
+    assert r.status_code == 200 and r.json()["copy"]["oferta"].startswith("Ajustado con") and r.json()["copy"]["titular"] == wa["copy"]["titular"]
+    # en la PPT va después de digital y antes del mail, con sus textos
+    assert c.post(f"/api/plan/{pid}/aprobar", headers=H).status_code == 200
+    textos, _ = _textos_pptx(c.get(f"/api/plan/{pid}/ppt").content)
+    separadores = [t.split()[0] for t in textos if "pieza" in t and t.split()[0] in ("TV", "CUÑAS", "DIGITAL", "WHATSAPP", "MAIL")]
+    assert separadores.index("DIGITAL") < separadores.index("WHATSAPP")
+    assert any("Titular del arte" in t and "Arte " in t for t in textos)
+    # el Excel lleva su boceto y su copy
+    wb = openpyxl.load_workbook(io.BytesIO(c.get(f"/api/plan/{pid}/excel").content))
+    assert len(wb["Plan Jumbo"]._images) >= 2
+    admin.put("/api/ia", json={"clave": ""}, headers=H)
+
+
+def test_planes_de_antes_esperan_la_propuesta_de_whatsapp(admin, monkeypatch):
+    from backend.core import plan_servicio
+    from backend.db.conexion import db
+    admin.put("/api/ia", json={"clave": "sk-test-" + "p" * 40}, headers=H)
+    _ia_falsa(monkeypatch)
+    c = _usuario(admin, "plan28", {"jumbo": ["plan_medios"]})
+    pid = c.post("/api/plan", files={"archivo": ("Food.xlsx", _libro_food(), "application/octet-stream")}, data={"biblia": "food"}, headers=H).json()["id"]
+    c.post(f"/api/plan/{pid}/generar", json={}, headers=H)
+    assert _esperar(c, pid)["estado"] == "listo"
+    wa = next(p for p in c.get(f"/api/plan/{pid}").json()["piezas"] if p["tipo"] == "whatsapp")
+    # así quedaba una pieza de WhatsApp antes de que llevara copy: sin copy y «sin_copy»
+    with db() as cx:
+        cx.execute("UPDATE plan_pieza SET copy=NULL, origen=NULL, alternativas='[]', estado='sin_copy' WHERE id=?", (wa["id"],))
+        plan_servicio.al_arrancar(cx)
+    wa = next(p for p in c.get(f"/api/plan/{pid}").json()["piezas"] if p["tipo"] == "whatsapp")
+    assert wa["estado"] == "pendiente" and wa["copy"] is None
+    assert c.post(f"/api/plan/{pid}/aprobar", headers=H).status_code == 409                    # no se aprueba con una pieza sin texto
+    r = c.post(f"/api/plan/{pid}/piezas/{wa['id']}/regenerar", json={}, headers=H)
+    assert r.status_code == 200 and r.json()["copy"]["titular"].startswith("Arte ")
+    assert c.post(f"/api/plan/{pid}/aprobar", headers=H).status_code == 200
     admin.put("/api/ia", json={"clave": ""}, headers=H)

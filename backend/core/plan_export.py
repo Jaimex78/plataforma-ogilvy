@@ -87,6 +87,9 @@ def construir(plan: dict, piezas: list[dict], destino: Path) -> Path:
         if tipo == "digital" and copy:
             img_bytes = W.digital_png(copy, p["dinamicas"][0], _titulo_pieza(p), p.get("diag", 0))
             vista_w = 640
+        elif tipo == "whatsapp" and copy:
+            img_bytes = W.whatsapp_png(copy, p["dinamicas"][0], _titulo_pieza(p))
+            vista_w = 560
         elif tipo == "mail" and copy:
             img_bytes = W.mail_png(copy, p["dinamicas"], f"Mail · {p['hoja']}", p.get("diag", 0))
             vista_w = 470
@@ -113,7 +116,7 @@ def construir(plan: dict, piezas: list[dict], destino: Path) -> Path:
             fin = fila - 1
             filas_pieza.append((ini, fin, g))
             # copy de esta dinámica (spot, cuña, digital: una por pieza; mail: una por bloque)
-            if tipo in ("spot", "cuna", "digital"):
+            if tipo in ("spot", "cuna", "digital", "whatsapp"):
                 txt = IA.resumen_texto(tipo, copy)
             elif tipo == "mail":
                 txt = IA.resumen_bloque(copy, gi)

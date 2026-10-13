@@ -493,6 +493,69 @@ def digital_png(copy: dict, grupo: list[dict], titulo: str = "", diag: int = 0) 
     return L.png()
 
 
+# ---------------------------------------------------------------------------- WHATSAPP
+def whatsapp_png(copy: dict, grupo: list[dict], titulo: str = "", diag: int = 0) -> bytes:
+    """El arte cuadrado de WhatsApp en grises: titular arriba, la oferta, la foto, el llamado de cierre, la vigencia y los legales.
+    El arte lo manda el cliente o lo hace el equipo; aquí solo se ve dónde va cada texto."""
+    mx, art, gap, nw = 28, 440, 26, 220
+    w = mx * 2 + art + gap + nw
+    top, p = 66, 14
+    h = top + art + 30
+    L = Lienzo(w, h)
+    L.texto(mx, 18, "WHATSAPP", 11, 800, C["suave"])
+    L.texto(mx, 34, titulo or _nombre(grupo), 17, 800, C["texto"], ancho=w - mx * 2, max_lineas=1)
+    L.rect(mx, top, art, art, fill=C["panel"], line=C["linea"], r=4, ancho=1.5)
+    x, iw = mx + p, art - 2 * p
+    y = top + p
+    # titular
+    tit = (copy.get("titular") or "").strip()
+    medida = Lienzo(10, 10, seco=True)
+    alto_t = min(78, max(44, medida.texto(0, 0, tit or " ", 14, 800, ancho=iw - 24, inter=1.22, max_lineas=3) + 22))
+    L.rect(x, y, iw, alto_t, fill=C["oscuro"], r=10)
+    L.texto(x + 12, y + 10, tit, 14, 800, C["blanco"], ancho=iw - 24, inter=1.22, max_lineas=3, align="center")
+    y += alto_t + 10
+    # oferta
+    oferta = (copy.get("oferta") or "").strip()
+    px = 28 if len(oferta) <= 22 else 20 if len(oferta) <= 40 else 15
+    alto_o = max(54, medida.texto(0, 0, oferta or " ", px, 800, ancho=iw - 24, inter=1.15, max_lineas=2) + 22)
+    L.rect(x, y, iw, alto_o, fill=C["blanco"], line=C["trazo"], r=8)
+    L.texto(x + 12, y + (alto_o - medida.texto(0, 0, oferta or " ", px, 800, ancho=iw - 24, inter=1.15, max_lineas=2)) / 2, oferta, px, 800, C["texto"], ancho=iw - 24, inter=1.15, max_lineas=2, align="center")
+    y += alto_o + 10
+    # foto, cierre, vigencia y legales (alturas fijas al fondo)
+    pie = 8 + 36 + 8 + 20 + 6 + 38
+    foto_h = max(80, top + art - p - pie - y)
+    L.foto(x, y, iw, foto_h, "FOTO DEL PRODUCTO", r=8)
+    y += foto_h + 8
+    cierre = (copy.get("cierre") or "").strip()
+    L.rect(x, y, iw - 58, 36, fill=C["oscuro"], r=8)
+    L.texto(x + 8, y + 9, cierre, 15, 800, C["blanco"], ancho=iw - 74, align="center", max_lineas=1)
+    L.circulo(x + iw - 24, y + 18, 19, fill=C["caja"], line=C["linea"])
+    L.texto(x + iw - 48, y + 13, "LOGO", 8, 800, C["suave"], ancho=48, align="center")
+    y += 36 + 8
+    vig = X.vigencia_franja(grupo[0].get("vigencia", "")) if grupo else ""
+    L.texto(x, y, vig or "VÁLIDO DEL … AL …", 11, 800, C["oscuro"], ancho=iw, align="center", max_lineas=1)
+    y += 20 + 6
+    for i, ww in enumerate((1, .97, 1, .7)):
+        L.rect(x, y + i * 9, iw * ww, 5, fill=C["suave"], r=2)
+    # notas de armado
+    nx = mx + art + gap
+    yy = top + 4
+    for etq, txt in (("ARTE", "Imagen cuadrada. La manda el cliente o la hace el equipo."),
+                     ("TITULAR", "Franja de arriba: el producto o las categorías."),
+                     ("OFERTA", "El precio o el descuento, lo más grande del arte."),
+                     ("CIERRE", "El llamado de abajo. Va con el logo de Jumbo."),
+                     ("FIJO", "La vigencia y los legales los pone el cliente.")):
+        L.etiqueta(nx, yy, etq)
+        yy += 24 + L.texto(nx, yy + 24, txt, 11, 500, C["suave"], ancho=nw, inter=1.35) + 12
+    nota = _nota_diseno(grupo)
+    if nota:
+        alto_n = L.alto_texto(nota, 11, 600, nw - 16, inter=1.3)
+        L.rect(nx, yy, nw, alto_n + 28, fill=C["blanco"], line=C["linea"], r=6)
+        L.etiqueta(nx + 8, yy + 7, "NOTA PARA DISEÑO", px=8, peso=800)
+        L.texto(nx + 8, yy + 25, nota, 11, 600, C["oscuro"], ancho=nw - 16, inter=1.3)
+    return L.png()
+
+
 # ---------------------------------------------------------------------------- MAIL
 MW, GUT, MARG = 600, 190, 24
 

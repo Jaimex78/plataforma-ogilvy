@@ -15,6 +15,7 @@ const ICONO = {
   cuna: '<rect x="3" y="9" width="18" height="11" rx="2"/><path d="M7 9l9-5"/><circle cx="9" cy="14.5" r="2.5"/><path d="M15 13h3M15 16h3"/>',
   digital: '<rect x="7" y="3" width="10" height="18" rx="2"/><path d="M11 18h2"/>',
   mail: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/>',
+  whatsapp: '<path d="M4 20l1.3-4A8 8 0 1 1 8 18.7z"/><path d="M9 9.5c0 3 2.5 5.5 5.5 5.5l1-1.5-2-1-.8.8c-.8-.4-1.600-1.200-2-2l.8-.8-1-2z"/>',
   otro: '<path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/>',
 };
 
@@ -34,6 +35,9 @@ const AYUDA = {
   hero_titular: 'El título grande de la portada del mail.',
   hero_apoyo: 'Una línea debajo del título, por ejemplo la vigencia. Puede quedar vacía.',
   cta: 'El texto del botón que cierra el mail.',
+  titular: 'La franja de arriba del arte: el producto, las categorías o las marcas.',
+  oferta: 'Lo más grande del arte: el precio o el descuento con su medio de pago, como vienen del cliente.',
+  cierre: 'El llamado de abajo, junto al logo de Jumbo. La vigencia y los legales los pone el cliente.',
 };
 const ayudaDe = (clave, z) => {
   if (AYUDA[clave]) return AYUDA[clave];
@@ -184,7 +188,7 @@ function guia() {
 
 // --- cómo quieren que suenen los textos: tono, instrucciones y documento de branding
 const tonoDe = k => P.tonos.find(x => x.clave === k) || P.tonos[0];
-const CATEGORIAS = ['spot', 'cuna', 'digital', 'mail'];
+const CATEGORIAS = ['spot', 'cuna', 'digital', 'whatsapp', 'mail'];
 function copysCampos() {
   const tipos = CATEGORIAS.filter(t => P.piezas.some(z => z.tipo === t && z.con_copy));
   if (!tipos.length) return '';
@@ -329,7 +333,7 @@ function listaPiezas() {
 
 const tipoDe = z => {
   const d = z.dinamicas[0] || {};
-  return z.tipo_nombre + (['spot', 'cuna', 'digital'].includes(z.tipo) ? (d.biblia === 'food' ? ' · dinámica de descuento' : d.llamado ? ' · varias marcas' : ' · producto') : '');
+  return z.tipo_nombre + (['spot', 'cuna', 'digital', 'whatsapp'].includes(z.tipo) ? (d.biblia === 'food' ? ' · dinámica de descuento' : d.llamado ? ' · varias marcas' : ' · producto') : '');
 };
 const tituloDe = z => {
   if (z.tipo === 'mail') return `${z.dinamicas.length} bloque${z.dinamicas.length === 1 ? '' : 's'}: ${corto(z.dinamicas.map(d => d.llamado ? 'llamado' : d.nombre).join(', '), 70)}`;
@@ -341,7 +345,7 @@ const previaDe = z => {
   if (z.estado === 'error') return z.mensaje;
   if (!z.copy) return 'Todavía sin texto.';
   const c = z.copy;
-  return corto(z.tipo === 'digital' ? [c.ap_titular, c.pr_titular].filter(Boolean).join('  →  ') : z.tipo === 'mail' ? c.asunto : c.locucion, 120);
+  return corto(z.tipo === 'digital' ? [c.ap_titular, c.pr_titular].filter(Boolean).join('  →  ') : z.tipo === 'whatsapp' ? [c.titular, c.oferta].filter(Boolean).join('  →  ') : z.tipo === 'mail' ? c.asunto : c.locucion, 120);
 };
 
 function etiquetas(z) {
@@ -434,13 +438,15 @@ function diagramaciones(z) {
 function cuerpo(z) {
   if (!z.con_copy) return `<div class="pz-cuerpo"><p class="sm muted">Esta hoja no lleva texto de propuesta: solo se limpió y va en el Excel.</p>${datosExcel(z)}</div>`;
   if (z.estado === 'error') return `<div class="pz-cuerpo"><div class="aviso warn">${X.esc(z.mensaje)}</div><button class="btn sm" data-regen="${z.id}">Intentar de nuevo</button>${datosExcel(z)}</div>`;
-  if (!z.copy) return `<div class="pz-cuerpo"><p class="sm muted">Todavía sin propuesta. Pulsa «Generar propuestas» arriba.</p>${datosExcel(z)}</div>`;
+  if (!z.copy) return `<div class="pz-cuerpo">${P.estado === 'limpio' ? '<p class="sm muted">Todavía sin propuesta. Pulsa «Generar propuestas» arriba.</p>'
+    : `<p class="sm muted">Esta pieza todavía no tiene propuesta (el plan es de antes de que este medio llevara texto).</p><button class="btn sm k" data-regen="${z.id}">Escribir la propuesta de esta pieza</button>`}${datosExcel(z)}</div>`;
   const wf = z.wireframe ? `<div class="wf-bloque ${z.tipo}"><button class="wf" data-ver="${z.id}" aria-label="Ver el boceto grande"><img data-api-src="/api/plan/${P.id}/piezas/${z.id}/wireframe.png?v=${z.version}" alt="Boceto en grises de ${X.esc(z.titulo)}"></button>
     <p class="xs muted" style="margin-top:6px">Boceto en grises: muestra dónde va cada texto, sin diseño. Clic para verlo grande. Se actualiza al guardar.</p>${diagramaciones(z)}</div>` : '';
   const g = grupos(z);
   const gr = ([n, cs]) => `<section class="cf-g"><h4>${X.esc(tituloGrupo(z, n))}</h4>${GRUPO_AYUDA[n] ? `<p class="ayuda">${X.esc(GRUPO_AYUDA[n])}</p>` : ''}${cs.map(c => campo(z, c)).join('')}</section>`;
   const pie = `${acciones(z)}${versiones(z)}${datosExcel(z)}`;
   if (z.tipo === 'digital') return `<div class="pz-cuerpo">${opcionesHtml(z)}${wf}<div class="tres-col">${g.map(gr).join('')}</div>${pie}</div>`;
+  if (z.tipo === 'whatsapp') return `<div class="pz-cuerpo">${opcionesHtml(z)}<div class="wa-cols"><div>${g.map(gr).join('')}${pie}</div>${wf}</div></div>`;
   if (z.tipo === 'mail') {
     const orden = [...g.filter(([n]) => n !== 'Cierre'), ...g.filter(([n]) => n === 'Cierre')];
     return `<div class="pz-cuerpo mail-cols"><div>${opcionesHtml(z)}${orden.map(gr).join('')}${pie}</div>${wf}</div>`;
@@ -738,7 +744,7 @@ export async function panelBackup(ctx, el) {
 export async function panelAprendizaje(ctx, el) {
   X = ctx;
   const d = await X.api('/plan-aprendizaje');
-  const NOM = { spot: 'spots', cuna: 'cuñas', digital: 'digitales', mail: 'mails' };
+  const NOM = { spot: 'spots', cuna: 'cuñas', digital: 'digitales', whatsapp: 'WhatsApp', mail: 'mails' };
   const total = Object.values(d.copys_aprobados).reduce((a, b) => a + b, 0);
   el.innerHTML = `<div class="panel"><h2>Lo que ha aprendido el plan de medios</h2>
     <p class="sm muted" style="margin-bottom:14px">Cada vez que alguien descarga un Excel, la plataforma recuerda dos cosas: qué diagramación dejó para cada tipo de campaña y los copys que quedaron en el plan. Así propone primero la diagramación que más se ha dejado y le muestra a la IA ejemplos de textos que ya pasaron. Los textos de ejemplo (sin llave de OpenAI) nunca se aprenden.</p>

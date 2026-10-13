@@ -621,3 +621,7 @@ details.otra-d[open]>summary{margin-bottom:6px}
 .wf-bloque .wf{position:relative}
 .wf-mark{position:absolute;left:0;right:0;border:2px solid var(--primario);background:rgba(0,166,81,.08);border-radius:6px;pointer-events:none;transition:top .25s var(--ease),height .25s var(--ease)}
 .wf-bloque.mail{align-self:start}
+
+/* arte de WhatsApp */
+.wa-cols{display:grid;grid-template-columns:minmax(300px,1fr) minmax(0,1.1fr);gap:26px;align-items:start}
+@media(max-width:1000px){.wa-cols{grid-template-columns:1fr}}
