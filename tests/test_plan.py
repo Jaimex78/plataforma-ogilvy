@@ -948,6 +948,7 @@ def test_el_check_y_la_ppt_llevan_lo_ultimo(admin, monkeypatch):
     todo = " ".join(textos)
     assert "Propuesta de textos" in textos[0] and "Día del padre" in textos[0] and "Plan23" in textos[0]
     assert "Spots de TV" not in todo and "TV" in todo and "CUÑAS" in todo and "DIGITAL" in todo and "MAIL" in todo
+    assert any("Bloque 1 y 2" in t and "Mail" in t for t in textos)                           # el mail se reparte: nada se corta
     spot = next(p for p in d["piezas"] if p["tipo"] == "spot")
     assert spot["copy"]["locucion"] in todo                                                    # la opción elegida va en la lámina
     otras = [a["resumen"] for a in spot["alternativas"] if a["slot"] != spot["slot"]]
@@ -1091,4 +1092,31 @@ def test_referencias_y_material_extra(admin, monkeypatch):
     assert lim.status_code == 422 and "hasta 12" in lim.json()["detail"]
     sin = _usuario(admin, "sinplan3", {"tarjeta": ["generar"]})
     assert sin.post(url, files=arch(pdf), headers=H).status_code == 403 and sin.get(f"{url}/x").status_code == 403
+    admin.put("/api/ia", json={"clave": ""}, headers=H)
+
+
+def test_el_boceto_del_mail_dice_donde_esta_cada_bloque(admin, monkeypatch):
+    admin.put("/api/ia", json={"clave": "sk-test-" + "n" * 40}, headers=H)
+    _ia_falsa(monkeypatch)
+    c = _usuario(admin, "plan26", {"jumbo": ["plan_medios"]})
+    pid = c.post("/api/plan", files={"archivo": ("p.xlsx", _libro(), "application/octet-stream")}, headers=H).json()["id"]
+    c.post(f"/api/plan/{pid}/generar", json={}, headers=H)
+    assert _esperar(c, pid)["estado"] == "listo"
+    d = c.get(f"/api/plan/{pid}").json()
+    mail = next(p for p in d["piezas"] if p["tipo"] == "mail")
+    m = c.get(f"/api/plan/{pid}/piezas/{mail['id']}/wireframe-mapa?v={mail['version']}")
+    assert m.status_code == 200
+    m = m.json()
+    assert len(m["bloques"]) == len(mail["dinamicas"])
+    tramos = [m["portada"]] + m["bloques"] + [m["cierre"]]
+    assert all(0 <= a < b <= 1.0001 for a, b in tramos)
+    assert all(tramos[i][1] <= tramos[i + 1][0] + 0.001 for i in range(len(tramos) - 1))     # en orden y sin pisarse
+    # cambiar la diagramación mueve los bloques
+    otra = c.post(f"/api/plan/{pid}/piezas/{mail['id']}/diagramacion", json={"diag": 2}, headers=H).json()
+    m2 = c.get(f"/api/plan/{pid}/piezas/{mail['id']}/wireframe-mapa?v={otra['version']}").json()
+    assert m2["bloques"] != m["bloques"]
+    spot = next(p for p in d["piezas"] if p["tipo"] == "spot")
+    assert c.get(f"/api/plan/{pid}/piezas/{spot['id']}/wireframe-mapa").status_code == 404
+    sin = _usuario(admin, "sinplan4", {"tarjeta": ["generar"]})
+    assert sin.get(f"/api/plan/{pid}/piezas/{mail['id']}/wireframe-mapa").status_code == 403
     admin.put("/api/ia", json={"clave": ""}, headers=H)

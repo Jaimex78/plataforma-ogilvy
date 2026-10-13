@@ -251,6 +251,14 @@ def wireframe(pid: int, zid: int, v: int = 0, u: dict = Depends(PLAN)):
     return Response(png, media_type="image/png", headers={"Cache-Control": "private, max-age=3600"})
 
 
+@router.get("/api/plan/{pid}/piezas/{zid}/wireframe-mapa")
+def wireframe_mapa(pid: int, zid: int, v: int = 0, u: dict = Depends(PLAN)):
+    try:
+        return S.mapa_mail(pid, zid)
+    except S.ErrorPlan as e:
+        _err(e)
+
+
 @router.get("/api/plan/{pid}/piezas/{zid}/word")
 def word(pid: int, zid: int, u: dict = Depends(PLAN)):
     try:

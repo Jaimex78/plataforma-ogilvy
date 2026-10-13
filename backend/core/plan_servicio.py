@@ -694,6 +694,31 @@ def _aprender(pid: int, piezas: list[dict]):
         c.execute("UPDATE plan SET meta=? WHERE id=?", (json.dumps(m, ensure_ascii=False, default=str), pid))
 
 
+_mapas: dict = {}
+
+
+def mapa_mail(pid: int, zid: int) -> dict:
+    """Dónde queda cada parte del boceto del mail (portada, cada bloque, cierre) como fracciones del alto de la imagen.
+    Sirve para que el boceto siga al texto mientras se lee. Se guarda por versión de la pieza: dibujar el mail cuesta."""
+    with db() as c:
+        _plan_row(c, pid)
+        r = c.execute("SELECT * FROM plan_pieza WHERE id=? AND plan_id=?", (zid, pid)).fetchone()
+        defectos = _defectos(c, pid)
+    if not r or r["tipo"] != "mail":
+        raise ErrorPlan("Esta pieza no es un mail.", 404)
+    clave = (zid, r["actualizado"], r["diag"], defectos.get("mail"))
+    if clave not in _mapas:
+        din = json.loads(r["filas"])
+        copy = json.loads(r["copy"]) if r["copy"] else IA.vacio("mail", len(din))
+        m: dict = {}
+        W.mail_png(copy, din, f"Mail · {r['hoja']}", _diag_de(r, defectos), m)
+        alto = m["alto"]
+        _mapas.clear() if len(_mapas) > 200 else None
+        _mapas[clave] = {"portada": [m["portada"][0] / alto, m["portada"][1] / alto], "bloques": [[a / alto, b / alto] for a, b in m["bloques"]],
+                         "cierre": [m["cierre"][0] / alto, m["cierre"][1] / alto]}
+    return _mapas[clave]
+
+
 def exportar(pid: int) -> Path:
     """Arma el Excel con el copy elegido de cada pieza tal como está ahora (incluidas las ediciones y los ajustes con IA)."""
     with db() as c:
