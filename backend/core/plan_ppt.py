@@ -389,6 +389,28 @@ def _sin_texto(prs, grupo: str, ps: list[dict], n: int, etiqueta: str):
         _texto(s, MARGEN, y + 0.05, 8, 0.3, f"y {len(ps) - 9} más.", pt=12, color=GRIS)
 
 
+def _referencias(prs, refs: list[dict], n: int, etiqueta: str):
+    """Lámina final: los archivos de referencia que se adjuntaron al plan y, de las imágenes, una miniatura."""
+    s = _lamina(prs)
+    _marco(s, n, etiqueta)
+    _texto(s, MARGEN, 0.5, 11, 0.7, "Material de referencia", pt=28, negrita=True)
+    _texto(s, MARGEN, 1.15, 11.5, 0.4, "Lo que se adjuntó a este plan como guía o material extra.", pt=13, color=GRIS)
+    nombres = {"texto": "Documento", "imagen": "Imagen", "archivo": "Archivo"}
+    y = 1.85
+    for r in refs[:12]:
+        _forma(s, MARGEN, y, 6.4, 0.38, GRIS_CLARO if int((y - 1.85) / 0.42) % 2 == 0 else BLANCO, redondeo=0.12)
+        _texto(s, MARGEN + 0.15, y, 4.5, 0.38, r["nombre"][:58], pt=11, ancla=MSO_ANCHOR.MIDDLE)
+        _texto(s, MARGEN + 4.7, y, 1.6, 0.38, f"{nombres.get(r['tipo'], 'Archivo')} · {r['kb']} KB", pt=10, color=GRIS, ancla=MSO_ANCHOR.MIDDLE, alinea=PP_ALIGN.RIGHT)
+        y += 0.42
+    imgs = [r for r in refs if r.get("imagen")][:6]
+    x0, w, h = 7.4, 2.6, 2.0
+    for i, r in enumerate(imgs):
+        cx, cy = x0 + (i % 2) * (w + 0.15), 1.85 + (i // 2) * (h + 0.35)
+        _forma(s, cx, cy, w, h, GRIS_CLARO, redondeo=0.04)
+        _imagen(s, r["imagen"], cx + 0.06, cy + 0.06, w - 0.12, h - 0.12)
+        _texto(s, cx, cy + h + 0.02, w, 0.28, r["nombre"][:34], pt=9, color=GRIS)
+
+
 # ---------------------------------------------------------------------------- armado
 def construir(plan: dict, piezas: list[dict]) -> bytes:
     """plan: {nombre, biblia, campana, duracion_spot, duracion_cuna, aprobado: {por, en}}.
@@ -432,6 +454,9 @@ def construir(plan: dict, piezas: list[dict]) -> bytes:
             else:
                 copy = p.get("copy") or IA.vacio("mail", len(p["dinamicas"]))
                 _mail(prs, p, n, plan, etiqueta, W.mail_png(copy, p["dinamicas"], f"Mail · {p['hoja']}", p.get("diag", 0)))
+    if plan.get("referencias"):
+        n += 1
+        _referencias(prs, plan["referencias"], n, etiqueta)
     prs.core_properties.title = f"Jumbo · Biblia {plan['biblia']} · {plan['nombre']}"
     prs.core_properties.author = "Ogilvy · Plataforma de plan de medios"
     buf = io.BytesIO()

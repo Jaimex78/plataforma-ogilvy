@@ -116,6 +116,37 @@ def quitar_branding(pid: int, u: dict = Depends(PLAN)):
     return S.detalle(pid)
 
 
+@router.post("/api/plan/{pid}/referencias", dependencies=CSRF)
+async def subir_referencias(pid: int, archivos: list[UploadFile] = File(...), u: dict = Depends(PLAN)):
+    leidos = [(a.filename or "archivo", await a.read(S.RF.MAX_BYTES + 1)) for a in archivos]
+    try:
+        await run_in_threadpool(S.agregar_referencias, pid, leidos, u.get("nombre") or u.get("usuario") or "")
+    except S.ErrorPlan as e:
+        _err(e)
+    seg.auditar(u, "plan_referencia", str(pid), ", ".join(n for n, _ in leidos)[:200])
+    return S.detalle(pid)
+
+
+@router.get("/api/plan/{pid}/referencias/{rid}")
+def bajar_referencia(pid: int, rid: str, u: dict = Depends(PLAN)):
+    try:
+        ruta, nombre, tipo = S.ruta_referencia(pid, rid)
+    except S.ErrorPlan as e:
+        _err(e)
+    seg.auditar(u, "descargar", nombre)
+    return FileResponse(ruta, filename=nombre, media_type="application/octet-stream", headers={"X-Content-Type-Options": "nosniff"})
+
+
+@router.delete("/api/plan/{pid}/referencias/{rid}", dependencies=CSRF)
+def quitar_referencia(pid: int, rid: str, u: dict = Depends(PLAN)):
+    try:
+        S.quitar_referencia(pid, rid)
+    except S.ErrorPlan as e:
+        _err(e)
+    seg.auditar(u, "plan_referencia_quitada", f"{pid}/{rid}")
+    return S.detalle(pid)
+
+
 @router.post("/api/plan/{pid}/generar", dependencies=CSRF)
 def generar(pid: int, d: Generar | None = None, u: dict = Depends(PLAN)):
     try:
