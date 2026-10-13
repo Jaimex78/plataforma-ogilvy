@@ -599,3 +599,13 @@ details.mas>summary{list-style:none;cursor:pointer}details.mas>summary::-webkit-
 details.otra-d>summary{cursor:pointer;font-weight:700;font-size:14px}
 details.otra-d[open]>summary{margin-bottom:6px}
 .diag-desc{margin:6px 0 8px}
+
+/* elegir la biblia antes de subir el Excel */
+.biblias{margin:18px 0 12px}
+.biblias-fila{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;margin-top:8px;max-width:760px}
+.biblia{display:flex;flex-direction:column;gap:4px;text-align:left;border:1px solid var(--g150);background:#fff;border-radius:14px;padding:14px 16px;cursor:pointer;font:inherit;color:var(--ink);transition:all var(--dur) var(--ease)}
+.biblia b{font-size:15px}
+.biblia span{font-size:12.5px;color:var(--g700);line-height:1.4}
+.biblia:hover{border-color:var(--primario)}
+.biblia.on{border-color:var(--primario);background:var(--primario-bg);box-shadow:inset 0 0 0 1px var(--primario)}
+.zona.bloqueada{opacity:.55;cursor:not-allowed}

@@ -139,6 +139,12 @@ def main():
         st, x = c.pedir("GET", f"/api/plan/{pid}/excel", crudo=True)
         wb = openpyxl.load_workbook(io.BytesIO(x))
         paso("Excel de salida", st == 200 and wb.sheetnames[0] == "Plan Jumbo" and "Limpieza" in wb.sheetnames and len(wb["Plan Jumbo"]._images) == 2, ", ".join(wb.sheetnames))
+        paso("Sin check no hay PPT", c.pedir("GET", f"/api/plan/{pid}/ppt")[0] == 409)
+        paso("Da el check", c.pedir("POST", f"/api/plan/{pid}/aprobar", {})[0] == 200)
+        st, datos = c.pedir("GET", f"/api/plan/{pid}/ppt", crudo=True)
+        from pptx import Presentation
+        prs = Presentation(io.BytesIO(datos)) if st == 200 else None
+        paso("PPT del plan", st == 200 and len(prs.slides) >= 8, f"{len(prs.slides) if prs else 0} láminas, {len(datos or b'')//1024} KB")
         paso("Backup: nada que mover en un plan nuevo", c.pedir("POST", "/api/plan-backup/ejecutar", {})[1].get("planes") == 0)
         print("\nTodo bien.")
     finally:

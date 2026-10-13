@@ -220,7 +220,7 @@ def test_flujo_completo_sin_llave(admin):
     # tipo de hoja: se puede cambiar antes de generar; después no
     assert c.put(f"/api/plan/{pid}/hojas", json={"hoja": "Digital", "tipo": "mail"}, headers=H).status_code == 409
     # Excel de entrega
-    assert c.get(f"/api/plan/{pid}/excel").status_code == 404
+    assert c.get(f"/api/plan/{pid}/excel").status_code == 200      # nunca se armó: se arma al pedirlo, con lo último
     assert c.post(f"/api/plan/{pid}/exportar", headers=H).status_code == 200
     x = c.get(f"/api/plan/{pid}/excel")
     assert x.status_code == 200 and "Plan%20Jumbo" in x.headers["content-disposition"].replace(" ", "%20")
@@ -498,10 +498,7 @@ def test_backup_de_los_excel(admin):
     d = c.get(f"/api/plan/{viejo}").json()
     assert d["archivado_en"] and not d["archivo_export"] and c.get(f"/api/plan/{nuevo}").json()["archivado_en"] is None
     assert c.get(f"/api/plan/{colgado}").json()["archivado_en"] is None
-    # el plan archivado sigue funcionando: se explica por qué no hay Excel y se puede volver a armar
-    x = c.get(f"/api/plan/{viejo}/excel")
-    assert x.status_code == 404 and "backup" in x.json()["detail"]
-    assert c.post(f"/api/plan/{viejo}/exportar", headers=H).status_code == 200
+    # el plan archivado sigue funcionando: pedir el Excel lo vuelve a armar solo
     assert c.get(f"/api/plan/{viejo}/excel").status_code == 200 and salida.exists()
     # el Excel rearmado de un plan ya archivado vuelve a ser pendiente y se mueve sin pisar el anterior; el original no se toca otra vez
     assert admin.get("/api/plan-backup").json()["pendientes"] == 1
@@ -824,4 +821,181 @@ def test_el_excel_se_arma_de_nuevo_si_algo_cambio(admin, monkeypatch):
     ws = wb["Plan Jumbo"]
     col = [x.value for x in ws[1]].index("Propuesta copy") + 1
     assert any("última hora" in str(ws.cell(row=i, column=col).value or "") for i in range(2, ws.max_row + 1))
+    admin.put("/api/ia", json={"clave": ""}, headers=H)
+
+
+# ----------------------------------------------------------------------------- biblia de Food
+LEGAL = "2.000 Unidades nacionales. Aplica en línea de cajas. No acumulable con otros descuentos."
+
+
+def _libro_food() -> bytes:
+    """Una biblia de Food como la del cliente: plan de dinámicas por descuento, con los medios de cada una (armada aquí, sin datos reales)."""
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Propuesta Dinamica FDS  "
+    ws["G1"] = "Valor"
+    enc = ["SECTOR", "SECCION", "BANDERA", "TIPO", "Descripción", "Fecha vigencia", "Vta Estimada Dinamica", "MASIVOS", "DIGITAL", "DIRIGIDAS",
+           "Propuesta Planificación", "Legales", "Ubicación de foto"]
+    for j, t in enumerate(enc, 1):
+        ws.cell(row=3, column=j, value=t)
+    filas = [
+        [2, 24, "JUMBO // METRO", "OCTAVILLA", "40% TMC - 30% OMP EN POLLO REFRIGERADO BUCANERO", "09 AL 12 OCT", 101464712, "TV SOLO JUMBO", None, "WHATSAPP JUMBO", "TV JUMBO // WHATSAPP JUMBO", LEGAL, "Cuartilla Jumbo del 02 al 04 Oct"],
+        [6, 6, "JUMBO", "OCTAVILLA", "40% DTO TMC O GRUPO AVAL O 30% DTO EN LACTEOS", "09 AL 12 OCT", 151043432, None, "DIGITAL JUMBO", None, "TV JUMBO // CUÑA METRO", LEGAL, "Cuartilla Jumbo del 02 al 04 Oct"],
+        [2, 24, "METRO", "OCTAVILLA", "CARNE DE RES PARA ASAR X500G PRECIO AHORA", "09 AL 12 OCT", 62823743, None, None, None, "DIGITAL METRO", LEGAL, "Cuartilla Metro"],
+        [1, 14, "JUMBO", "OCTAVILLA", "25% TMC O 20% OMP EN CAFE", "09 AL 12 OCT", 52188329, None, None, None, None, LEGAL, "Cuartilla Jumbo"],
+        [6, 61, "JUMBO // METRO", "OCTAVILLA", "40% DTO CLIENTES PUNTOS O 30% DTO EN ROPA INTERIOR", "10 AL 11 OCT", 133028470, "CUÑA SOLO JUMBO", None, None, "CUÑA JUMBO", LEGAL, "Cuartilla Jumbo y/o Metro"],
+    ]
+    for i, f in enumerate(filas, 4):
+        for j, v in enumerate(f, 1):
+            ws.cell(row=i, column=j, value=v)
+    viejo = wb.create_sheet("Propuesta Dinamica FDS  (3)")      # una hoja vieja de otro formato: no se lee
+    for j, t in enumerate(["SECTOR", "SECCION", "BANDERA", "TIPO", "Familia", "Descripción", "Fecha vigencia"], 1):
+        viejo.cell(row=3, column=j, value=t)
+    viejo.cell(row=5, column=3, value="JUMBO")
+    viejo.cell(row=5, column=6, value="Pague 2 lleve 4")
+    b = io.BytesIO()
+    wb.save(b)
+    return b.getvalue()
+
+
+def test_la_biblia_de_food_se_lee_por_medio(admin):
+    c = _usuario(admin, "plan20", {"jumbo": ["plan_medios"]})
+    r = c.post("/api/plan", files={"archivo": ("Biblia Medios del 09 al 12 Oct.xlsx", _libro_food(), "application/octet-stream")}, data={"biblia": "food"}, headers=H)
+    assert r.status_code == 200, r.text
+    d = r.json()
+    assert d["biblia"] == "food" and d["estado"] == "limpio"
+    # una pieza por dinámica y por medio de Jumbo: los medios de Metro quedan fuera
+    assert [(p["tipo"], p["hoja"]) for p in d["piezas"]] == [
+        ("spot", "Food · TV"), ("spot", "Food · TV"), ("cuna", "Food · Cuña"), ("digital", "Food · Digital"), ("whatsapp", "Food · WhatsApp")]
+    assert [p["con_copy"] for p in d["piezas"]] == [True, True, True, True, False]
+    assert any("no dicen en qué medio" in a for a in d["avisos"]) and d["ignoradas"] == ["Propuesta Dinamica FDS  (3)"]
+    assert {x["agrupado"] for x in d["descartadas_detalle"]} == {"METRO"}
+    pollo = d["piezas"][0]["dinamicas"][0]
+    assert pollo["llamado"] and "POLLO" in pollo["texto"] and pollo["vigencia"] == "09 AL 12 OCTUBRE"      # el mes completo, para la locución
+    # sin llave se arma el flujo igual y el Excel de salida lleva solo lo que esta biblia llena
+    assert c.post(f"/api/plan/{d['id']}/generar", json={}, headers=H).status_code == 200
+    assert _esperar(c, d["id"])["estado"] == "listo"
+    assert c.post(f"/api/plan/{d['id']}/exportar", headers=H).status_code == 200
+    ws = openpyxl.load_workbook(io.BytesIO(c.get(f"/api/plan/{d['id']}/excel").content))["Plan Jumbo"]
+    enc = [x.value for x in ws[1]]
+    assert "Bandera" in enc and "Descripción de la dinámica" in enc and "Legales" in enc and "Propuesta Planificación" in enc
+    assert "PVP TMC" not in enc and "Código EAN/SAP" not in enc
+    assert {ws.cell(row=i, column=1).value for i in range(2, ws.max_row + 1)} == {"Food · TV", "Food · Cuña", "Food · Digital", "Food · WhatsApp"}
+
+
+def test_elegir_la_biblia_equivocada_se_explica(admin):
+    c = _usuario(admin, "plan21", {"jumbo": ["plan_medios"]})
+    mal = c.post("/api/plan", files={"archivo": ("p.xlsx", _libro_food(), "application/octet-stream")}, data={"biblia": "electro"}, headers=H)
+    assert mal.status_code == 422 and "parece la biblia de Food" in mal.json()["detail"]
+    mal = c.post("/api/plan", files={"archivo": ("p.xlsx", _libro(), "application/octet-stream")}, data={"biblia": "food"}, headers=H)
+    assert mal.status_code == 422 and "parece la biblia de Electro" in mal.json()["detail"]
+    assert c.post("/api/plan", files={"archivo": ("p.xlsx", _libro(), "application/octet-stream")}, data={"biblia": "otra"}, headers=H).status_code == 422
+    # sin decir cuál sigue siendo Electro (así lo usaban antes)
+    ok = c.post("/api/plan", files={"archivo": ("p.xlsx", _libro(), "application/octet-stream")}, headers=H)
+    assert ok.status_code == 200 and ok.json()["biblia"] == "electro"
+    assert {p["biblia"] for p in c.get("/api/plan").json() if p["id"] == ok.json()["id"]} == {"electro"}
+
+
+def test_food_con_ia_dice_los_medios_de_pago_y_la_campana(admin, monkeypatch):
+    admin.put("/api/ia", json={"clave": "sk-test-" + "i" * 40}, headers=H)
+    ia = _ia_falsa(monkeypatch)
+    c = _usuario(admin, "plan22", {"jumbo": ["plan_medios"]})
+    pid = c.post("/api/plan", files={"archivo": ("f.xlsx", _libro_food(), "application/octet-stream")}, data={"biblia": "food"}, headers=H).json()["id"]
+    c.put(f"/api/plan/{pid}/opciones", json={"duracion_spot": 10, "duracion_cuna": 10, "campana": "Aniversario Jumbo"}, headers=H)
+    c.post(f"/api/plan/{pid}/generar", json={}, headers=H)
+    assert _esperar(c, pid)["estado"] == "listo"
+    todos = " ".join(ia["prompts"])
+    assert "dinámica de descuento de Food" in todos and "OMP es otro medio de pago" in todos
+    assert "La campaña de este plan se llama «Aniversario Jumbo»" in todos
+    spots = [p for p in ia["prompts"] if "Escribe la locución de un spot de TV" in p]
+    cunas = [p for p in ia["prompts"] if "Escribe la locución de un cuña de radio" in p or "Escribe la locución de un cuña" in p]
+    assert spots and all("¡Te esperamos!" in p for p in spots)
+    assert cunas and all("vigilada superintendencia financiera de Colombia" in p for p in cunas)
+    admin.put("/api/ia", json={"clave": ""}, headers=H)
+
+
+# ----------------------------------------------------------------------------- el check y la PPT
+def _textos_pptx(datos: bytes):
+    from pptx import Presentation
+    prs = Presentation(io.BytesIO(datos))
+    out, notas = [], []
+    for sl in prs.slides:
+        out.append(" ".join(sh.text_frame.text for sh in sl.shapes if sh.has_text_frame))
+        notas.append(sl.notes_slide.notes_text_frame.text if sl.has_notes_slide else "")
+    return out, notas
+
+
+def test_el_check_y_la_ppt_llevan_lo_ultimo(admin, monkeypatch):
+    admin.delete("/api/plan-aprendizaje", headers=H)
+    admin.put("/api/ia", json={"clave": "sk-test-" + "j" * 40}, headers=H)
+    _ia_falsa(monkeypatch)
+    c = _usuario(admin, "plan23", {"jumbo": ["plan_medios"]})
+    pid = c.post("/api/plan", files={"archivo": ("Medios electro.xlsx", _libro(), "application/octet-stream")}, headers=H).json()["id"]
+    c.put(f"/api/plan/{pid}/opciones", json={"duracion_spot": 10, "duracion_cuna": 20, "n_copys": {"spot": 2, "cuna": 1, "digital": 1, "mail": 1}, "campana": "Día del padre"}, headers=H)
+    # sin propuestas todavía no hay check, y sin check no hay PPT
+    assert c.post(f"/api/plan/{pid}/aprobar", headers=H).status_code == 409
+    assert c.get(f"/api/plan/{pid}/ppt").status_code == 409
+    c.post(f"/api/plan/{pid}/generar", json={}, headers=H)
+    assert _esperar(c, pid)["estado"] == "listo"
+    d = c.get(f"/api/plan/{pid}").json()
+    assert d["aprobado"] is None and c.get(f"/api/plan/{pid}/ppt").status_code == 409
+    assert c.post(f"/api/plan/{pid}/aprobar", json={}).status_code == 403                      # sin la cabecera anti-CSRF
+    ok = c.post(f"/api/plan/{pid}/aprobar", headers=H)
+    assert ok.status_code == 200 and ok.json()["aprobado"]["vigente"] is True and ok.json()["aprobado"]["por"] == "Plan23"
+    r = c.get(f"/api/plan/{pid}/ppt")
+    assert r.status_code == 200 and "presentationml" in r.headers["content-type"] and ".pptx" in r.headers["content-disposition"]
+    textos, notas = _textos_pptx(r.content)
+    todo = " ".join(textos)
+    assert "Propuesta de textos" in textos[0] and "Día del padre" in textos[0] and "Plan23" in textos[0]
+    assert "Spots de TV" not in todo and "TV" in todo and "CUÑAS" in todo and "DIGITAL" in todo and "MAIL" in todo
+    spot = next(p for p in d["piezas"] if p["tipo"] == "spot")
+    assert spot["copy"]["locucion"] in todo                                                    # la opción elegida va en la lámina
+    otras = [a["resumen"] for a in spot["alternativas"] if a["slot"] != spot["slot"]]
+    assert any("Otras opciones de copy" in n and otras[0][:25] in n for n in notas)            # las demás, en las notas
+    # un cambio después del check lo quita: la PPT no sale con algo que nadie aprobó
+    time.sleep(0.05)
+    nuevo = "Locución cambiada después del check, hasta el 14 de octubre."
+    assert c.put(f"/api/plan/{pid}/piezas/{spot['id']}", json={"campos": {"locucion": nuevo}}, headers=H).status_code == 200
+    d2 = c.get(f"/api/plan/{pid}").json()
+    assert d2["aprobado"]["vigente"] is False
+    mal = c.get(f"/api/plan/{pid}/ppt")
+    assert mal.status_code == 409 and "Cambiaste algo después del check" in mal.json()["detail"]
+    assert c.post(f"/api/plan/{pid}/aprobar", headers=H).status_code == 200
+    assert nuevo in " ".join(_textos_pptx(c.get(f"/api/plan/{pid}/ppt").content)[0])         # a la segunda sí lleva el ajuste
+    # otra diagramación también cuenta como cambio
+    dig = next(p for p in d2["piezas"] if p["tipo"] == "digital")
+    time.sleep(0.05)
+    c.post(f"/api/plan/{pid}/piezas/{dig['id']}/diagramacion", json={"diag": 2}, headers=H)
+    assert c.get(f"/api/plan/{pid}/ppt").status_code == 409
+    # quitar el check
+    assert c.delete(f"/api/plan/{pid}/aprobar", headers=H).json()["aprobado"] is None
+    assert c.get(f"/api/plan/{pid}/ppt").status_code == 409
+    # dar el check deja lo aprendido
+    c.post(f"/api/plan/{pid}/aprobar", headers=H)
+    ap = admin.get("/api/plan-aprendizaje").json()
+    assert ap["copys_aprobados"]["spot"] >= 1 and any(x["diag"] == 2 for x in ap["diagramaciones"])
+    # un usuario sin acceso a Jumbo no baja la PPT
+    sin = _usuario(admin, "sinplan2", {"tarjeta": ["generar"]})
+    assert sin.get(f"/api/plan/{pid}/ppt").status_code == 403
+    admin.put("/api/ia", json={"clave": ""}, headers=H)
+
+
+def test_la_ppt_de_food(admin, monkeypatch):
+    admin.put("/api/ia", json={"clave": "sk-test-" + "k" * 40}, headers=H)
+    _ia_falsa(monkeypatch)
+    c = _usuario(admin, "plan24", {"jumbo": ["plan_medios"]})
+    pid = c.post("/api/plan", files={"archivo": ("Biblia Food.xlsx", _libro_food(), "application/octet-stream")}, data={"biblia": "food"}, headers=H).json()["id"]
+    c.post(f"/api/plan/{pid}/generar", json={}, headers=H)
+    assert _esperar(c, pid)["estado"] == "listo"
+    assert c.post(f"/api/plan/{pid}/aprobar", headers=H).status_code == 200
+    r = c.get(f"/api/plan/{pid}/ppt")
+    assert r.status_code == 200 and "Food" in r.headers["content-disposition"]
+    textos, _ = _textos_pptx(r.content)
+    todo = " ".join(textos)
+    assert "BIBLIA FOOD" in textos[0] and "Biblia Food" in todo
+    assert "en pollo refrigerado bucanero" in todo                   # el título de la dinámica en frase, no en mayúsculas sostenidas
+    assert "2.000 Unidades nacionales" in todo                    # los legales del cliente van con su dinámica
+    assert "WHATSAPP" in todo and "se trabaja a mano" in todo     # el medio sin texto va resumido
+    # el Excel de apoyo se arma solo la primera vez
+    assert c.get(f"/api/plan/{pid}/excel").status_code == 200
     admin.put("/api/ia", json={"clave": ""}, headers=H)

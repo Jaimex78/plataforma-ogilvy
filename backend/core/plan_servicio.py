@@ -14,7 +14,7 @@ from pathlib import Path
 
 from .. import config
 from ..db.conexion import db
-from . import plan_aprendizaje as AP, plan_branding as B, plan_excel as X, plan_export as XE, plan_ia as IA, plan_wire as W, plan_word as WD
+from . import plan_aprendizaje as AP, plan_branding as B, plan_excel as X, plan_export as XE, plan_ia as IA, plan_ppt as PPT, plan_wire as W, plan_word as WD
 
 ESQUEMA = """
 CREATE TABLE IF NOT EXISTS plan(
@@ -77,7 +77,8 @@ def _resumen_dinamica(g: list[dict]) -> dict:
             "nombre": W._nombre(g), "texto": b.get("texto_llamado", ""), "bullets": W._bullets(g),
             "pvp_regular": b["pvp_regular"], "pvp_oferta": b["pvp_oferta"], "pvp_tmc": b["pvp_tmc"],
             "unidades": b["unidades"], "garantia": b["garantia"], "vigencia": b["vigencia"],
-            "obs_agencia": b["obs_agencia"], "foto": b["foto"], "apoyo": [p["desc_sistema"] for p in g[1:]]}
+            "obs_agencia": b["obs_agencia"], "foto": b["foto"], "apoyo": [p["desc_sistema"] for p in g[1:]],
+            "biblia": b.get("biblia", ""), "legales": (b.get("extras") or {}).get("Legales", "")}
 
 
 def _resumen_copy(tipo: str, copy: dict) -> str:
@@ -156,11 +157,12 @@ def detalle(pid: int) -> dict:
         p = _plan_row(c, pid)
         defectos = _defectos(c, pid)
         piezas = [pieza_json(r, defectos) for r in c.execute("SELECT * FROM plan_pieza WHERE plan_id=? ORDER BY orden", (pid,))]
+        aprobado = _aprobacion(c, p)
     m = _meta(p)
     return {"id": p["id"], "nombre": p["nombre"], "autor": p["autor"], "creado_en": p["creado_en"], "estado": p["estado"],
             "progreso": p["progreso"], "mensaje": p["mensaje"], "archivo_export": bool(p["archivo_export"]), "exportado_en": p["exportado_en"],
             "archivado_en": p["archivado_en"],
-            "hojas": m.get("hojas", []), "descartadas": len(m.get("descartadas", [])), "descartadas_detalle": m.get("descartadas", [])[:60],
+            "biblia": m.get("biblia", "electro"), "biblias": X.BIBLIAS, "aprobado": aprobado, "hojas": m.get("hojas", []), "descartadas": len(m.get("descartadas", [])), "descartadas_detalle": m.get("descartadas", [])[:60],
             "avisos": m.get("avisos", []), "ignoradas": m.get("ignoradas", []), "opciones": {**OPCIONES_DEFECTO, **m.get("opciones", {})},
             "tonos": IA.tonos(), "max_copys": MAX_COPYS, "branding": _branding_publico(m), "ia_activa": bool(IA.clave()),
             "tipos": X.TIPOS, "piezas": piezas}
@@ -172,7 +174,8 @@ def listar() -> list[dict]:
         for p in c.execute("SELECT p.*, u.nombre AS autor FROM plan p LEFT JOIN usuario u ON u.id=p.creado_por ORDER BY p.creado_en DESC LIMIT 100"):
             n = c.execute("SELECT COUNT(*) FROM plan_pieza WHERE plan_id=?", (p["id"],)).fetchone()[0]
             out.append({"id": p["id"], "nombre": p["nombre"], "autor": p["autor"], "creado_en": p["creado_en"], "estado": p["estado"],
-                        "piezas": n, "exportado_en": p["exportado_en"]})
+                        "piezas": n, "exportado_en": p["exportado_en"], "biblia": _meta(p).get("biblia", "electro"),
+                        "aprobado": bool((_aprobacion(c, p) or {}).get("vigente"))})
     return out
 
 
@@ -185,20 +188,22 @@ def _guardar_piezas(c, pid: int, piezas: list[dict]):
                    "pendiente" if p["tipo"] in X.CON_COPY else "sin_copy", time.time()))
 
 
-def _leer_con_tipos(ruta: Path, tipos: dict) -> tuple[dict, list[dict]]:
-    r = X.limpiar(ruta)
+def _leer_con_tipos(ruta: Path, tipos: dict, biblia: str = "electro") -> tuple[dict, list[dict]]:
+    r = X.limpiar_biblia(ruta, biblia)
     for h in r["hojas"]:
         if h["nombre"] in tipos and tipos[h["nombre"]] in X.TIPOS:
             h["tipo"] = tipos[h["nombre"]]
     return r, X.armar_piezas(r["hojas"])
 
 
-def _meta_de(r: dict, tipos: dict, opciones: dict) -> dict:
-    return {"hojas": [{k: h[k] for k in ("nombre", "tipo", "tipo_detectado", "total", "jumbo")} for h in r["hojas"]],
+def _meta_de(r: dict, tipos: dict, opciones: dict, biblia: str = "electro") -> dict:
+    return {"biblia": biblia, "hojas": [{k: h[k] for k in ("nombre", "tipo", "tipo_detectado", "total", "jumbo")} for h in r["hojas"]],
             "descartadas": r["descartadas"], "avisos": r["avisos"], "ignoradas": r["ignoradas"], "tipos": tipos, "opciones": opciones}
 
 
-def crear(nombre: str, contenido: bytes, usuario_id: int) -> int:
+def crear(nombre: str, contenido: bytes, usuario_id: int, biblia: str = "electro") -> int:
+    if biblia not in X.BIBLIAS:
+        raise ErrorPlan("Elige primero si la biblia es de Electro o de Food.")
     if not contenido[:4] == b"PK\x03\x04":
         raise ErrorPlan("Ese archivo no es un Excel .xlsx. Si es un .xls antiguo, ábrelo en Excel y guárdalo como .xlsx.")
     if len(contenido) > LIMITE_MB * 1024 * 1024:
@@ -217,14 +222,14 @@ def crear(nombre: str, contenido: bytes, usuario_id: int) -> int:
     ruta = carpeta / f"{int(time.time())}-{seguro}"
     ruta.write_bytes(contenido)
     try:
-        r, piezas = _leer_con_tipos(ruta, {})
+        r, piezas = _leer_con_tipos(ruta, {}, biblia)
     except ValueError as e:
         ruta.unlink(missing_ok=True)
         raise ErrorPlan(str(e))
     with db() as c:
         cur = c.execute("INSERT INTO plan(nombre,ruta,creado_por,creado_en,meta) VALUES(?,?,?,?,?)",
                         (Path(nombre).name, str(ruta), usuario_id, time.time(),
-                         json.dumps(_meta_de(r, {}, dict(OPCIONES_DEFECTO)), ensure_ascii=False, default=str)))
+                         json.dumps(_meta_de(r, {}, dict(OPCIONES_DEFECTO), biblia), ensure_ascii=False, default=str)))
         pid = cur.lastrowid
         _guardar_piezas(c, pid, piezas)
     return pid
@@ -239,10 +244,10 @@ def cambiar_tipo(pid: int, hoja: str, tipo: str):
             raise ErrorPlan("El tipo de hoja solo se cambia antes de generar. Sube el archivo de nuevo si necesitas otro.", 409)
         m = _meta(p)
         tipos = {**m.get("tipos", {}), hoja: tipo}
-        r, piezas = _leer_con_tipos(Path(p["ruta"]), tipos)
+        r, piezas = _leer_con_tipos(Path(p["ruta"]), tipos, m.get("biblia", "electro"))
         if hoja not in {h["nombre"] for h in r["hojas"]}:
             raise ErrorPlan("Esa hoja no existe en el archivo.", 404)
-        nuevo = _meta_de(r, tipos, m.get("opciones", dict(OPCIONES_DEFECTO)))
+        nuevo = _meta_de(r, tipos, m.get("opciones", dict(OPCIONES_DEFECTO)), m.get("biblia", "electro"))
         if m.get("branding"):
             nuevo["branding"] = m["branding"]      # el documento de branding sobrevive a corregir el tipo de una hoja
         c.execute("UPDATE plan SET meta=? WHERE id=?", (json.dumps(nuevo, ensure_ascii=False, default=str), pid))
@@ -581,6 +586,22 @@ def wireframe(pid: int, zid: int) -> bytes:
     return W.mail_png(copy, din, f"Mail · {r['hoja']}", diag)
 
 
+def _piezas_de_salida(filas, defectos: dict) -> list[dict]:
+    """Las piezas tal como salen en el Excel y en la PPT: el copy elegido de cada una, con su boceto y sus opciones."""
+    return [{"id": r["id"], "hoja": r["hoja"], "tipo": r["tipo"], "dinamicas": json.loads(r["filas"]), "copy": json.loads(r["copy"]) if r["copy"] else None,
+             "origen": r["origen"], "avisos": json.loads(r["avisos"] or "[]"), "slot": min(r["slot"] or 0, max(len(_alternativas(r)) - 1, 0)),
+             "alternativas": _alternativas(r), "diag": _diag_de(r, defectos) if r["tipo"] in ("digital", "mail") else 0} for r in filas]
+
+
+def _aprender(pid: int, piezas: list[dict]):
+    """Lo que el equipo dejó (diagramaciones y copys) pasa a la memoria del plan. Un plan cuenta una sola vez por pieza."""
+    with db() as c:
+        p = _plan_row(c, pid)
+        m = _meta(p)
+        m["pref_contado"] = AP.registrar(c, pid, piezas, {**OPCIONES_DEFECTO, **m.get("opciones", {})}["campana"], p["nombre"], m.get("pref_contado", {}))
+        c.execute("UPDATE plan SET meta=? WHERE id=?", (json.dumps(m, ensure_ascii=False, default=str), pid))
+
+
 def exportar(pid: int) -> Path:
     """Arma el Excel con el copy elegido de cada pieza tal como está ahora (incluidas las ediciones y los ajustes con IA)."""
     with db() as c:
@@ -589,17 +610,66 @@ def exportar(pid: int) -> Path:
         defectos = _defectos(c, pid)
     if not any(r["copy"] for r in filas if r["tipo"] in X.CON_COPY) and any(r["tipo"] in X.CON_COPY for r in filas):
         raise ErrorPlan("Primero genera las propuestas de copy.")
-    piezas = [{"id": r["id"], "hoja": r["hoja"], "tipo": r["tipo"], "dinamicas": json.loads(r["filas"]), "copy": json.loads(r["copy"]) if r["copy"] else None,
-               "origen": r["origen"], "avisos": json.loads(r["avisos"] or "[]"), "slot": min(r["slot"] or 0, max(len(_alternativas(r)) - 1, 0)),
-               "alternativas": _alternativas(r), "diag": _diag_de(r, defectos) if r["tipo"] in ("digital", "mail") else 0} for r in filas]
-    m = _meta(p)
+    piezas = _piezas_de_salida(filas, defectos)
     destino = config.EXPORTS / f"plan-{pid}.xlsx"   # un solo archivo por plan: volver a armar lo reemplaza
-    XE.construir({"meta": m, "nombre": p["nombre"]}, piezas, destino)
+    XE.construir({"meta": _meta(p), "nombre": p["nombre"]}, piezas, destino)
     with db() as c:
-        m["pref_contado"] = AP.registrar(c, pid, piezas, {**OPCIONES_DEFECTO, **m.get("opciones", {})}["campana"], p["nombre"], m.get("pref_contado", {}))
-        c.execute("UPDATE plan SET archivo_export=?, exportado_en=?, meta=? WHERE id=?",
-                  (destino.name, time.time(), json.dumps(m, ensure_ascii=False, default=str), pid))
+        c.execute("UPDATE plan SET archivo_export=?, exportado_en=? WHERE id=?", (destino.name, time.time(), pid))
+    _aprender(pid, piezas)
     return destino
+
+
+# ---------------------------------------------------------------------------- el check y la PPT
+def _aprobacion(c, p) -> dict | None:
+    """{por, en, vigente}. Vigente quiere decir que nada cambió en las piezas después del check."""
+    a = _meta(p).get("aprobado")
+    if not a:
+        return None
+    ult = c.execute("SELECT MAX(actualizado) FROM plan_pieza WHERE plan_id=?", (p["id"],)).fetchone()[0] or 0
+    return {"por": a.get("por", ""), "en": a["en"], "vigente": a["en"] >= ult}
+
+
+def aprobar(pid: int, nombre: str):
+    with db() as c:
+        p = _plan_row(c, pid)
+        filas = c.execute("SELECT * FROM plan_pieza WHERE plan_id=? ORDER BY orden", (pid,)).fetchall()
+        faltan = [r for r in filas if r["tipo"] in X.CON_COPY and not r["copy"]]
+        if not any(r["tipo"] in X.CON_COPY for r in filas) or p["estado"] in ("limpio", "generando"):
+            raise ErrorPlan("Primero genera las propuestas de copy y revísalas.", 409)
+        if faltan:
+            raise ErrorPlan(f"Hay {len(faltan)} pieza(s) sin texto. Regenéralas antes de dar el check.", 409)
+        defectos = _defectos(c, pid)
+    piezas = _piezas_de_salida(filas, defectos)
+    _aprender(pid, piezas)
+    with db() as c:
+        m = _meta(_plan_row(c, pid))
+        m["aprobado"] = {"por": nombre, "en": time.time()}
+        c.execute("UPDATE plan SET meta=? WHERE id=?", (json.dumps(m, ensure_ascii=False, default=str), pid))
+
+
+def quitar_aprobacion(pid: int):
+    with db() as c:
+        m = _meta(_plan_row(c, pid))
+        m.pop("aprobado", None)
+        c.execute("UPDATE plan SET meta=? WHERE id=?", (json.dumps(m, ensure_ascii=False, default=str), pid))
+
+
+def ppt(pid: int) -> tuple[bytes, str]:
+    """La PPT del plan, armada ahora con lo último de cada pieza. Solo existe después del check."""
+    with db() as c:
+        p = _plan_row(c, pid)
+        a = _aprobacion(c, p)
+        if not a:
+            raise ErrorPlan("Primero da el check: la PPT se arma con el plan aprobado.", 409)
+        if not a["vigente"]:
+            raise ErrorPlan("Cambiaste algo después del check. Revisa y vuelve a darlo para que la PPT lleve lo último.", 409)
+        filas = c.execute("SELECT * FROM plan_pieza WHERE plan_id=? ORDER BY orden", (pid,)).fetchall()
+        defectos = _defectos(c, pid)
+    m = _meta(p)
+    opc = {**OPCIONES_DEFECTO, **m.get("opciones", {})}
+    datos = PPT.construir({"nombre": p["nombre"], "biblia": m.get("biblia", "electro"), "campana": opc["campana"], "duracion_spot": opc["duracion_spot"],
+                           "duracion_cuna": opc["duracion_cuna"], "aprobado": a}, _piezas_de_salida(filas, defectos))
+    return datos, PPT.nombre_descarga(p["nombre"], m.get("biblia", "electro"))
 
 
 def _excel_desactualizado(c, p) -> bool:
@@ -613,8 +683,7 @@ def ruta_excel(pid: int) -> tuple[Path, str]:
         p = _plan_row(c, pid)
         viejo = bool(p["archivo_export"]) and _excel_desactualizado(c, p)
     if not p["archivo_export"]:
-        raise ErrorPlan("El Excel pasó al backup. Pulsa «Volver a armar el Excel» para generarlo de nuevo." if p["archivado_en"]
-                        else "Todavía no se ha armado el Excel.", 404)
+        return exportar(pid), XE.nombre_descarga(p["nombre"])      # nunca se armó (o pasó al backup): se arma ahora, con lo último
     ruta = config.EXPORTS / Path(p["archivo_export"]).name
     if viejo or not ruta.exists():
         # lo que se descarga siempre es lo último que se ve en pantalla: si algo cambió después de armarlo, se arma de nuevo

@@ -22,10 +22,14 @@ VERDE = "00A651"
 FONDO_COPY, FONDO_AVISO = "F1FAF4", "FFF1D6"
 FINO = Side(style="thin", color="D5D8DD")
 GRUESO = Side(style="medium", color="00A651")
-ANCHOS = {"no": 5, "agrupado": 15, "seccion": 9, "codigo": 17, "desc_sistema": 36, "desc_folleto": 30, "marca": 14, "dimensiones": 26,
+ANCHOS = {"legales": 50, "no": 5, "agrupado": 15, "seccion": 9, "codigo": 17, "desc_sistema": 36, "desc_folleto": 30, "marca": 14, "dimensiones": 26,
           "caracteristicas": 40, "obs_agencia": 30, "foto": 10, "unidades": 9, "vigencia": 17, "pvp_regular": 14, "pvp_oferta": 14,
           "pvp_tmc": 14, "garantia": 10}
 ANCHO_COPY, ANCHO_WIRE = 58, 70
+
+
+def norm_clave(t: str) -> str:
+    return re.sub(r"\s+", "_", str(t).strip().lower())
 
 
 def _poner(ws, fila: int, col: int, valor, **estilo):
@@ -55,9 +59,15 @@ def construir(plan: dict, piezas: list[dict], destino: Path) -> Path:
     ws = wb.active
     ws.title = "Plan Jumbo"
     extras = list(dict.fromkeys(k for p in piezas for g in p["dinamicas"] for f in g for k in f.get("extras", {})))
-    cols = [("Hoja", 13)] + [(lab, ANCHOS.get(k, 14)) for k, lab in X.CAMPOS] + [(e, 20) for e in extras] \
+    CAMPOS = list(X.CAMPOS)
+    if plan.get("meta", {}).get("biblia") == "food":
+        # La biblia de Food no trae productos ni precios: solo van las columnas que la biblia llena, con sus nombres.
+        rotulos = {"agrupado": "Bandera", "desc_sistema": "Descripción de la dinámica", "no": "No."}
+        CAMPOS = [(k, rotulos.get(k, lab)) for k, lab in X.CAMPOS
+                  if any(f.get(k) not in (None, "") for p in piezas for g in p["dinamicas"] for f in g)]
+    cols = [("Hoja", 13)] + [(lab, ANCHOS.get(k, 14)) for k, lab in CAMPOS] + [(e, ANCHOS.get(norm_clave(e), 20)) for e in extras] \
         + [("Propuesta copy", ANCHO_COPY), ("Origen del copy", 15), ("Wireframe", ANCHO_WIRE)]
-    n_orig = 1 + len(X.CAMPOS) + len(extras)
+    n_orig = 1 + len(CAMPOS) + len(extras)
     c_copy, c_orig, c_wire = n_orig + 1, n_orig + 2, n_orig + 3
     for j, (t, w) in enumerate(cols, 1):
         _poner(ws, 1, j, t, font=Font(bold=True, color="FFFFFF", name="Calibri"), fill=PatternFill("solid", fgColor=VERDE),
@@ -91,14 +101,14 @@ def construir(plan: dict, piezas: list[dict], destino: Path) -> Path:
             ini = fila
             for f in g:
                 _poner(ws, fila, 1, p["hoja"], font=Font(bold=True))
-                for j, (k, _) in enumerate(X.CAMPOS, 2):
+                for j, (k, _) in enumerate(CAMPOS, 2):
                     v = f.get(k)
                     if k in X.PRECIOS and v:
                         _poner(ws, fila, j, v, number_format='"$"#,##0')
                     else:
                         _poner(ws, fila, j, v if v not in (None, "") else None)
                 for e_i, e in enumerate(extras):
-                    _poner(ws, fila, 2 + len(X.CAMPOS) + e_i, f.get("extras", {}).get(e))
+                    _poner(ws, fila, 2 + len(CAMPOS) + e_i, f.get("extras", {}).get(e))
                 fila += 1
             fin = fila - 1
             filas_pieza.append((ini, fin, g))
@@ -131,7 +141,7 @@ def construir(plan: dict, piezas: list[dict], destino: Path) -> Path:
         for ini, fin, g in filas_pieza:
             for r in range(ini, fin + 1):
                 altura = 18
-                for j, (k, _) in enumerate(X.CAMPOS, 2):
+                for j in range(2, 2 + len(CAMPOS) + len(extras)):
                     v = ws.cell(row=r, column=j).value
                     if isinstance(v, str):
                         altura = max(altura, _lineas(v, ws.column_dimensions[get_column_letter(j)].width) * 14.5 + 4)

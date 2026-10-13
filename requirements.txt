@@ -11,3 +11,4 @@ argon2-cffi==25.1.0
 itsdangerous==2.2.0
 pillow-heif==1.8.0
 certifi==2026.7.22
+python-pptx==1.0.2

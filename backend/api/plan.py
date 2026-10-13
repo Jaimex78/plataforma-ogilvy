@@ -2,7 +2,7 @@
 from __future__ import annotations
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
@@ -54,13 +54,13 @@ def lista(u: dict = Depends(PLAN)):
 
 
 @router.post("/api/plan", dependencies=CSRF)
-async def subir(archivo: UploadFile = File(...), u: dict = Depends(PLAN)):
+async def subir(archivo: UploadFile = File(...), biblia: str = Form("electro"), u: dict = Depends(PLAN)):
     datos = await archivo.read()
     try:
-        pid = await run_in_threadpool(S.crear, archivo.filename or "plan.xlsx", datos, u["id"])
+        pid = await run_in_threadpool(S.crear, archivo.filename or "plan.xlsx", datos, u["id"], biblia)
     except S.ErrorPlan as e:
         _err(e)
-    seg.auditar(u, "plan_subir", str(pid), archivo.filename or "")
+    seg.auditar(u, "plan_subir", str(pid), biblia + ": " + (archivo.filename or ""))
     return S.detalle(pid)
 
 
@@ -239,6 +239,37 @@ def exportar(pid: int, u: dict = Depends(PLAN)):
         _err(e)
     seg.auditar(u, "plan_excel", str(pid), ruta.name)
     return {"ok": True}
+
+
+@router.post("/api/plan/{pid}/aprobar", dependencies=CSRF)
+def aprobar(pid: int, u: dict = Depends(PLAN)):
+    try:
+        S.aprobar(pid, u.get("nombre") or u.get("usuario") or "")
+    except S.ErrorPlan as e:
+        _err(e)
+    seg.auditar(u, "plan_aprobar", str(pid))
+    return S.detalle(pid)
+
+
+@router.delete("/api/plan/{pid}/aprobar", dependencies=CSRF)
+def quitar_aprobacion(pid: int, u: dict = Depends(PLAN)):
+    try:
+        S.quitar_aprobacion(pid)
+    except S.ErrorPlan as e:
+        _err(e)
+    seg.auditar(u, "plan_aprobar_quitado", str(pid))
+    return S.detalle(pid)
+
+
+@router.get("/api/plan/{pid}/ppt")
+def ppt(pid: int, u: dict = Depends(PLAN)):
+    try:
+        datos, nombre = S.ppt(pid)
+    except S.ErrorPlan as e:
+        _err(e)
+    seg.auditar(u, "descargar", nombre)
+    return Response(datos, media_type="application/vnd.openxmlformats-officedocument.presentationml.presentation",
+                    headers={"Content-Disposition": "attachment; filename*=utf-8''" + quote(nombre)})
 
 
 @router.get("/api/plan/{pid}/excel")
