@@ -143,7 +143,7 @@ def test_vigencia_y_textos_base():
     assert PT.base_dinamica({**f[0], "descripcion_folleto": "40% Tarjeta Cencosud En pollo fresco y congelado"}) == {
         "porcentaje": "40%", "descripcion": "En pollo fresco y congelado", "combinalos": "", "vigencia": "Válido del 18 al 20 de septiembre 2026"}
     segunda = PT.base_dinamica({**f[1], "descripcion_folleto": "40% Tarjeta Cencosud 2da unidad Granos Diana y Maritza"})
-    assert segunda["descripcion"] == "En granos Diana y Maritza" and segunda["combinalos"] == PT.COMBINALOS      # el texto sale solo de la columna «producto»
+    assert segunda["descripcion"] == "Granos Diana y Maritza" and segunda["combinalos"] == PT.COMBINALOS      # tal cual la columna «producto», como la captura
     lleva = PT.base_dinamica({**f[2], "descripcion_folleto": "Lleva 4 paga 2 Tarjeta Cencosud En toallas"})
     assert lleva["porcentaje"] == "PAGA 2 LLEVA 4" and lleva["combinalos"] == PT.COMBINALOS and lleva["vigencia"].startswith("Válido el 19 de septiembre")
     assert PT.base_portada(f + MATRICES["metro"]) == {"hasta": "Hasta 40%", "vigencia": "Válido del 18 al 20 de septiembre 2026"}
@@ -214,7 +214,7 @@ def test_sin_llave_los_textos_son_los_de_la_plataforma(admin):
     assert r.status_code == 200 and r.json()["origen"] == "editado"
 
 
-def test_con_ia_solo_se_reescribe_la_descripcion(admin, monkeypatch):
+def test_la_ia_no_toca_la_descripcion_salvo_que_se_pida(admin, monkeypatch):
     admin.put("/api/ia", json={"clave": "sk-test-" + "t" * 40}, headers=H)
     ia = _ia_falsa(monkeypatch)
     j, m = _sembrar("jumbo"), _sembrar("metro")
@@ -227,14 +227,17 @@ def test_con_ia_solo_se_reescribe_la_descripcion(admin, monkeypatch):
     assert _esperar(c, pid)["estado"] == "listo"
     d = c.get(f"/api/plan/{pid}").json()
     din = [p for p in d["piezas"] if p["tipo"] == "tarjeta"]
-    assert all(p["origen"] == "ia" and len(p["alternativas"]) == 2 for p in din)
-    assert all(p["copy"]["descripcion"].startswith("En ") and p["copy"]["porcentaje"] for p in din)       # el porcentaje no lo toca la IA
+    # con llave y todo, la descripción de cada dinámica es la columna «producto» tal cual (igual que la captura): la IA no la reescribe
+    assert all(p["origen"] == "datos" and p["alternativas"] == [] for p in din)
+    assert next(p for p in din if "pollo" in p["titulo"].lower())["copy"]["descripcion"] == "En pollo fresco y congelado"
+    assert next(p for p in din if "granos" in p["titulo"].lower())["copy"]["descripcion"] == "Granos Diana y Maritza"
+    assert all(p["copy"]["porcentaje"] for p in din)
     assert next(p for p in din if "pollo" in p["titulo"].lower())["copy"]["porcentaje"] == "40%"
     assert next(p for p in din if "toallas" in p["titulo"].lower())["copy"]["porcentaje"] == "PAGA 2 LLEVA 4"
     textos = next(p for p in d["piezas"] if p["tipo"] == "tarjeta_textos")
     assert textos["origen"] == "ia" and len(textos["alternativas"]) == 2 and textos["copy"]["titulo_3"].startswith("Texto titulo_3")
     prompts = " ".join(ia["prompts"])
-    assert "DESCRIPCIÓN que va debajo del producto" in prompts and "Alegre y festivo" in prompts and "Fin de semana de ahorro" in prompts
+    assert "DESCRIPCIÓN" not in prompts and "Alegre y festivo" in prompts and "Fin de semana de ahorro" in prompts      # los prompts son de los textos complementarios
     assert "máximo 125 caracteres" in prompts and "descuento_maximo_con_tarjeta_pct" in prompts
     sistemas = " ".join(ia["sistemas"])
     assert "Eres redactor publicitario de Tarjeta Cencosud" in sistemas and "redactor publicitario de Jumbo" not in sistemas
@@ -242,6 +245,8 @@ def test_con_ia_solo_se_reescribe_la_descripcion(admin, monkeypatch):
     p0 = din[0]
     r = c.post(f"/api/plan/{pid}/piezas/{p0['id']}/ajustar", json={"campo": "descripcion", "indicacion": "más corto"}, headers=H)
     assert r.status_code == 200 and r.json()["copy"]["descripcion"].startswith("Ajustado con") and r.json()["copy"]["porcentaje"] == p0["copy"]["porcentaje"]
+    ultimo = ia["prompts"][-1]                       # a pedido de la persona sí entra la IA, y solo ve la columna «producto» y debe conservarla
+    assert "Ajusta la DESCRIPCIÓN" in ultimo and "producto_de_la_matriz" in ultimo and "conserva exactamente" in ultimo
     portada = d["piezas"][0]
     assert portada["ia"] is False
     r = c.post(f"/api/plan/{pid}/piezas/{portada['id']}/ajustar", json={"campo": "hasta", "indicacion": "más corto"}, headers=H)

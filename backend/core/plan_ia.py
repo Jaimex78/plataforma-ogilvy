@@ -442,11 +442,11 @@ def _prompt(tipo: str, dinamicas: list[list[dict]], opciones: dict, indicacion: 
                f"Datos de esta pieza:\n{_json(X.datos_para_ia(dinamicas[0]))}{extra}")
         return txt, [f["clave"] for f in campos_de("digital")]
     if tipo == "tarjeta":
-        txt = ("Escribe la DESCRIPCIÓN que va debajo del producto en una historia o un post de Tarjeta Cencosud para Jumbo o Metro. "
-               "El porcentaje, el «Combínalos como quieras» y la vigencia ya salen en otros textos de la pieza: no los repitas ni escribas precios o porcentajes.\n"
-               "Formato de la marca: una sola frase que empieza con «En» y nombra los productos, categorías o marcas de la dinámica, y termina en punto "
-               "(«En pollo fresco y congelado.», «En aseo hogar de las marcas Blancox, KH-7 y Vanish.»). "
-               "Máximo 110 letras; si nombra muchas marcas, hasta 170. Usa solo los productos y marcas del campo «producto_de_la_matriz»: no agregues nada que no esté ahí.\n\n"
+        txt = ("Ajusta la DESCRIPCIÓN que va debajo del producto en una historia o un post de Tarjeta Cencosud para Jumbo o Metro. "
+               "El texto de partida es la columna «producto» de la matriz y es el mismo que trae la captura de la oferta: conserva exactamente sus productos, "
+               "categorías y marcas, en el mismo orden, sin agregar ni quitar ninguno, y cambia solo lo que pide la persona. "
+               "El porcentaje, el «Combínalos como quieras» y la vigencia ya salen en otros textos de la pieza: no los repitas ni escribas precios o porcentajes. "
+               "Una sola frase, sin signos de exclamación salvo que se pidan.\n\n"
                f"Datos de esta dinámica:\n{_json(PT.datos_ia(dinamicas[0]))}{extra}")
         return txt, ["descripcion"]
     if tipo == "tarjeta_textos":
@@ -513,10 +513,11 @@ def generar(tipo: str, dinamicas: list[list[dict]], opciones: dict, indicacion: 
         if indicacion.strip():
             raise ErrorIA("La portada se arma con los datos de las dinámicas (el descuento más alto y la vigencia), no con IA. Edita el texto a mano.")
         return dict(dinamicas[0][0].get("base") or {}), "datos"
-    if tipo == "tarjeta" and not clave():
+    if tipo == "tarjeta" and (not indicacion.strip() or not clave()):
+        # La descripción es la columna «producto» de la matriz, igual que la captura: la IA solo entra si la persona pide un cambio.
         if indicacion.strip():
             raise ErrorIA("Sin la llave de OpenAI no puedo aplicar tus instrucciones. Quien administra la guarda en Configuración, IA para los copys.")
-        return PT.base_dinamica(dinamicas[0][0]), "datos"       # los textos de la plataforma sirven tal cual: no son de ejemplo
+        return PT.base_dinamica(dinamicas[0][0]), "datos"
     if not clave():
         if indicacion.strip():   # un texto de ejemplo no puede obedecer una instrucción: mejor decirlo que devolver lo mismo
             raise ErrorIA("Sin la llave de OpenAI no puedo aplicar tus instrucciones: los textos son de ejemplo. Quien administra la guarda en Jumbo, Configuración, IA para los copys.")
