@@ -166,14 +166,15 @@ def test_el_plan_de_tarjeta_junta_jumbo_y_metro(admin):
     borrador = _sembrar("metro", estado="borrador")
     assert c.post("/api/plan/tarjeta", json={"campana_id": j, "otra_id": borrador}, headers=H).status_code == 409
     assert c.post("/api/plan/tarjeta", json={"campana_id": 9999}, headers=H).status_code == 404
-    # el plan: portada, las de Jumbo, las de Metro y los textos complementarios
+    # el plan: portada, las de Jumbo y las de Metro; nace listo, con los textos de la matriz
     r = c.post("/api/plan/tarjeta", json={"campana_id": m, "otra_id": j}, headers=H)
     assert r.status_code == 200, r.text
     d = r.json()
-    assert d["cliente"] == "tarjeta" and d["biblia"] == "tarjeta" and d["estado"] == "limpio"
-    assert [(p["tipo"], p["hoja"]) for p in d["piezas"]] == [("tarjeta_portada", "Portada")] + [("tarjeta", "Jumbo")] * 3 + [("tarjeta", "Metro")] * 2 + [("tarjeta_textos", "Textos complementarios")]
+    assert d["cliente"] == "tarjeta" and d["biblia"] == "tarjeta" and d["estado"] == "listo"
+    assert [(p["tipo"], p["hoja"]) for p in d["piezas"]] == [("tarjeta_portada", "Portada")] + [("tarjeta", "Jumbo")] * 3 + [("tarjeta", "Metro")] * 2
     assert [g["cadena"] for g in d["generaciones"]] == ["jumbo", "metro"]
-    assert all(p["con_copy"] for p in d["piezas"]) and d["piezas"][1]["formatos"] == ["historia", "post"] and not d["piezas"][-1]["wireframe"]
+    assert all(p["con_copy"] and p["copy"] and p["estado"] == "listo" and p["ia"] is False for p in d["piezas"])
+    assert d["piezas"][1]["formatos"] == ["historia", "post"]
     assert "tarjeta" not in d["tipos"]
     pid = d["id"]
     assert jumbo.get(f"/api/plan/{pid}").status_code == 403
@@ -182,75 +183,39 @@ def test_el_plan_de_tarjeta_junta_jumbo_y_metro(admin):
     assert c.get(f"/api/plan/{pid}/excel").status_code == 404 and c.post(f"/api/plan/{pid}/exportar", headers=H).status_code == 404
 
 
-def test_sin_llave_los_textos_son_los_de_la_plataforma(admin):
+def test_el_texto_sale_de_la_matriz_y_no_se_usa_ia(admin, monkeypatch):
+    """Aunque haya llave de OpenAI, en Tarjeta no se llama a la IA: la descripción es la columna «producto» tal cual, como la captura."""
+    admin.put("/api/ia", json={"clave": "sk-test-" + "t" * 40}, headers=H)
+    ia = _ia_falsa(monkeypatch)
     j, m = _sembrar("jumbo", sin_confirmar=1), _sembrar("metro")
     c = _usuario(admin, "tar2", {"tarjeta": ["generar"]})
     d = c.post("/api/plan/tarjeta", json={"campana_id": j, "otra_id": m}, headers=H).json()
     assert any("sin cruce o sin revisar" in a for a in d["avisos"])
     pid = d["id"]
-    c.post(f"/api/plan/{pid}/generar", json={}, headers=H)
-    assert _esperar(c, pid)["estado"] == "listo"
-    d = c.get(f"/api/plan/{pid}").json()
-    por = {p["tipo"]: p for p in reversed(d["piezas"])}
-    assert all(p["estado"] == "listo" for p in d["piezas"])
-    pollo = next(p for p in d["piezas"] if p["tipo"] == "tarjeta" and "pollo" in p["titulo"].lower())
+    por = {p["titulo"].split(" · ")[-1].lower(): p for p in d["piezas"] if p["tipo"] == "tarjeta"}
+    pollo = next(p for k, p in por.items() if "pollo" in k)
     assert pollo["origen"] == "datos" and pollo["copy"]["porcentaje"] == "40%" and pollo["copy"]["descripcion"] == "En pollo fresco y congelado"
-    assert pollo["alternativas"] == []                                  # sin llave, una sola opción
-    assert d["piezas"][0]["copy"] == {"hasta": "Hasta 40%", "vigencia": "Válido del 18 al 20 de septiembre 2026"} and d["piezas"][0]["origen"] == "datos"
-    assert por["tarjeta_textos"]["origen"] == "muestra" and "40% de descuento" in por["tarjeta_textos"]["copy"]["principal_1"]
-    # pedir un cambio sin llave se explica
-    r = c.post(f"/api/plan/{pid}/piezas/{pollo['id']}/regenerar", json={"indicacion": "más corto"}, headers=H)
-    assert r.status_code == 502 and "llave" in r.json()["detail"]
-    # bocetos: historia y post, con y sin captura; la portada también; los textos no tienen
+    assert next(p for k, p in por.items() if "granos" in k)["copy"]["descripcion"] == "Granos Diana y Maritza"       # igual que la captura, sin agregar nada
+    assert next(p for k, p in por.items() if "toallas" in k)["copy"]["porcentaje"] == "PAGA 2 LLEVA 4"
+    assert pollo["alternativas"] == []                                                       # una sola, sin opciones
+    assert d["piezas"][0]["copy"] == {"hasta": "Hasta 40%", "vigencia": "Válido del 18 al 20 de septiembre 2026"}
+    assert ia["n"] == 0, "no debió llamar a la IA"
+    # ni generar, ni otra propuesta, ni ajustar con IA: se dice por qué
+    for ruta, cuerpo in ((f"/api/plan/{pid}/generar", {}), (f"/api/plan/{pid}/piezas/{pollo['id']}/regenerar", {"indicacion": "más corto"}),
+                         (f"/api/plan/{pid}/piezas/{pollo['id']}/ajustar", {"campo": "descripcion", "indicacion": "más corto"})):
+        r = c.post(ruta, json=cuerpo, headers=H)
+        assert r.status_code == 409 and "no usa IA" in r.json()["detail"], ruta
+    assert ia["n"] == 0
+    # bocetos: historia y post, con y sin captura; la portada también
     for pz in (pollo, d["piezas"][0]):
         for fm in ("historia", "post", "otro"):
             w = c.get(f"/api/plan/{pid}/piezas/{pz['id']}/wireframe.png?formato={fm}&v={pz['version']}")
             assert w.status_code == 200 and w.content[:8] == b"\x89PNG\r\n\x1a\n"
     tam = lambda fm: Image.open(io.BytesIO(c.get(f"/api/plan/{pid}/piezas/{pollo['id']}/wireframe.png?formato={fm}").content)).size   # noqa: E731
     assert tam("historia") == (1080, 1920) and tam("post") == (1080, 1080)
-    assert c.get(f"/api/plan/{pid}/piezas/{por['tarjeta_textos']['id']}/wireframe.png").status_code == 404
-    # editar el porcentaje o la descripción a mano
+    # editar a mano (por ejemplo, agregar las marcas que se ven en los logos de la captura)
     r = c.put(f"/api/plan/{pid}/piezas/{pollo['id']}", json={"campos": {"descripcion": "En pollo fresco, congelado y apanado."}}, headers=H)
-    assert r.status_code == 200 and r.json()["origen"] == "editado"
-
-
-def test_la_ia_no_toca_la_descripcion_salvo_que_se_pida(admin, monkeypatch):
-    admin.put("/api/ia", json={"clave": "sk-test-" + "t" * 40}, headers=H)
-    ia = _ia_falsa(monkeypatch)
-    j, m = _sembrar("jumbo"), _sembrar("metro")
-    c = _usuario(admin, "tar3", {"tarjeta": ["generar"]})
-    pid = c.post("/api/plan/tarjeta", json={"campana_id": j, "otra_id": m}, headers=H).json()["id"]
-    op = f"/api/plan/{pid}/opciones"
-    base = {"duracion_spot": 10, "duracion_cuna": 20}
-    assert c.put(op, json={**base, "n_copys": {"tarjeta": 2, "tarjeta_textos": 2}, "campana": "Fin de semana de ahorro", "tono": "festivo"}, headers=H).status_code == 200
-    c.post(f"/api/plan/{pid}/generar", json={}, headers=H)
-    assert _esperar(c, pid)["estado"] == "listo"
-    d = c.get(f"/api/plan/{pid}").json()
-    din = [p for p in d["piezas"] if p["tipo"] == "tarjeta"]
-    # con llave y todo, la descripción de cada dinámica es la columna «producto» tal cual (igual que la captura): la IA no la reescribe
-    assert all(p["origen"] == "datos" and p["alternativas"] == [] for p in din)
-    assert next(p for p in din if "pollo" in p["titulo"].lower())["copy"]["descripcion"] == "En pollo fresco y congelado"
-    assert next(p for p in din if "granos" in p["titulo"].lower())["copy"]["descripcion"] == "Granos Diana y Maritza"
-    assert all(p["copy"]["porcentaje"] for p in din)
-    assert next(p for p in din if "pollo" in p["titulo"].lower())["copy"]["porcentaje"] == "40%"
-    assert next(p for p in din if "toallas" in p["titulo"].lower())["copy"]["porcentaje"] == "PAGA 2 LLEVA 4"
-    textos = next(p for p in d["piezas"] if p["tipo"] == "tarjeta_textos")
-    assert textos["origen"] == "ia" and len(textos["alternativas"]) == 2 and textos["copy"]["titulo_3"].startswith("Texto titulo_3")
-    prompts = " ".join(ia["prompts"])
-    assert "DESCRIPCIÓN" not in prompts and "Alegre y festivo" in prompts and "Fin de semana de ahorro" in prompts      # los prompts son de los textos complementarios
-    assert "máximo 125 caracteres" in prompts and "descuento_maximo_con_tarjeta_pct" in prompts
-    sistemas = " ".join(ia["sistemas"])
-    assert "Eres redactor publicitario de Tarjeta Cencosud" in sistemas and "redactor publicitario de Jumbo" not in sistemas
-    # ajustar un solo texto con IA; la portada no usa IA
-    p0 = din[0]
-    r = c.post(f"/api/plan/{pid}/piezas/{p0['id']}/ajustar", json={"campo": "descripcion", "indicacion": "más corto"}, headers=H)
-    assert r.status_code == 200 and r.json()["copy"]["descripcion"].startswith("Ajustado con") and r.json()["copy"]["porcentaje"] == p0["copy"]["porcentaje"]
-    ultimo = ia["prompts"][-1]                       # a pedido de la persona sí entra la IA, y solo ve la columna «producto» y debe conservarla
-    assert "Ajusta la DESCRIPCIÓN" in ultimo and "producto_de_la_matriz" in ultimo and "conserva exactamente" in ultimo
-    portada = d["piezas"][0]
-    assert portada["ia"] is False
-    r = c.post(f"/api/plan/{pid}/piezas/{portada['id']}/ajustar", json={"campo": "hasta", "indicacion": "más corto"}, headers=H)
-    assert r.status_code == 502 and "no con IA" in r.json()["detail"]
+    assert r.status_code == 200 and r.json()["origen"] == "editado" and r.json()["copy"]["descripcion"] == "En pollo fresco, congelado y apanado."
     admin.put("/api/ia", json={"clave": ""}, headers=H)
 
 
@@ -258,29 +223,29 @@ def test_el_check_y_la_ppt_de_tarjeta(admin):
     j, m = _sembrar("jumbo"), _sembrar("metro")
     c = _usuario(admin, "tar4", {"tarjeta": ["generar"]})
     pid = c.post("/api/plan/tarjeta", json={"campana_id": j, "otra_id": m}, headers=H).json()["id"]
-    c.put(f"/api/plan/{pid}/opciones", json={"duracion_spot": 10, "duracion_cuna": 20, "campana": "Ofertas del fin de semana"}, headers=H)
-    assert c.post(f"/api/plan/{pid}/aprobar", headers=H).status_code == 409
-    assert c.get(f"/api/plan/{pid}/ppt").status_code == 409
-    c.post(f"/api/plan/{pid}/generar", json={}, headers=H)
-    assert _esperar(c, pid)["estado"] == "listo"
-    assert c.post(f"/api/plan/{pid}/aprobar", headers=H).status_code == 200
+    assert c.get(f"/api/plan/{pid}/ppt").status_code == 409                                    # sin el check no hay PPT
+    assert c.post(f"/api/plan/{pid}/aprobar", headers=H).status_code == 200                    # el plan ya está listo para revisar
     r = c.get(f"/api/plan/{pid}/ppt")
     assert r.status_code == 200 and "presentationml" in r.headers["content-type"] and "CENCOSUD" in r.headers["content-disposition"]
     textos, notas = _textos_pptx(r.content)
     todo = " ".join(textos)
-    assert "OFERTAS FDS" in textos[0] and "18 AL 20" in textos[0] and "SEPTIEMBRE" in textos[0] and "Ofertas del fin de semana" in textos[0]
+    assert "OFERTAS FDS" in textos[0] and "18 AL 20" in textos[0] and "SEPTIEMBRE" in textos[0]
     i_jl, i_ml = (next(i for i, t in enumerate(textos) if t.startswith(f"LEGAL {x}") or f" LEGAL {x}" in t) for x in ("Jumbo", "Metro"))
     assert i_jl < i_ml and "DAVIbank pertenece a Davivienda Group" in textos[i_jl]
     assert "PORTADA" in todo and "OFERTAS JUMBO" in todo and "OFERTAS METRO" in todo
     assert todo.index("OFERTAS JUMBO") < todo.index("OFERTAS METRO")                           # Jumbo primero y Metro después, organizadas
     assert "Historias · 1080x1920" in todo and "Posts · 1080x1080" in todo
-    assert "TEXTO PRINCIPAL MÁX 125 CARACTERES" in todo and "3 TÍTULOS MÁX 40 CARACTERES" in todo and "5 DESCRIPCIONES MÁX 90 CARACTERES" in todo
+    assert "TEXTO PRINCIPAL" not in todo and "TÍTULOS" not in todo                             # nada de textos redactados
     assert textos[-1].strip().endswith("GRACIAS") or "GRACIAS" in textos[-1]
     assert any("Descripción debajo del producto: En pollo fresco y congelado" in n for n in notas)   # los textos de cada pieza, en las notas
     # solo historias: menos láminas
     solo = c.get(f"/api/plan/{pid}/ppt?formatos=historia")
     t2, _ = _textos_pptx(solo.content)
     assert len(t2) < len(textos) and "Posts · 1080x1080" not in " ".join(t2)
+    # el texto de Tarjeta no entra a la memoria de ejemplos de la IA
+    from backend.db.conexion import db
+    with db() as cx:
+        assert cx.execute("SELECT COUNT(*) FROM plan_aprobado WHERE tipo LIKE 'tarjeta%'").fetchone()[0] == 0
     # un cambio después del check lo quita
     time.sleep(0.05)
     pz = next(p for p in c.get(f"/api/plan/{pid}").json()["piezas"] if p["tipo"] == "tarjeta")
@@ -297,26 +262,7 @@ def test_una_sola_cadena_tambien_sirve(admin):
     m = _sembrar("metro")
     c = _usuario(admin, "tar5", {"tarjeta": ["generar"]})
     pid = c.post("/api/plan/tarjeta", json={"campana_id": m}, headers=H).json()["id"]
-    c.post(f"/api/plan/{pid}/generar", json={}, headers=H)
-    assert _esperar(c, pid)["estado"] == "listo"
     assert c.post(f"/api/plan/{pid}/aprobar", headers=H).status_code == 200
     textos, _ = _textos_pptx(c.get(f"/api/plan/{pid}/ppt").content)
     todo = " ".join(textos)
     assert "OFERTAS METRO" in todo and "OFERTAS JUMBO" not in todo and "LEGAL Jumbo" not in todo and "LEGAL Metro" in todo
-
-
-def test_el_texto_base_no_levanta_avisos_de_cifras():
-    """El año sale de la nomenclatura y los días, de la vigencia: no son cifras inventadas. Un 55% que no está en la matriz sí se marca."""
-    f = {**MATRICES["jumbo"][0], "biblia": "tarjeta", "cadena": "jumbo"}
-    assert IA.validar("tarjeta", PT.base_dinamica(f), [[f]], {}) == []
-    assert IA.validar("tarjeta", {**PT.base_dinamica(f), "descripcion": "En pollo con 55% de ahorro"}, [[f]], {})
-
-
-def test_la_ia_solo_ve_la_columna_producto_de_la_matriz():
-    """Los textos se apoyan solo en «producto»: la descripción del folleto, las observaciones, las unidades y los legales no entran al prompt."""
-    f = {**MATRICES["jumbo"][1], "legales": "LEGAL SECRETO", "biblia": "tarjeta", "cadena": "jumbo"}
-    d = PT.datos_ia([f])
-    txt = json.dumps(d, ensure_ascii=False)
-    assert d["producto_de_la_matriz"] == "Granos Diana y Maritza" and d["descuento_tarjeta_cencosud_pct"] == 40
-    for fuera in ("2DA", "COMBINALO", "LEGAL SECRETO", "unidades", "2.000"):
-        assert fuera not in txt, fuera

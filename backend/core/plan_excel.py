@@ -55,10 +55,10 @@ TIPOS = {
     "spot": "Spot de TV", "cuna": "Cuña de radio", "digital": "Digital", "mail": "Mail",
     "sms": "SMS", "whatsapp": "WhatsApp", "radio_digital": "Radio digital", "otro": "Otro (solo limpiar)",
     # las piezas de Tarjeta Cencosud (plan_tarjeta): no son hojas de un Excel, salen de las generaciones
-    "tarjeta": "Dinámica", "tarjeta_portada": "Portada", "tarjeta_textos": "Textos complementarios",
+    "tarjeta": "Dinámica", "tarjeta_portada": "Portada",
 }
 # Los tipos para los que la plataforma propone copy.
-CON_COPY = ("spot", "cuna", "digital", "whatsapp", "mail", "tarjeta", "tarjeta_portada", "tarjeta_textos")
+CON_COPY = ("spot", "cuna", "digital", "whatsapp", "mail", "tarjeta", "tarjeta_portada")
 
 
 def _t(v) -> str:

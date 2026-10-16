@@ -63,7 +63,7 @@ def registrar(c, pid: int, piezas: list[dict], campana: str, nombre_plan: str, c
             if not antes:
                 sumar_diag(c, p["tipo"], clave, p["diag"], 1)
             nuevo[str(p["id"])] = [p["tipo"], clave, p["diag"]]
-        if p.get("copy") and p.get("origen") not in (None, "muestra"):
+        if p.get("copy") and p.get("origen") not in (None, "muestra") and not p["tipo"].startswith("tarjeta"):     # el texto de Tarjeta sale de la matriz: no es un ejemplo de tono
             c.execute("INSERT OR REPLACE INTO plan_aprobado(plan_id, zid, tipo, copy, ts) VALUES(?,?,?,?,?)",
                       (pid, p["id"], p["tipo"], json.dumps(p["copy"], ensure_ascii=False), ahora))
     return nuevo
@@ -87,7 +87,7 @@ def resumen(c) -> dict:
     for t in ("digital", "mail"):
         for r in c.execute("SELECT campana, diag, n FROM plan_pref WHERE tipo=? AND n>0 ORDER BY n DESC LIMIT 12", (t,)):
             prefs.append({"tipo": t, "campana": r["campana"], "diag": r["diag"], "nombre": W.nombre_diagramacion(t, r["diag"])[0], "veces": r["n"]})
-    aprobados = {t: c.execute("SELECT COUNT(*) FROM plan_aprobado WHERE tipo=?", (t,)).fetchone()[0] for t in ("spot", "cuna", "digital", "whatsapp", "mail", "tarjeta", "tarjeta_textos")}
+    aprobados = {t: c.execute("SELECT COUNT(*) FROM plan_aprobado WHERE tipo=?", (t,)).fetchone()[0] for t in ("spot", "cuna", "digital", "whatsapp", "mail")}
     return {"diagramaciones": prefs, "copys_aprobados": aprobados}
 
 

@@ -42,19 +42,3 @@ mail:
     titular: "¡Renueva tu hogar con los mejores descuentos!"
     texto: "Encuentra pequeños electrodomésticos de tus marcas favoritas. Hasta 45% de descuento con cualquier medio de pago y hasta 55% pagando con Tarjeta Cencosud, en referencias seleccionadas. ¡Aprovecha y llévate tus favoritos al mejor precio!"
   cta: "¡Visítanos!"
-
-# Textos complementarios de la pauta de Tarjeta Cencosud (los que ya entregan en la PPT de ofertas del fin de semana).
-tarjeta_textos:
-  texto_principal:
-    - "Hasta 50% de descuento en Jumbo y Metro pagando con tu Tarjeta Cencosud. ¡Aprovecha por pocos días!"
-    - "Compra tus favoritos con hasta 50% OFF pagando con tu Tarjeta Cencosud en Jumbo y Metro y Metro Almacen."
-  titulos:
-    - "50% off con Tarjeta Cencosud"
-    - "50% dto este fin de semana"
-    - "50% dto con tu Tarjeta Cencosud"
-  descripciones:
-    - "Más ahorro para ti 🧡 Disfruta hasta 50% de descuento con tu Tarjeta Cencosud."
-    - "Este finde aprovecha ofertas en Jumbo y Metro pagando con tu Tarjeta Cencosud"
-    - "Ahorra este fin de semana en Jumbo y Metro con tu Tarjeta Cencosud."
-    - "Ofertas imperdibles en Jumbo y Metro pagando con tu Tarjeta Cencosud"
-    - "Ofertas de fin de semana en Jumbo y Metro con tu Tarjeta Cencosud."
