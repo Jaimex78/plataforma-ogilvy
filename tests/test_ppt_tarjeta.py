@@ -143,7 +143,7 @@ def test_vigencia_y_textos_base():
     assert PT.base_dinamica({**f[0], "descripcion_folleto": "40% Tarjeta Cencosud En pollo fresco y congelado"}) == {
         "porcentaje": "40%", "descripcion": "En pollo fresco y congelado", "combinalos": "", "vigencia": "Válido del 18 al 20 de septiembre 2026"}
     segunda = PT.base_dinamica({**f[1], "descripcion_folleto": "40% Tarjeta Cencosud 2da unidad Granos Diana y Maritza"})
-    assert segunda["descripcion"] == "En la segunda unidad de granos Diana y Maritza" and segunda["combinalos"] == PT.COMBINALOS
+    assert segunda["descripcion"] == "En granos Diana y Maritza" and segunda["combinalos"] == PT.COMBINALOS      # el texto sale solo de la columna «producto»
     lleva = PT.base_dinamica({**f[2], "descripcion_folleto": "Lleva 4 paga 2 Tarjeta Cencosud En toallas"})
     assert lleva["porcentaje"] == "PAGA 2 LLEVA 4" and lleva["combinalos"] == PT.COMBINALOS and lleva["vigencia"].startswith("Válido el 19 de septiembre")
     assert PT.base_portada(f + MATRICES["metro"]) == {"hasta": "Hasta 40%", "vigencia": "Válido del 18 al 20 de septiembre 2026"}
@@ -305,3 +305,13 @@ def test_el_texto_base_no_levanta_avisos_de_cifras():
     f = {**MATRICES["jumbo"][0], "biblia": "tarjeta", "cadena": "jumbo"}
     assert IA.validar("tarjeta", PT.base_dinamica(f), [[f]], {}) == []
     assert IA.validar("tarjeta", {**PT.base_dinamica(f), "descripcion": "En pollo con 55% de ahorro"}, [[f]], {})
+
+
+def test_la_ia_solo_ve_la_columna_producto_de_la_matriz():
+    """Los textos se apoyan solo en «producto»: la descripción del folleto, las observaciones, las unidades y los legales no entran al prompt."""
+    f = {**MATRICES["jumbo"][1], "legales": "LEGAL SECRETO", "biblia": "tarjeta", "cadena": "jumbo"}
+    d = PT.datos_ia([f])
+    txt = json.dumps(d, ensure_ascii=False)
+    assert d["producto_de_la_matriz"] == "Granos Diana y Maritza" and d["descuento_tarjeta_cencosud_pct"] == 40
+    for fuera in ("2DA", "COMBINALO", "LEGAL SECRETO", "unidades", "2.000"):
+        assert fuera not in txt, fuera

@@ -73,7 +73,7 @@ def _titulo(dinamicas: list[list[dict]], tipo: str, hoja: str) -> str:
         return "Textos complementarios de la pauta"
     if tipo == "tarjeta":
         b = dinamicas[0][0]
-        t = re.sub(r"\s+", " ", str(b.get("producto") or b.get("descripcion_folleto") or hoja)).strip()
+        t = re.sub(r"\s+", " ", str(b.get("producto") or hoja)).strip()
         return f"{str(b.get('cadena', '')).capitalize()} · " + (t[:72] + "…" if len(t) > 72 else t)
     if tipo == "mail":
         return f"Mail · {len(dinamicas)} dinámicas"

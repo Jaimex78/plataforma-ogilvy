@@ -2,7 +2,8 @@
 
 Cada dinámica confirmada de una generación se vuelve una pieza con cuatro textos: el porcentaje (o la oferta), la descripción que va
 debajo del producto, el «¡Combínalos como quieras!» cuando aplica y la vigencia. La plataforma ya sabe armarlos con los datos de la
-matriz: aquí quedan como punto de partida y la IA reescribe solo la descripción, con el tono que pidan.
+matriz: aquí quedan como punto de partida y la IA reescribe solo la descripción, con el tono que pidan. Los textos se apoyan solo en la
+columna «producto» de la matriz (las cifras salen de las columnas de descuento y precio): ninguna otra columna de texto entra al prompt.
 
 Además de las dinámicas hay una portada de la campaña («Hasta 50%») y los textos complementarios de la pauta (texto principal,
 títulos y descripciones con límite de caracteres)."""
@@ -113,10 +114,6 @@ def porcentaje_de(f: dict) -> str:
     return ""
 
 
-def es_segunda(f: dict) -> bool:
-    return bool(re.search(r"\b2\s?da\b|\bsegunda\b", norm(str(f.get("descripcion_folleto") or ""))))
-
-
 def _minuscula(t: str) -> str:
     return t[:1].lower() + t[1:] if t and not t[:2].isupper() else t
 
@@ -125,9 +122,6 @@ def descripcion_base(f: dict) -> str:
     prod = re.sub(r"\s+", " ", str(f.get("producto") or "")).strip()
     if not prod:
         return ""
-    sin_en = re.sub(r"^en\s+", "", prod, flags=re.I)
-    if es_segunda(f):
-        return f"En la segunda unidad de {_minuscula(sin_en)}"
     if _num(f.get("tmc_dto")) or (_num(f.get("pague_tmc")) and _num(f.get("lleve_tmc"))):
         return prod if re.match(r"en\b", prod, re.I) else f"En {_minuscula(prod)}"
     return prod
@@ -185,22 +179,13 @@ def datos_ia(grupo: list[dict]) -> dict:
     """Los datos de una dinámica para el prompt, en limpio y sin campos vacíos. La IA no ve nada más."""
     f = grupo[0]
     out: dict = {"cadena": str(f.get("cadena") or "").capitalize()}
-    prods = [str(f.get(k)).strip() for k in ("producto", "producto_2", "producto_3", "producto_4") if f.get(k)]
-    if prods:
-        out["productos_o_categorias"] = prods
-    if es_segunda(f):
-        out["es_segunda_unidad"] = True
+    if f.get("producto"):                      # el texto se apoya solo en la columna «producto» de la matriz
+        out["producto_de_la_matriz"] = str(f["producto"]).strip()
     for k, rot in (("tmc_dto", "descuento_tarjeta_cencosud_pct"), ("pague_tmc", "paga"), ("lleve_tmc", "lleva")):
         if _num(f.get(k)):
             out[rot] = _num(f[k])
     if _num(f.get("pvp_tmc")):
         out["precio_con_tarjeta"] = f"${_miles(f['pvp_tmc'])}"
-    if f.get("observaciones"):
-        out["observaciones_de_la_matriz"] = str(f["observaciones"]).strip()
-    if f.get("unidades"):
-        out["unidades"] = str(f["unidades"]).strip()
-    if f.get("legales"):
-        out["legales_de_la_dinamica"] = str(f["legales"]).strip()
     out["texto_actual_de_la_plataforma"] = base_dinamica(f)["descripcion"]
     return out
 

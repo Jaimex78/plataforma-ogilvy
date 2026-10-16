@@ -445,8 +445,8 @@ def _prompt(tipo: str, dinamicas: list[list[dict]], opciones: dict, indicacion: 
         txt = ("Escribe la DESCRIPCIÓN que va debajo del producto en una historia o un post de Tarjeta Cencosud para Jumbo o Metro. "
                "El porcentaje, el «Combínalos como quieras» y la vigencia ya salen en otros textos de la pieza: no los repitas ni escribas precios o porcentajes.\n"
                "Formato de la marca: una sola frase que empieza con «En» y nombra los productos, categorías o marcas de la dinámica, y termina en punto "
-               "(«En pollo fresco y congelado.», «En aseo hogar de las marcas Blancox, KH-7 y Vanish.»). Si es de segunda unidad, empieza con «En la segunda unidad de». "
-               "Máximo 110 letras; si nombra muchas marcas, hasta 170. Usa solo los productos y marcas del dato.\n\n"
+               "(«En pollo fresco y congelado.», «En aseo hogar de las marcas Blancox, KH-7 y Vanish.»). "
+               "Máximo 110 letras; si nombra muchas marcas, hasta 170. Usa solo los productos y marcas del campo «producto_de_la_matriz»: no agregues nada que no esté ahí.\n\n"
                f"Datos de esta dinámica:\n{_json(PT.datos_ia(dinamicas[0]))}{extra}")
         return txt, ["descripcion"]
     if tipo == "tarjeta_textos":
