@@ -15,7 +15,7 @@ from pathlib import Path
 
 from .. import config
 from ..db.conexion import db
-from . import (plan_aprendizaje as AP, plan_branding as B, plan_excel as X, plan_export as XE, plan_ia as IA, plan_ppt as PPT, plan_look as LK, plan_ppt_tarjeta as PPTT,
+from . import (plan_aprendizaje as AP, plan_branding as B, plan_excel as X, plan_export as XE, plan_ia as IA, plan_ppt as PPT, plan_look as LK, plan_ppt_cliente as PPTC, plan_ppt_tarjeta as PPTT,
                plan_referencias as RF, plan_tarjeta as PT, plan_wire as W, plan_wire_tarjeta as WT, plan_word as WD)
 
 ESQUEMA = """
@@ -1070,16 +1070,21 @@ def _creativo_json(c, p) -> dict:
     look = m.get("look") or {}
     hay_general = bool(look.get("general")) and _archivo_look(p["id"], None, "historia").exists()
     piezas = []
+    arte = m.get("arte") or {}
     for r in c.execute("SELECT id, tipo, filas, hoja FROM plan_pieza WHERE plan_id=? AND tipo IN ('tarjeta','tarjeta_portada') ORDER BY orden", (p["id"],)):
         din = json.loads(r["filas"])
         propio = (look.get("piezas") or {}).get(str(r["id"]))
+        mios = arte.get(str(r["id"])) or {}
         piezas.append({"id": r["id"], "tipo": r["tipo"], "cadena": (din[0][0].get("cadena") or "") if r["tipo"] == "tarjeta" else "",
+                       "nomenclatura": (din[0][0].get("nomenclatura") or "") if r["tipo"] == "tarjeta" else "",
                        "titulo": _titulo(din, r["tipo"], r["hoja"]), "propio": {"nombre": propio["nombre"], "por": propio["por"], "ts": propio["ts"]}
-                       if propio and _archivo_look(p["id"], r["id"], "historia").exists() else None})
+                       if propio and _archivo_look(p["id"], r["id"], "historia").exists() else None,
+                       "arte": {f: ({"nombre": mios[f]["nombre"], "por": mios[f]["por"], "ts": mios[f]["ts"]} if mios.get(f) and _archivo_arte(p["id"], r["id"], f).exists() else None)
+                                for f in WT.FORMATOS}})
     n = sum(1 for z in piezas if z["tipo"] == "tarjeta")
     return {"id": p["id"], "nombre": p["nombre"], "autor": p["autor"], "creado_en": p["creado_en"], "dinamicas": n,
             "generaciones": [{"id": g["id"], "cadena": g["cadena"], "dinamicas": g["dinamicas"]} for g in m.get("generaciones", [])],
-            "aprobado": a, "piezas": piezas,
+            "aprobado": a, "piezas": piezas, "armado": _armado(m, piezas),
             "look": {"nombres": look["general"]["nombres"], "por": look["general"]["por"], "ts": look["general"]["ts"]} if hay_general else None}
 
 
@@ -1092,6 +1097,7 @@ def creativo_lista() -> list[dict]:
             j = _creativo_json(c, p)
             if j["aprobado"]:
                 j["con_fondos"] = bool(j["look"]) or any(z["propio"] for z in j["piezas"])
+                j["con_arte"] = sum(1 for z in j["piezas"] if z["tipo"] == "tarjeta" and (z["arte"]["historia"] or z["arte"]["post"]))
                 out.append(j)
         return out
 
@@ -1188,6 +1194,212 @@ def look_miniatura(pid: int, cual: str) -> bytes:
         b = io.BytesIO()
         im.save(b, "JPEG", quality=82)
         return b.getvalue()
+
+
+# ---------------------------------------------------------------------------- Equipo Creativo: los PNG finales y la PPT para el cliente
+# Creativo sube el arte final de cada dinámica (historia y post) y la plataforma arma con ellos la PPT para el cliente, sin capturas ni bocetos.
+ARMADO_DEFECTO = {"portada": True, "legales": True, "portada_campana": True, "divisores": True, "gracias": True, "pie": False,
+                  "por_lamina": 3, "distribucion": "por_formato", "orden": {}, "excluidas": []}
+
+
+def _archivo_arte(pid: int, zid: int, formato: str) -> Path:
+    return _carpeta_look(pid) / f"arte-p{zid}-{formato}.jpg"
+
+
+def _armado(m: dict, piezas: list[dict]) -> dict:
+    """Las opciones de la PPT para el cliente, con lo que falta puesto por defecto y el orden de cada cadena completo (lo guardado primero)."""
+    a = {**ARMADO_DEFECTO, **(m.get("armado") or {})}
+    ids = {z["id"] for z in piezas}
+    orden = {}
+    for cadena in PT.CADENAS:
+        propios = [z["id"] for z in piezas if z["tipo"] == "tarjeta" and z["cadena"] == cadena]
+        guardado = [i for i in (a.get("orden") or {}).get(cadena, []) if i in propios]
+        orden[cadena] = guardado + [i for i in propios if i not in guardado]
+    a["orden"] = orden
+    a["excluidas"] = [i for i in a.get("excluidas", []) if i in ids]
+    return a
+
+
+def guardar_armado(pid: int, d: dict) -> dict:
+    """Guarda cómo quiere Creativo la PPT para el cliente: qué láminas lleva, qué dinámicas entran, en qué orden y cuántas piezas por lámina."""
+    with db() as c:
+        p = _plan_tarjeta(c, pid)
+        m = _meta(p)
+        ids = {r["id"]: r["tipo"] for r in c.execute("SELECT id, tipo FROM plan_pieza WHERE plan_id=? AND tipo IN ('tarjeta','tarjeta_portada')", (pid,))}
+        nuevo = {}
+        for k in ("portada", "legales", "portada_campana", "divisores", "gracias", "pie"):
+            if k in d:
+                if not isinstance(d[k], bool):
+                    raise ErrorPlan(f"«{k}» debe ser sí o no.")
+                nuevo[k] = d[k]
+        if "por_lamina" in d:
+            if not isinstance(d["por_lamina"], int) or isinstance(d["por_lamina"], bool) or not 1 <= d["por_lamina"] <= 4:
+                raise ErrorPlan("Las piezas por lámina van de 1 a 4.")
+            nuevo["por_lamina"] = d["por_lamina"]
+        if "distribucion" in d:
+            if d["distribucion"] not in ("por_formato", "por_dinamica"):
+                raise ErrorPlan("Esa distribución no existe.")
+            nuevo["distribucion"] = d["distribucion"]
+        if "orden" in d:
+            if not isinstance(d["orden"], dict):
+                raise ErrorPlan("El orden no llegó bien.")
+            nuevo["orden"] = {k: [i for i in dict.fromkeys(v) if ids.get(i) == "tarjeta"] for k, v in d["orden"].items() if k in PT.CADENAS and isinstance(v, list)}
+        if "excluidas" in d:
+            if not isinstance(d["excluidas"], list):
+                raise ErrorPlan("Las dinámicas que no entran no llegaron bien.")
+            nuevo["excluidas"] = [i for i in dict.fromkeys(d["excluidas"]) if i in ids]
+        m["armado"] = {**(m.get("armado") or {}), **nuevo}
+        c.execute("UPDATE plan SET meta=? WHERE id=?", (json.dumps(m, ensure_ascii=False, default=str), pid))
+    return creativo_detalle(pid)
+
+
+def _id_texto(t) -> str:
+    return re.sub(r"[^A-Z0-9]", "", str(t or "").upper())
+
+
+def _formato_de(nombre: str, w: int, h: int) -> str | None:
+    n = _id_texto(nombre)
+    if re.search(r"HISTORIA|STORY|STORIES|9X16|VERTICAL|REEL", n):
+        return "historia"
+    if re.search(r"POST|FEED|1X1|CUADRAD|SQUARE", n):
+        return "post"
+    r = w / h
+    return "historia" if r < 0.8 else "post" if 0.85 <= r <= 1.2 else None
+
+
+def _guardar_arte_archivo(pid: int, zid: int, formato: str, im) -> None:
+    from PIL import ImageOps
+    destino = _archivo_arte(pid, zid, formato)
+    destino.parent.mkdir(parents=True, exist_ok=True)
+    b = io.BytesIO()
+    ImageOps.fit(im, LK.FORMATOS[formato], LK.Image.LANCZOS).save(b, "JPEG", quality=92)
+    destino.write_bytes(b.getvalue())
+
+
+def _anotar_arte(pid: int, puestos: list[tuple[int, str, str]], nombre: str):
+    """Deja en el plan quién subió cada arte y cuándo."""
+    with db() as c:
+        p = _plan_tarjeta(c, pid)
+        m = _meta(p)
+        arte = m.setdefault("arte", {})
+        for zid, formato, archivo in puestos:
+            arte.setdefault(str(zid), {})[formato] = {"nombre": Path(archivo or "arte").name[:120], "por": nombre, "ts": time.time()}
+        c.execute("UPDATE plan SET meta=? WHERE id=?", (json.dumps(m, ensure_ascii=False, default=str), pid))
+
+
+def guardar_arte(pid: int, archivos: list[tuple[str, bytes]], nombre: str) -> dict:
+    """Recibe varios PNG finales y los asigna a su dinámica y formato por el nombre del archivo (la nomenclatura) y por la forma de la imagen.
+    Lo que no se pueda asignar se devuelve con el motivo, para que Creativo lo suba en su lugar."""
+    with db() as c:
+        _plan_tarjeta(c, pid)
+        rs = c.execute("SELECT id, tipo, filas, hoja FROM plan_pieza WHERE plan_id=? AND tipo IN ('tarjeta','tarjeta_portada') ORDER BY orden", (pid,)).fetchall()
+    piezas = []
+    for r in rs:
+        din = json.loads(r["filas"])
+        piezas.append({"id": r["id"], "tipo": r["tipo"], "nom": _id_texto(din[0][0].get("nomenclatura")) if r["tipo"] == "tarjeta" else "", "titulo": _titulo(din, r["tipo"], r["hoja"])})
+    puestos, asignados, sin = [], [], []
+    for archivo, contenido in archivos:
+        with _DIBUJO:                                    # de a un archivo: abrir y ajustar una imagen grande usa memoria
+            try:
+                im = LK._abrir(archivo, contenido)
+            except LK.ErrorLook as e:
+                sin.append({"archivo": archivo, "motivo": str(e)})
+                continue
+            n = _id_texto(Path(archivo or "").stem)
+            if re.search(r"PORTADA|COVER", n) and not any(p["nom"] and p["nom"] in n for p in piezas):
+                z = next((p for p in piezas if p["tipo"] == "tarjeta_portada"), None)
+            else:
+                cand = [p for p in piezas if p["nom"] and p["nom"] in n]
+                z = max(cand, key=lambda p: len(p["nom"])) if cand else None
+            if not z:
+                sin.append({"archivo": archivo, "motivo": "No encontré a qué dinámica pertenece: el nombre del archivo debe llevar su nomenclatura (por ejemplo FAJ-MIJ-260831-066)."})
+                continue
+            fm = _formato_de(archivo, *im.size)
+            if not fm:
+                sin.append({"archivo": archivo, "motivo": "No sé si es historia o post: pon «historia» o «post» en el nombre, o usa la medida de cada una (1080x1920 y 1080x1080)."})
+                continue
+            _guardar_arte_archivo(pid, z["id"], fm, im)
+        puestos.append((z["id"], fm, archivo))
+        asignados.append({"archivo": archivo, "pieza": z["titulo"], "formato": fm})
+    if puestos:
+        _anotar_arte(pid, puestos, nombre)
+    return {"asignados": asignados, "sin_asignar": sin, "detalle": creativo_detalle(pid)}
+
+
+def guardar_arte_pieza(pid: int, zid: int, formato: str, archivo: str, contenido: bytes, nombre: str) -> dict:
+    if formato not in LK.FORMATOS:
+        raise ErrorPlan("Ese formato no existe.", 404)
+    with db() as c:
+        _plan_tarjeta(c, pid)
+        if not c.execute("SELECT 1 FROM plan_pieza WHERE id=? AND plan_id=? AND tipo IN ('tarjeta','tarjeta_portada')", (zid, pid)).fetchone():
+            raise ErrorPlan("No encuentro esa dinámica.", 404)
+    try:
+        with _DIBUJO:
+            _guardar_arte_archivo(pid, zid, formato, LK._abrir(archivo, contenido))
+    except LK.ErrorLook as e:
+        raise ErrorPlan(str(e), 422)
+    _anotar_arte(pid, [(zid, formato, archivo)], nombre)
+    return creativo_detalle(pid)
+
+
+def quitar_arte(pid: int, zid: int, formato: str | None = None) -> dict:
+    with db() as c:
+        p = _plan_tarjeta(c, pid)
+        m = _meta(p)
+        mios = (m.get("arte") or {}).get(str(zid), {})
+        for f in ([formato] if formato else list(LK.FORMATOS)):
+            mios.pop(f, None)
+            _archivo_arte(pid, zid, f).unlink(missing_ok=True)
+        c.execute("UPDATE plan SET meta=? WHERE id=?", (json.dumps(m, ensure_ascii=False, default=str), pid))
+    return creativo_detalle(pid)
+
+
+def arte_miniatura(pid: int, zid: int, formato: str, ancho: int = 240) -> bytes:
+    if formato not in LK.FORMATOS:
+        raise ErrorPlan("Ese formato no existe.", 404)
+    with db() as c:
+        _plan_tarjeta(c, pid)
+    f = _archivo_arte(pid, zid, formato)
+    if not f.exists():
+        raise ErrorPlan("Todavía no hay arte.", 404)
+    return _reducir(f.read_bytes(), max(60, min(int(ancho), 720)))
+
+
+def ppt_cliente(pid: int) -> tuple[bytes, str]:
+    """La PPT para el cliente: la estructura de la PPT del equipo, con el arte final de Creativo en cada lámina."""
+    with db() as c:
+        p = _plan_tarjeta(c, pid)
+        if not _aprobacion(c, p):
+            raise ErrorPlan("Cuentas todavía no da el check a esta PPT.", 409)
+        rs = c.execute("SELECT * FROM plan_pieza WHERE plan_id=? AND tipo IN ('tarjeta','tarjeta_portada') ORDER BY orden", (pid,)).fetchall()
+        j = _creativo_json(c, p)
+    m = _meta(p)
+    armado = j["armado"]
+    excluidas = set(armado["excluidas"])
+    por_id = {z["id"]: z for z in j["piezas"]}
+    filas = [json.loads(r["filas"])[0][0] for r in rs if r["tipo"] == "tarjeta"]
+
+    def leer(zid, f):
+        a = _archivo_arte(pid, zid, f)
+        return a.read_bytes() if a.exists() else None
+    secciones = []
+    for cadena in PT.CADENAS:
+        piezas = []
+        for zid in armado["orden"].get(cadena, []):
+            if zid in excluidas:
+                continue
+            h, po = leer(zid, "historia"), leer(zid, "post")
+            if h or po:
+                piezas.append({"titulo": por_id[zid]["titulo"], "nomenclatura": por_id[zid]["nomenclatura"], "historia": h, "post": po})
+        if piezas:
+            secciones.append({"cadena": cadena, "piezas": piezas})
+    pz_portada = next((z for z in j["piezas"] if z["tipo"] == "tarjeta_portada" and z["id"] not in excluidas), None)
+    portada = {"historia": leer(pz_portada["id"], "historia"), "post": leer(pz_portada["id"], "post")} if pz_portada else None
+    if not secciones and not (portada and (portada["historia"] or portada["post"])):
+        raise ErrorPlan("Todavía no hay PNG finales: sube el arte de las dinámicas para armar la PPT del cliente.", 409)
+    opc = {**OPCIONES_DEFECTO, **m.get("opciones", {})}
+    datos = PPTC.construir({"nombre": p["nombre"], "campana": opc["campana"], "filas": filas}, secciones, portada, armado)
+    return datos, PPTC.nombre_descarga(p["nombre"])
 
 
 def planes_de_generaciones(ids: list[int]) -> list[dict]:

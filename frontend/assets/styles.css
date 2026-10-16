@@ -664,3 +664,26 @@ details.otra-d[open]>summary{margin-bottom:6px}
 .caja-pz .tit{font-size:13px;font-weight:700;margin:8px 0 2px;line-height:1.25}
 .caja-pz .sub{font-size:12px;color:var(--g600);min-height:2.4em}
 .caja-pz .acc{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+
+/* PNG finales de Creativo y armado de la PPT del cliente */
+.opc-armado{display:flex;flex-wrap:wrap;gap:10px 22px;align-items:center;margin:10px 0 6px;font-size:14px}
+.opc-armado label{display:flex;gap:6px;align-items:center}
+.opc-armado select{width:auto;padding:6px 10px}
+.arte-lista{display:flex;flex-direction:column;gap:8px;margin:8px 0 14px}
+.arte-fila{display:grid;grid-template-columns:auto auto minmax(0,1fr) auto auto;gap:14px;align-items:center;background:#fff;border-radius:var(--r);box-shadow:var(--shadow);padding:10px 14px}
+.arte-fila.fuera{opacity:.55}
+.arte-fila .orden{display:flex;gap:4px}
+.arte-fila .mover{width:30px;height:30px;border-radius:8px;border:1px solid var(--g150);background:#fff;cursor:pointer;font-weight:700}
+.arte-fila .mover:disabled{opacity:.35;cursor:default}
+.arte-fila .incluir{display:flex;gap:6px;align-items:center;font-size:12px;font-weight:700;white-space:nowrap}
+.arte-fila .nom{min-width:0;font-size:13px}
+.arte-slot{width:92px;text-align:center}
+.arte-slot img{display:block;width:100%;border-radius:8px;background:var(--g100);box-shadow:var(--shadow)}
+.arte-slot.historia img{aspect-ratio:9/16;object-fit:cover}.arte-slot.post img{aspect-ratio:1/1;object-fit:cover}
+.arte-slot .acc{display:flex;gap:8px;justify-content:center;margin-top:4px}
+.arte-slot.vacio{display:flex;flex-direction:column;align-items:center;justify-content:center;border:2px dashed var(--primario-borde);border-radius:10px;color:var(--g600);cursor:pointer;gap:2px;background:var(--primario-bg)}
+.arte-slot.vacio.historia{aspect-ratio:9/16}.arte-slot.vacio.post{aspect-ratio:1/1}
+.arte-slot.vacio span{font-size:22px;font-weight:700}.arte-slot.vacio small{font-size:11px}
+.arte-slot.vacio:hover{background:var(--primario-claro)}
+.enlace-chico{background:none;border:0;padding:0;font-size:11px;font-weight:700;color:var(--primario-ink);cursor:pointer;text-decoration:underline}
+@media(max-width:700px){.arte-fila{grid-template-columns:auto minmax(0,1fr) auto auto}.arte-fila .incluir{grid-column:1 / -1;order:5}.arte-slot{width:74px}}

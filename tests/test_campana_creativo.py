@@ -308,3 +308,106 @@ def test_las_cajas_se_dibujan_una_vez_y_de_a_una(admin, monkeypatch):
     while time.time() - t0 < 20 and PS._calentando.get(pid):
         time.sleep(0.1)
     assert len(list((T.Path(T.TMP) / "uploads" / "plan-tarjeta" / str(pid) / "cache").glob("*.jpg"))) <= 12 + 12 + 2
+
+
+def _piezas_por_nom(cre, pid):
+    d = cre.get(f"/api/creativo/{pid}").json()
+    return d, {z["nomenclatura"]: z for z in d["piezas"] if z["tipo"] == "tarjeta"}, next(z for z in d["piezas"] if z["tipo"] == "tarjeta_portada")
+
+
+def _laminas(datos: bytes):
+    """[(texto de la lámina, [colores de las imágenes que no son el fondo], texto de las notas)]"""
+    from pptx import Presentation
+    out = []
+    for sl in Presentation(io.BytesIO(datos)).slides:
+        texto = " ".join(sh.text_frame.text for sh in sl.shapes if sh.has_text_frame)
+        fotos = [sh for sh in sl.shapes if sh.shape_type == 13][1:]                       # la primera es el fondo de la lámina
+        cols = [_pixel(sh.image.blob, sh.image.size[0] // 2, sh.image.size[1] // 2) for sh in sorted(fotos, key=lambda x: x.left)]
+        notas = sl.notes_slide.notes_text_frame.text if sl.has_notes_slide else ""
+        out.append((texto, cols, notas))
+    return out
+
+
+def _es(px, rojo=0, verde=0, azul=0):
+    return all(abs(a - b) < 25 for a, b in zip(px, (rojo, verde, azul)))
+
+
+def test_creativo_sube_los_png_finales_y_arma_la_ppt_del_cliente(admin):
+    cuentas, pid, j, m = _plan_aprobado(admin, "cue6")
+    cre = T._usuario(admin, "cre6", {"tarjeta": ["creativo"]})
+    d, por, portada = _piezas_por_nom(cre, pid)
+    nom = {k.split("-")[-1] + ("J" if k.startswith("FAJ") else "M"): v for k, v in por.items()}       # 066J, 024J, 074J, 057M, 013M
+    assert set(nom) == {"066J", "024J", "074J", "057M", "013M"} and d["armado"]["por_lamina"] == 3
+    assert cre.get(f"/api/creativo/{pid}/ppt-cliente").status_code == 409                            # sin arte no hay PPT
+    rojo, verde, azul, amarillo, gris = (220, 20, 20), (20, 200, 40), (20, 40, 220), (230, 220, 10), (120, 120, 120)
+    envio = [("FAJ-MIJ-260831-066_historia.png", _foto(rojo, (1080, 1920))), ("FAJ-MIJ-260831-066_post.png", _foto(azul, (1080, 1080))),
+             ("FAJ-MIJ-260831-024.png", _foto(verde, (900, 1600))), ("OTR-MIM-260831-057 post.jpg", _foto(azul, (1200, 1200), "JPEG")),
+             ("portada-historia.png", _foto(gris, (1080, 1920))), ("desconocido.png", _foto(rojo, (1080, 1920))),
+             ("FAJ-MIJ-260831-074.png", _foto(amarillo, (1000, 600))), ("notas.txt", b"hola")]
+    r = cre.post(f"/api/creativo/{pid}/arte", files=[("archivos", (n, c, "application/octet-stream")) for n, c in envio], headers=H)
+    assert r.status_code == 200, r.text
+    asig = {a["archivo"]: (a["formato"]) for a in r.json()["asignados"]}
+    assert asig == {"FAJ-MIJ-260831-066_historia.png": "historia", "FAJ-MIJ-260831-066_post.png": "post", "FAJ-MIJ-260831-024.png": "historia",
+                    "OTR-MIM-260831-057 post.jpg": "post", "portada-historia.png": "historia"}
+    sin = {s["archivo"]: s["motivo"] for s in r.json()["sin_asignar"]}
+    assert set(sin) == {"desconocido.png", "FAJ-MIJ-260831-074.png", "notas.txt"}
+    assert "nomenclatura" in sin["desconocido.png"] and "historia o post" in sin["FAJ-MIJ-260831-074.png"] and "imagen" in sin["notas.txt"]
+    d, por, portada = _piezas_por_nom(cre, pid)
+    assert por["FAJ-MIJ-260831-066-" if False else next(k for k in por if k.endswith("-066") and k.startswith("FAJ"))]["arte"]["historia"]["nombre"] == "FAJ-MIJ-260831-066_historia.png"
+    assert portada["arte"]["historia"] and portada["arte"]["post"] is None
+    # a mano, en su lugar: la dinámica que no se pudo asignar
+    z74 = nom["074J"]["id"]
+    assert cre.post(f"/api/creativo/{pid}/piezas/{z74}/arte/historia", files={"archivo": ("lo-que-sea.png", _foto(amarillo, (1080, 1920)), "image/png")}, headers=H).status_code == 200
+    assert cre.post(f"/api/creativo/{pid}/piezas/{z74}/arte/otro", files={"archivo": ("x.png", _foto(rojo), "image/png")}, headers=H).status_code == 404
+    assert cre.post(f"/api/creativo/{pid}/piezas/999999/arte/post", files={"archivo": ("x.png", _foto(rojo), "image/png")}, headers=H).status_code == 404
+    assert cre.post(f"/api/creativo/{pid}/piezas/{z74}/arte/post", files={"archivo": ("roto.png", b"no soy imagen", "image/png")}, headers=H).status_code == 422
+    chica = cre.get(f"/api/creativo/{pid}/piezas/{z74}/arte/historia?ancho=240")
+    assert chica.status_code == 200 and chica.headers["content-type"] == "image/jpeg" and Image.open(io.BytesIO(chica.content)).size == (240, 427)
+    assert cre.get(f"/api/creativo/{pid}/piezas/{z74}/arte/post").status_code == 404
+    # permisos
+    assert cuentas.get(f"/api/creativo/{pid}/ppt-cliente").status_code == 403 and cuentas.post(f"/api/creativo/{pid}/arte", files=[("archivos", ("a.png", _foto(rojo), "image/png"))], headers=H).status_code == 403
+    assert cre.post(f"/api/creativo/{pid}/arte", files=[("archivos", ("a.png", _foto(rojo), "image/png"))]).status_code == 403
+    assert cre.post(f"/api/creativo/{pid}/arte", files=[("archivos", (f"{i}.png", _foto(rojo, (60, 60)), "image/png")) for i in range(13)], headers=H).status_code == 422
+    # la PPT del cliente: la estructura de la PPT del equipo, con el arte final y sin capturas, bocetos ni notas
+    r = cre.get(f"/api/creativo/{pid}/ppt-cliente")
+    assert r.status_code == 200 and "CLIENTE" in r.headers["content-disposition"]
+    lams = _laminas(r.content)
+    textos = [t for t, _, _ in lams]
+    assert "OFERTAS FDS" in textos[0] and any("LEGAL Jumbo" in t for t in textos) and any("LEGAL Metro" in t for t in textos) and "GRACIAS" in textos[-1]
+    assert not any("CAPTURA" in t.upper() for t in textos) and all(not n.strip() for _, _, n in lams)      # nada de capturas ni de notas con los textos
+    historias_j = next(c for t, c, _ in lams if "OFERTAS JUMBO" in t and "Historias" in t)
+    color = {nom["066J"]["id"]: rojo, nom["024J"]["id"]: verde, nom["074J"]["id"]: amarillo}
+    esperado = [color[i] for i in d["armado"]["orden"]["jumbo"]]
+    assert len(historias_j) == 3 and all(_es(a, *b) for a, b in zip(historias_j, esperado))      # en el orden de la plataforma
+    posts_m = next(c for t, c, _ in lams if "OFERTAS METRO" in t and "Posts" in t)
+    assert len(posts_m) == 1 and _es(posts_m[0], *azul)
+    assert not any("OFERTAS METRO" in t and "Historias" in t for t in textos)                         # Metro no tiene historias: no hay lámina vacía
+    assert any("PORTADA" in t for t in textos)
+    piezas_en_ppt = lambda ls: sum(len(c) for t, c, _ in ls if "dinámica" not in t)                  # sin los logos de los separadores
+    assert piezas_en_ppt(lams) == 6                                                                  # 066 (2) + 024 + 074 + 057 + portada
+    # personalizar: cambiar de lugar, quitar una dinámica, piezas por lámina y distribución
+    assert cre.put(f"/api/creativo/{pid}/armado", json={"por_lamina": 9}, headers=H).status_code == 422
+    assert cre.put(f"/api/creativo/{pid}/armado", json={"distribucion": "otra"}, headers=H).status_code == 422
+    jumbo = d["armado"]["orden"]["jumbo"]
+    nuevo = [z74] + [i for i in jumbo if i != z74]
+    r = cre.put(f"/api/creativo/{pid}/armado", json={"orden": {"jumbo": nuevo, "metro": [999999]}, "excluidas": [nom["024J"]["id"]], "por_lamina": 2}, headers=H)
+    assert r.status_code == 200 and r.json()["armado"]["orden"]["jumbo"] == nuevo and r.json()["armado"]["excluidas"] == [nom["024J"]["id"]]
+    assert 999999 not in r.json()["armado"]["orden"]["metro"]
+    lams = _laminas(cre.get(f"/api/creativo/{pid}/ppt-cliente").content)
+    hist = [c for t, c, _ in lams if "OFERTAS JUMBO" in t and "Historias" in t]
+    assert len(hist) == 1 and len(hist[0]) == 2 and _es(hist[0][0], *amarillo) and _es(hist[0][1], *rojo)       # 074 primero, 024 fuera
+    assert piezas_en_ppt(lams) == 5                                                                  # sin la 024
+    r = cre.put(f"/api/creativo/{pid}/armado", json={"distribucion": "por_dinamica", "excluidas": [], "orden": {"jumbo": jumbo}, "pie": True}, headers=H)
+    lams = _laminas(cre.get(f"/api/creativo/{pid}/ppt-cliente").content)
+    juntas = [(t, c) for t, c, _ in lams if "OFERTAS JUMBO" in t and c and "dinámica" not in t]
+    assert len(juntas) == 3 and any(len(c) == 2 for _, c in juntas) and any("FAJ-MIJ-260831-066" in t for t, _ in juntas)    # la historia y el post de la dinámica, juntos y con su referencia
+    cre.put(f"/api/creativo/{pid}/armado", json={"portada": False, "legales": False, "divisores": False, "gracias": False, "portada_campana": False}, headers=H)
+    textos = [t for t, _, _ in _laminas(cre.get(f"/api/creativo/{pid}/ppt-cliente").content)]
+    assert not any("OFERTAS FDS" in t or "LEGAL" in t or "GRACIAS" in t or "PORTADA" in t for t in textos) and not any("dinámica" in t for t in textos)
+    # quitar el arte de una dinámica; la plataforma no pierde lo demás
+    r = cre.delete(f"/api/creativo/{pid}/piezas/{z74}/arte", headers=H)
+    assert r.status_code == 200 and next(z for z in r.json()["piezas"] if z["id"] == z74)["arte"] == {"historia": None, "post": None}
+    assert cre.get(f"/api/creativo/{pid}/piezas/{z74}/arte/historia").status_code == 404
+    # una PPT que Cuentas todavía no aprobó no se arma
+    otro = cuentas.post("/api/plan/tarjeta", json={"campana_id": T._sembrar("metro")}, headers=H).json()["id"]
+    assert cre.get(f"/api/creativo/{otro}/ppt-cliente").status_code == 409
