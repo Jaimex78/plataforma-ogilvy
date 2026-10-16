@@ -19,7 +19,6 @@ const ICONO = {
   otro: '<path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/>',
   tarjeta: '<rect x="3" y="6" width="18" height="12" rx="2"/><path d="M3 10h18M7 15h4"/>',
   tarjeta_portada: '<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 8h6M9 12h6"/>',
-  tarjeta_textos: '<path d="M5 6h14M5 12h14M5 18h9"/>',
 };
 
 // Ayuda de cada campo, en palabras sencillas.
@@ -49,9 +48,6 @@ const AYUDA = {
 };
 const ayudaDe = (clave, z) => {
   if (AYUDA[clave]) return AYUDA[clave];
-  if (/^principal_/.test(clave)) return 'El texto que acompaña la pauta. Dice el descuento más alto y que es con la Tarjeta Cencosud.';
-  if (/^titulo_/.test(clave)) return 'Un título corto para la pauta.';
-  if (/^desc_/.test(clave)) return 'Una descripción corta para la pauta.';
   const m = clave.match(/^b(\d+)_(titular|texto)$/);
   if (!m) return '';
   const llamado = z.dinamicas[+m[1] - 1]?.llamado;
@@ -149,14 +145,15 @@ function pintar() {
   const t = esTarjeta();
   X.shell(`<a class="sm volver" href="${BASE()}">← ${t ? 'Todas las PPT de ofertas' : 'Todos los planes'}</a>
     <div style="margin-top:12px">${X.tit(t ? 'Tarjeta Cencosud · PPT de ofertas' : 'Jumbo · plan de medios', X.esc(P.nombre))}</div>
-    ${pasos()}${guia()}${P.estado === 'limpio' || P.estado === 'generando' ? '' : estiloDetalle()}${t ? resumenTarjeta() : resumen()}${listaPiezas()}`, t ? 'ppt' : 'm-plan_medios');
+    ${pasos()}${t ? guiaTarjeta() : guia()}${t || P.estado === 'limpio' || P.estado === 'generando' ? '' : estiloDetalle()}${t ? resumenTarjeta() : resumen()}${listaPiezas()}`, t ? 'ppt' : 'm-plan_medios');
   enlazar();
 }
 
 // --- en qué paso va la persona
 const PASOS = ['Subir el Excel', 'Revisar lo de Jumbo', 'Generar propuestas', 'Leer y ajustar', 'Check y PPT'];
-const PASOS_T = ['Generación', 'Revisar dinámicas', 'Generar textos', 'Leer y ajustar', 'Check y PPT'];
+const PASOS_T = ['Generación', 'Revisar los textos', 'Check y PPT'];
 function paso() {
+  if (esTarjeta()) return P.aprobado && P.aprobado.vigente ? 3 : 2;
   if (P.estado === 'limpio') return 2;
   if (P.estado === 'generando') return 3;
   if (P.estado === 'error' && !P.piezas.some(z => z.copy)) return 3;
@@ -172,16 +169,14 @@ function guia() {
   const conCopy = P.piezas.filter(z => z.con_copy).length;
   const muestra = P.piezas.some(z => z.origen === 'muestra');
   const avisoMuestra = muestra ? '<div class="aviso warn" style="margin-top:14px">Algunos textos son <b>de ejemplo</b>: se armaron con plantillas porque todavía no hay una llave de OpenAI. Quien administra la pega en <b>Jumbo, Configuración, IA para los copys</b>. Después puedes pedir una propuesta de IA en cada pieza.</div>' : '';
-  const tar = esTarjeta();
   const arch = P.archivado_en && !P.archivo_export ? `<div class="aviso" style="margin-top:14px">Los archivos de este plan (el Excel del cliente y el que armó la plataforma) pasaron al backup el ${X.fecha(P.archivado_en)}. El plan sigue aquí y puedes volver a armar el Excel cuando quieras.</div>` : '';
   if (P.estado === 'generando') {
     return `<div class="guia"><h2>Paso 3 de 5 · Escribiendo las propuestas</h2><p>La IA está escribiendo el texto de cada pieza. Tarda menos de un minuto; no cierres esta página.</p>
       <div class="barra" id="progreso" style="margin:14px 0 8px"><i style="width:${Math.round(P.progreso * 100)}%"></i></div><span class="sm muted" id="progresoTxt">${X.esc(P.mensaje)}</span></div>`;
   }
   if (P.estado === 'limpio') {
-    return `<div class="guia"><h2>Paso 2 de 5 · ${tar ? 'Revisa las dinámicas y elige cómo quieren los textos' : 'Revisa lo de Jumbo y elige cómo quieren los textos'}</h2>
-      <p>${tar ? `Armé la PPT con ${P.generaciones.map(g => `${g.dinamicas} dinámica${g.dinamicas === 1 ? '' : 's'} de ${X.esc(g.cadena.charAt(0).toUpperCase() + g.cadena.slice(1))}`).join(' y ')}. Los textos de cada dinámica salen tal cual de la columna «producto» de la matriz; el tono y las opciones aplican a los textos complementarios de la pauta. Todo lo de abajo es opcional.`
-        : 'Quité las filas de Metro y de otras marcas. Todo lo de abajo es opcional.'}</p>
+    return `<div class="guia"><h2>Paso 2 de 5 · Revisa lo de Jumbo y elige cómo quieren los textos</h2>
+      <p>Quité las filas de Metro y de otras marcas. Todo lo de abajo es opcional.</p>
       ${conCopy ? `<h3 class="est-t">Cómo quieren los textos</h3>${estiloCampos()}<div class="guia-bot"><button class="btn p" id="generar">Generar propuestas</button></div>`
         : '<div class="aviso warn" style="margin-top:12px">En este archivo no hay piezas de Jumbo que lleven texto (spot, cuña, digital o mail). Revisa el tipo de cada hoja en el resumen de abajo.</div>'}</div>`;
   }
@@ -192,13 +187,6 @@ function guia() {
   }
   const ap = P.aprobado;
   if (ap && ap.vigente) {
-    if (tar) {
-      return `<div class="guia"><h2>Paso 5 de 5 · Aprobada: descarga la PPT</h2>
-        <p>${X.esc(ap.por || 'Alguien')} le dio el check (${X.fecha(ap.en, true)}). La PPT se arma con lo último que ves aquí. Si cambias algo, el check se quita y hay que volver a darlo.</p>
-        <div class="guia-bot"><select id="pptFormatos" aria-label="Qué piezas lleva la PPT"><option value="historia,post">Historias y posts</option><option value="historia">Solo historias (1080x1920)</option><option value="post">Solo posts (1080x1080)</option></select>
-          <a class="btn p" id="bajarPptT" href="/api/plan/${P.id}/ppt?formatos=historia,post">Descargar PPT</a><button class="btn ghost" id="quitarCheck">Quitar el check para seguir editando</button></div>
-        <p class="xs muted" style="margin-top:10px">Lleva portada, legales, las dinámicas de Jumbo y de Metro, los textos complementarios y, en las notas de cada lámina, los textos de la pieza. El Excel de las dinámicas se descarga desde su generación.</p>${err}${avisoMuestra}</div>`;
-    }
     return `<div class="guia"><h2>Paso 5 de 5 · El plan está aprobado: descarga la PPT</h2>
       <p>${X.esc(ap.por || 'Alguien')} le dio el check (${X.fecha(ap.en, true)}). La PPT se arma con lo último que ves aquí: los textos elegidos, los ajustes y las diagramaciones. Si cambias algo, el check se quita y hay que volver a darlo.</p>
       <div class="guia-bot"><a class="btn p" href="/api/plan/${P.id}/ppt">Descargar PPT</a><a class="btn" href="/api/plan/${P.id}/excel">Excel de apoyo</a><button class="btn ghost" id="quitarCheck">Quitar el check para seguir editando</button></div>
@@ -206,15 +194,31 @@ function guia() {
   }
   const viejo = ap && !ap.vigente ? `<div class="aviso warn" style="margin-top:14px">Cambiaste algo después del check que dio ${X.esc(ap.por || 'alguien')} (${X.fecha(ap.en, true)}). Revísalo y vuelve a darlo para que la PPT lleve lo último.</div>` : '';
   return `<div class="guia"><h2>Paso 4 de 5 · Lee y ajusta cada pieza</h2>
-    <p>Abre cada pieza de la lista para leer ${tar ? 'sus textos' : 'lo que escribió la IA'}. Si pediste varias opciones, elige cuál va en el plan. Cada texto tiene su botón <b>«Ajustar con IA»</b>${tar ? ', y los bocetos muestran la historia y el post' : ', y los bocetos tienen otras propuestas de diagramación'}. Cuando todo esté bien, pulsa <b>«Dar el check»</b>: el plan queda aprobado y se arma la PPT para el cliente.</p>
+    <p>Abre cada pieza de la lista para leer lo que escribió la IA. Si pediste varias opciones, elige cuál va en el plan. Cada texto tiene su botón <b>«Ajustar con IA»</b>, y los bocetos tienen otras propuestas de diagramación. Cuando todo esté bien, pulsa <b>«Dar el check»</b>: el plan queda aprobado y se arma la PPT para el cliente.</p>
     <div class="guia-bot"><button class="btn p" id="aprobar">Dar el check</button>
       <button class="btn ghost" id="regenTodo">${P.estado === 'error' ? 'Reintentar' : 'Volver a generar todo'}</button></div>
     <p class="xs muted" style="margin-top:10px">«Volver a generar todo» escribe propuestas nuevas para todas las piezas. Las que tienen ahora no se pierden: quedan en «Versiones anteriores» de cada pieza.</p>${viejo}${err}${arch}${avisoMuestra}</div>`;
 }
 
+// --- Tarjeta: sin IA. El texto sale de la matriz; solo se revisa, se da el check y se descarga
+function guiaTarjeta() {
+  const ap = P.aprobado, avisoCambio = ap && !ap.vigente ? `<div class="aviso warn" style="margin-top:14px">Cambiaste algo después del check que dio ${X.esc(ap.por || 'alguien')} (${X.fecha(ap.en, true)}). Revísalo y vuelve a darlo para que la PPT lleve lo último.</div>` : '';
+  const arch = P.avisos.map(a => `<div class="aviso warn" style="margin-top:14px">${X.esc(a)}</div>`).join('');
+  if (ap && ap.vigente) {
+    return `<div class="guia"><h2>Paso 3 de 3 · Aprobada: descarga la PPT</h2>
+      <p>${X.esc(ap.por || 'Alguien')} le dio el check (${X.fecha(ap.en, true)}). La PPT se arma con lo último que ves aquí. Si cambias algo, el check se quita y hay que volver a darlo.</p>
+      <div class="guia-bot"><select id="pptFormatos" aria-label="Qué piezas lleva la PPT"><option value="historia,post">Historias y posts</option><option value="historia">Solo historias (1080x1920)</option><option value="post">Solo posts (1080x1080)</option></select>
+        <a class="btn p" id="bajarPptT" href="/api/plan/${P.id}/ppt?formatos=historia,post">Descargar PPT</a><button class="btn ghost" id="quitarCheck">Quitar el check para seguir editando</button></div>
+      <p class="xs muted" style="margin-top:10px">Lleva portada, legales, la portada de la campaña y las dinámicas de cada cadena, con sus textos en las notas de cada lámina. El Excel de las dinámicas se descarga desde su generación.</p>${arch}</div>`;
+  }
+  return `<div class="guia"><h2>Paso 2 de 3 · Revisa los textos y da el check</h2>
+    <p>Aquí no se escribe nada con IA: la descripción de cada dinámica es la columna «producto» de la matriz, igual que el texto de la captura. El porcentaje, el «Combínalos» y la vigencia salen de las demás columnas. Abre una pieza para ver su boceto de historia y de post, corrige a mano lo que haga falta y pulsa <b>«Dar el check»</b>.</p>
+    <div class="guia-bot"><button class="btn p" id="aprobar">Dar el check</button></div>${avisoCambio}${arch}</div>`;
+}
+
 // --- cómo quieren que suenen los textos: tono, instrucciones y documento de branding
 const tonoDe = k => P.tonos.find(x => x.clave === k) || P.tonos[0];
-const CATEGORIAS = ['spot', 'cuna', 'digital', 'whatsapp', 'mail', 'tarjeta_textos'];     // el texto de cada dinámica sale de la matriz: no tiene opciones
+const CATEGORIAS = ['spot', 'cuna', 'digital', 'whatsapp', 'mail'];
 function copysCampos() {
   const tipos = CATEGORIAS.filter(t => P.piezas.some(z => z.tipo === t && z.con_copy));
   if (!tipos.length) return '';
@@ -359,11 +363,11 @@ function resumenTarjeta() {
 }
 async function vistaListaTarjeta() {
   const [items, trabajos] = await Promise.all([X.api('/plan?cliente=tarjeta'), X.api('/trabajos')]);
-  const EST = { limpio: 'Por generar', generando: 'Escribiendo', listo: 'Con textos', error: 'Con error' };
+  const EST = { limpio: 'Por revisar', generando: 'Por revisar', listo: 'Por revisar', error: 'Con error' };
   const listas = trabajos.filter(t => ['revision', 'exportada'].includes(t.estado) && ['jumbo', 'metro'].includes(t.cadena));
   const op = t => `<option value="${t.id}">${X.esc((t.nombre || '').replace(/^[^·]+· /, '') || 'Generación ' + t.id)} · ${X.fecha(t.creada_en, true)}</option>`;
   X.shell(`${X.tit('Tarjeta Cencosud', 'PPT de <b>ofertas</b>')}
-    <div class="hola"><div><b>Arma la PPT con los bocetos y los textos</b><span>Parte de una generación ya verificada (Jumbo, Metro o las dos). La plataforma arma portada, legales, las historias y los posts con sus textos, los textos complementarios de la pauta y la PPT para el cliente.</span></div></div>
+    <div class="hola"><div><b>Arma la PPT con los bocetos y los textos</b><span>Parte de una generación ya verificada (Jumbo, Metro o las dos). La plataforma arma la portada, los legales y las historias y posts de cada dinámica con el texto de la matriz (la columna «producto»), y entrega la PPT para el cliente. No usa IA.</span></div></div>
     ${listas.length ? `<div class="panel" style="margin-bottom:22px"><div class="cap">Armar una PPT nueva</div>
       <div class="grid2" style="margin-top:10px">
         <div class="field"><label for="gJumbo">Generación de Jumbo</label><select id="gJumbo"><option value="">Sin Jumbo</option>${listas.filter(t => t.cadena === 'jumbo').map(op).join('')}</select></div>
@@ -408,7 +412,7 @@ const tipoDe = z => {
 };
 const tituloDe = z => {
   if (z.tipo === 'tarjeta') return corto((z.dinamicas[0] || {}).nombre || z.titulo, 80);
-  if (z.tipo === 'tarjeta_portada' || z.tipo === 'tarjeta_textos') return z.titulo;
+  if (z.tipo === 'tarjeta_portada') return z.titulo;
   if (z.tipo === 'mail') return `${z.dinamicas.length} bloque${z.dinamicas.length === 1 ? '' : 's'}: ${corto(z.dinamicas.map(d => d.llamado ? 'llamado' : d.nombre).join(', '), 70)}`;
   const d = z.dinamicas[0] || {};
   return corto(d.llamado ? d.texto.split(/(?<=[.!?])\s/)[0] : d.nombre, 80);
@@ -420,7 +424,6 @@ const previaDe = z => {
   const c = z.copy;
   if (z.tipo === 'tarjeta') return corto([c.porcentaje, c.descripcion].filter(Boolean).join('  →  '), 120);
   if (z.tipo === 'tarjeta_portada') return corto([c.hasta, c.vigencia].filter(Boolean).join('  →  '), 120);
-  if (z.tipo === 'tarjeta_textos') return corto(c.principal_1, 120);
   return corto(z.tipo === 'digital' ? [c.ap_titular, c.pr_titular].filter(Boolean).join('  →  ') : z.tipo === 'whatsapp' ? [c.titular, c.oferta].filter(Boolean).join('  →  ') : z.tipo === 'mail' ? c.asunto : c.locucion, 120);
 };
 
@@ -459,14 +462,13 @@ function datosExcel(z) {
   return `<details class="datos" data-d="d${z.id}" ${abierto['d' + z.id] ? 'open' : ''}><summary>De dónde sale: datos del Excel</summary>${filas}</details>`;
 }
 
-const LIMITE_T = { principal: 125, titulo: 40, desc: 90 };      // los de la pauta del cliente
-const conIA = (z, c) => z.ia !== false && (z.tipo !== 'tarjeta' || c.clave === 'descripcion');
+const conIA = z => z.ia !== false;      // en Tarjeta el texto sale de la matriz: sin IA
 function campo(z, c) {
-  const v = X.esc(z.copy[c.clave] || ''), id = `f${z.id}-${c.clave}`, ayuda = ayudaDe(c.clave, z), max = c.limite ? LIMITE_T[c.clave.split('_')[0]] : MAXIMO[c.clave];
+  const v = X.esc(z.copy[c.clave] || ''), id = `f${z.id}-${c.clave}`, ayuda = ayudaDe(c.clave, z), max = MAXIMO[c.clave];
   // Los textos cortos también van en una caja que crece, para que se lea completo lo que escribió la IA (sin saltos de línea).
   const filas = c.multilinea ? (c.clave === 'locucion' ? 5 : 3) : Math.max(2, Math.ceil((z.copy[c.clave] || '').length / (z.tipo === 'digital' ? 30 : 44)));
-  const ia = !conIA(z, c) ? '' : `<button type="button" class="aj-btn" data-aj="${c.clave}" aria-expanded="false" aria-controls="aj${z.id}-${c.clave}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/></svg>Ajustar con IA</button>`;
-  const form = !conIA(z, c) ? '' : `<div class="aj-form hide" id="aj${z.id}-${c.clave}" data-ajf="${c.clave}"><textarea rows="2" maxlength="600" aria-label="Qué quieres cambiar en «${X.esc(c.etiqueta)}»" placeholder="Qué quieres distinto en este texto. Por ejemplo: más corto, que arranque con el precio."></textarea>
+  const ia = !conIA(z) ? '' : `<button type="button" class="aj-btn" data-aj="${c.clave}" aria-expanded="false" aria-controls="aj${z.id}-${c.clave}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/></svg>Ajustar con IA</button>`;
+  const form = !conIA(z) ? '' : `<div class="aj-form hide" id="aj${z.id}-${c.clave}" data-ajf="${c.clave}"><textarea rows="2" maxlength="600" aria-label="Qué quieres cambiar en «${X.esc(c.etiqueta)}»" placeholder="Qué quieres distinto en este texto. Por ejemplo: más corto, que arranque con el precio."></textarea>
     <div class="acciones"><button type="button" class="btn sm k" data-ajok="${c.clave}" disabled>Ajustar este texto</button><button type="button" class="btn sm ghost" data-ajno="${c.clave}">Cancelar</button></div>
     <p class="xs muted">La IA cambia solo este texto. Lo de antes queda en «Versiones anteriores».</p></div>`;
   return `<div class="cf-c"><div class="cf-et"><label for="${id}">${X.esc(c.etiqueta)}</label>${ia}</div>${ayuda ? `<p class="ayuda">${X.esc(ayuda)}</p>` : ''}` + (c.clave === 'ci_url'
@@ -489,12 +491,12 @@ function tituloGrupo(z, nombre) {
 
 function acciones(z) {
   const seg = z.tipo === 'spot' ? P.opciones.duracion_spot : z.tipo === 'cuna' ? P.opciones.duracion_cuna : 0;
-  const varios = z.campos.length > 1 && z.tipo !== 'tarjeta' && z.ia !== false;      // con un solo texto (spot, cuña) el botón del propio texto ya es el ajuste con IA
+  const varios = z.campos.length > 1 && z.ia !== false;      // con un solo texto (spot, cuña) el botón del propio texto ya es el ajuste con IA
   return `${seg ? `<div class="cont" data-cont="${Math.round(seg * 2.5)}" data-seg="${seg}"></div>` : ''}
     ${z.avisos.filter(a => !(seg && /palabras/.test(a))).map(a => `<div class="aviso warn">${X.esc(a)}</div>`).join('')}
     <div class="acciones"><button class="btn sm p" data-guardar="${z.id}" disabled>Guardar cambios</button>
       ${z.tipo === 'spot' || z.tipo === 'cuna' ? `<a class="btn sm" data-word="${z.id}" href="/api/plan/${P.id}/piezas/${z.id}/word">Descargar Word</a>` : ''}
-      ${z.ia === false || z.tipo === 'tarjeta' ? '' : `<button class="btn sm ghost" data-otra="${z.id}" title="Reescribe esta opción completa, distinta a las otras, sin instrucciones tuyas">Otra propuesta distinta</button>`}
+      ${z.ia === false ? '' : `<button class="btn sm ghost" data-otra="${z.id}" title="Reescribe esta opción completa, distinta a las otras, sin instrucciones tuyas">Otra propuesta distinta</button>`}
       <span class="xs sin-guardar hide" data-sin-guardar="${z.id}">Hay cambios sin guardar.</span></div>
     ${varios ? `<details class="otra otra-d" data-d="o${z.id}" ${abierto['o' + z.id] ? 'open' : ''}><summary>Pedirle a la IA un cambio en toda la pieza</summary>
       <p class="ayuda">Para cambiar un solo texto usa «Ajustar con IA» junto a ese texto. Aquí describes un cambio que toca varios: la IA reescribe toda la pieza y lo anterior queda en «Versiones anteriores».</p>
@@ -568,7 +570,7 @@ function contar(raiz) {
   });
   raiz.querySelectorAll('[data-max]').forEach(c => {
     const [k, max] = c.dataset.max.split(':'), t = raiz.querySelector(`[data-k="${k}"]`); if (!t) return;
-    const n = t.value.length; c.textContent = `${n} de ${max} letras${n > +max ? (/^(principal|titulo|desc)_/.test(k) ? ': pasa el límite de la pauta.' : ': es largo, puede cortarse en la bandeja.') : ''}`;
+    const n = t.value.length; c.textContent = `${n} de ${max} letras${n > +max ? ': es largo, puede cortarse en la bandeja.' : ''}`;
     c.style.color = n > +max ? '#B26A00' : '';
   });
 }

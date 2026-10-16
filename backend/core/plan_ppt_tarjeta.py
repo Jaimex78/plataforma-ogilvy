@@ -1,7 +1,7 @@
 """PPT de ofertas de Tarjeta Cencosud, con la estructura de la que arma el equipo con el cliente:
 
   portada · legales de Jumbo y de Metro · portada de la campaña · historias (1080x1920) y posts (1080x1080) de cada cadena, de a tres
-  por lámina, con el texto de cada pieza · textos complementarios de la pauta · referencias (si hay) · gracias.
+  por lámina, con el texto de cada pieza · referencias (si hay) · gracias.
 
 Los fondos y los colores son los de la PPT del equipo (Cencosud · Tarjeta). Las piezas van como bocetos en grises con los textos que se
 aprobaron en la plataforma: el diseño final lo hace el equipo creativo. Fuente: Montserrat, que ya usa su PPT."""
@@ -156,28 +156,6 @@ def _portada_campana(prs, anio, p, png_h, png_p):
     _nota(s, _notas_de(p))
 
 
-def _lamina_textos(prs, anio, bloques: list[tuple[str, list[str], int]], nota: str):
-    """bloques: [(título, [textos], límite)]. Cada texto en su caja, con (caracteres/límite)."""
-    s = _lamina(prs, "fondo-interno.jpg", anio)
-    alto_disp = 5.55
-    total = sum(len(t) for _, t, _ in bloques)
-    cab = 0.5 * len(bloques)
-    alto = min(0.95, (alto_disp - cab - 0.12 * total) / max(total, 1))
-    y = 0.55
-    for titulo, textos, lim in bloques:
-        _txt(s, 0.6, y, 12, 0.4, titulo, pt=14, negrita=True, color=GRIS)
-        y += 0.5
-        for t in textos:
-            _forma(s, 0.6, y, ANCHO - 1.2, alto, BLANCO, borde=RGBColor(0xD0, 0xD0, 0xD0), redondeo=0.06)
-            pt = _tamano([t or " "], ANCHO - 2.9, alto - 0.12, 16, 9, 1.2)
-            _txt(s, 0.8, y, ANCHO - 2.9, alto, t or "—", pt=pt, color=NEGRO, ancla=MSO_ANCHOR.MIDDLE)
-            n = len(t or "")
-            _txt(s, ANCHO - 1.95, y, 1.2, alto, f"{n}/{lim}", pt=10, negrita=True, color=ROJO_METRO if n > lim else GRIS_CLARO, alinea=PP_ALIGN.RIGHT, ancla=MSO_ANCHOR.MIDDLE)
-            y += alto + 0.12
-        y += 0.1
-    _nota(s, nota)
-
-
 def _lamina_referencias(prs, anio, refs):
     """Los archivos que se adjuntaron al plan como guía o material extra, con miniatura de las imágenes."""
     s = _lamina(prs, "fondo-interno.jpg", anio)
@@ -252,13 +230,6 @@ def construir(plan: dict, piezas: list[dict]) -> bytes:
                 trozo = grupo[i:i + POR_LAMINA]
                 _fila_imagenes(prs, anio, f"OFERTAS {c.upper()}", sub if len(grupo) <= POR_LAMINA else f"{sub} · {i // POR_LAMINA + 1} de {-(-len(grupo) // POR_LAMINA)}",
                                COLOR_CADENA[c], [(imagenes[id(p)][fm], p["dinamicas"][0][0].get("nomenclatura", ""), _notas_de(p)) for p in trozo], fm)
-    textos = next((p for p in piezas if p["tipo"] == "tarjeta_textos"), None)
-    if textos and textos.get("copy"):
-        cp = textos["copy"]
-        lim = PT.LIMITES_TEXTOS
-        _lamina_textos(prs, anio, [("TEXTO PRINCIPAL MÁX 125 CARACTERES", [cp.get("principal_1", ""), cp.get("principal_2", "")], lim["principal"])], _notas_de(textos))
-        _lamina_textos(prs, anio, [("3 TÍTULOS MÁX 40 CARACTERES", [cp.get(f"titulo_{i}", "") for i in (1, 2, 3)], lim["titulo"]),
-                                   ("5 DESCRIPCIONES MÁX 90 CARACTERES", [cp.get(f"desc_{i}", "") for i in (1, 2, 3, 4, 5)], lim["desc"])], "")
     if plan.get("referencias"):
         _lamina_referencias(prs, anio, plan["referencias"])
     _gracias(prs, anio)

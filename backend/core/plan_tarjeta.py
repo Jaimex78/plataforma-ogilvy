@@ -1,23 +1,19 @@
 """PPT de Tarjeta Cencosud: de una o dos generaciones (Jumbo y Metro) a las láminas de historias y posts con sus textos.
 
-Cada dinámica confirmada de una generación se vuelve una pieza con cuatro textos: el porcentaje (o la oferta), la descripción que va
-debajo del producto, el «¡Combínalos como quieras!» cuando aplica y la vigencia. La plataforma ya sabe armarlos con los datos de la
-matriz: aquí quedan como punto de partida y la IA reescribe solo la descripción, con el tono que pidan. Los textos se apoyan solo en la
-columna «producto» de la matriz (las cifras salen de las columnas de descuento y precio): ninguna otra columna de texto entra al prompt.
-
-Además de las dinámicas hay una portada de la campaña («Hasta 50%») y los textos complementarios de la pauta (texto principal,
-títulos y descripciones con límite de caracteres)."""
+Aquí no se redacta nada ni se usa IA. Cada dinámica confirmada de una generación se vuelve una pieza con cuatro textos que salen de la matriz:
+el porcentaje (o la oferta, de las columnas de descuento), la descripción que va debajo del producto (la columna «producto», tal cual: es el
+mismo texto que trae la captura), el «¡Combínalos como quieras!» cuando aplica y la vigencia. Además va una portada de la campaña («Hasta 50%»)
+con el descuento más alto y la vigencia más repetida. La persona puede editar cualquier texto a mano."""
 from __future__ import annotations
 import re
 from collections import Counter
 
 from .texto import norm
 
-TIPOS = ("tarjeta", "tarjeta_portada", "tarjeta_textos")
+TIPOS = ("tarjeta", "tarjeta_portada")
 CADENAS = ("jumbo", "metro")
 MESES = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"]
 COMBINALOS = "¡Combínalos como quieras!"
-LIMITES_TEXTOS = {"principal": 125, "titulo": 40, "desc": 90}   # los de la pauta del cliente
 
 
 def _num(v):
@@ -145,46 +141,3 @@ def base_portada(filas: list[dict]) -> dict:
 def cadenas_nombres(cadenas) -> str:
     n = [c.capitalize() for c in CADENAS if c in set(cadenas)]
     return " y ".join(n)
-
-
-def base_textos(datos: dict) -> dict:
-    """Los textos complementarios de ejemplo, con la forma de los que ya entregan (sin IA, sirven para ver el flujo)."""
-    h = datos.get("hasta")
-    cad = cadenas_nombres(datos.get("cadenas", [])) or "Jumbo y Metro"
-    hasta = f"hasta {h}% de descuento" if h else "descuentos"
-    return {
-        "principal_1": f"Disfruta de {hasta} en {cad} pagando con tu Tarjeta Cencosud. ¡Aprovecha por pocos días!",
-        "principal_2": f"Compra tus favoritos con {'hasta ' + str(h) + '% OFF' if h else 'descuentos'} pagando con tu Tarjeta Cencosud en {cad}.",
-        "titulo_1": f"{h}% off con Tarjeta Cencosud" if h else "Ofertas con Tarjeta Cencosud",
-        "titulo_2": f"{h}% dto este fin de semana" if h else "Ofertas este fin de semana",
-        "titulo_3": f"{h}% dto con tu Tarjeta Cencosud" if h else "Ahorra con tu Tarjeta Cencosud",
-        "desc_1": f"Más ahorro para ti. Disfruta {hasta} con tu Tarjeta Cencosud.",
-        "desc_2": f"Este finde aprovecha ofertas en {cad} pagando con tu Tarjeta Cencosud.",
-        "desc_3": f"Ahorra este fin de semana en {cad} con tu Tarjeta Cencosud.",
-        "desc_4": f"Ofertas imperdibles en {cad} pagando con tu Tarjeta Cencosud.",
-        "desc_5": f"Ofertas de fin de semana en {cad} con tu Tarjeta Cencosud.",
-    }
-
-
-# ---------------------------------------------------------------------------- lo que ve la IA
-def datos_ia(grupo: list[dict]) -> dict:
-    """Los datos de una dinámica para el prompt, en limpio y sin campos vacíos. La IA no ve nada más."""
-    f = grupo[0]
-    out: dict = {"cadena": str(f.get("cadena") or "").capitalize()}
-    if f.get("producto"):                      # el texto se apoya solo en la columna «producto» de la matriz
-        out["producto_de_la_matriz"] = str(f["producto"]).strip()
-    for k, rot in (("tmc_dto", "descuento_tarjeta_cencosud_pct"), ("pague_tmc", "paga"), ("lleve_tmc", "lleva")):
-        if _num(f.get(k)):
-            out[rot] = _num(f[k])
-    if _num(f.get("pvp_tmc")):
-        out["precio_con_tarjeta"] = f"${_miles(f['pvp_tmc'])}"
-    out["texto_actual_de_la_plataforma"] = base_dinamica(f)["descripcion"]
-    return out
-
-
-def datos_ia_textos(grupo: list[dict]) -> dict:
-    d = grupo[0]
-    out = {"cadenas": cadenas_nombres(d.get("cadenas", [])) or "Jumbo y Metro", "dinamicas": d.get("n"), "vigencia": d.get("vigencia_texto", "")}
-    if d.get("hasta"):
-        out["descuento_maximo_con_tarjeta_pct"] = d["hasta"]
-    return out

@@ -672,7 +672,7 @@ def test_opciones_de_copy_por_categoria_y_el_excel_usa_la_elegida(admin, monkeyp
     c = _usuario(admin, "plan10", {"jumbo": ["plan_medios"]})
     pid = c.post("/api/plan", files={"archivo": ("p.xlsx", _libro(), "application/octet-stream")}, headers=H).json()["id"]
     d = c.get(f"/api/plan/{pid}").json()
-    assert d["opciones"]["n_copys"] == {"spot": 1, "cuna": 1, "digital": 1, "whatsapp": 1, "mail": 1, "tarjeta": 1, "tarjeta_textos": 1} and d["max_copys"] == 5
+    assert d["opciones"]["n_copys"] == {"spot": 1, "cuna": 1, "digital": 1, "whatsapp": 1, "mail": 1} and d["max_copys"] == 5
     op = f"/api/plan/{pid}/opciones"
     base = {"duracion_spot": 10, "duracion_cuna": 20}
     for malo in (0, 6, "tres"):
@@ -804,7 +804,7 @@ def test_diagramaciones_y_lo_que_aprende(admin, monkeypatch):
     assert ps2["digital"]["diag"] == 0 and ps2["mail"]["diag"] == 1
     # lo aprendido se lo muestran a la IA como ejemplo (sin datos de otro plan en los campos)
     # y la administración puede borrarlo
-    assert admin.delete("/api/plan-aprendizaje", headers=H).json() == {"diagramaciones": [], "copys_aprobados": {"spot": 0, "cuna": 0, "digital": 0, "whatsapp": 0, "mail": 0, "tarjeta": 0, "tarjeta_textos": 0}}
+    assert admin.delete("/api/plan-aprendizaje", headers=H).json() == {"diagramaciones": [], "copys_aprobados": {"spot": 0, "cuna": 0, "digital": 0, "whatsapp": 0, "mail": 0}}
     admin.put("/api/ia", json={"clave": ""}, headers=H)
 
 

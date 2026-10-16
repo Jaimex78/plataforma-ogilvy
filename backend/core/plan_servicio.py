@@ -31,7 +31,7 @@ CREATE TABLE IF NOT EXISTS plan_pieza(
   actualizado REAL, versiones TEXT NOT NULL DEFAULT '[]');
 CREATE INDEX IF NOT EXISTS ix_plan_pieza ON plan_pieza(plan_id, orden);
 """
-TIPOS_COPY = ("spot", "cuna", "digital", "whatsapp", "mail", "tarjeta", "tarjeta_textos")
+TIPOS_COPY = ("spot", "cuna", "digital", "whatsapp", "mail")
 MAX_COPYS = 5          # opciones de copy que se pueden pedir por categoría
 OPCIONES_DEFECTO = {"duracion_spot": 10, "duracion_cuna": 20, "tono": "defecto", "tono_texto": "", "instrucciones": "",
                     "n_copys": {t: 1 for t in TIPOS_COPY}, "campana": ""}
@@ -69,8 +69,6 @@ def _plan_row(c, pid: int):
 def _titulo(dinamicas: list[list[dict]], tipo: str, hoja: str) -> str:
     if tipo == "tarjeta_portada":
         return "Portada de la campaña"
-    if tipo == "tarjeta_textos":
-        return "Textos complementarios de la pauta"
     if tipo == "tarjeta":
         b = dinamicas[0][0]
         t = re.sub(r"\s+", " ", str(b.get("producto") or hoja)).strip()
@@ -107,8 +105,6 @@ def _resumen_copy(tipo: str, copy: dict) -> str:
         t = " · ".join(x for x in (copy.get("porcentaje"), copy.get("descripcion")) if x)
     elif tipo == "tarjeta_portada":
         t = " · ".join(x for x in (copy.get("hasta"), copy.get("vigencia")) if x)
-    elif tipo == "tarjeta_textos":
-        t = copy.get("principal_1", "")
     elif tipo == "whatsapp":
         t = " · ".join(x for x in (copy.get("titular"), copy.get("oferta")) if x)
     elif tipo == "digital":
@@ -162,7 +158,7 @@ def pieza_json(r, defectos: dict | None = None) -> dict:
     out = {"id": r["id"], "orden": r["orden"], "hoja": r["hoja"], "tipo": tipo, "tipo_nombre": X.TIPOS.get(tipo, tipo),
            "con_copy": tipo in X.CON_COPY, "titulo": _titulo(din, tipo, r["hoja"]), "estado": r["estado"], "mensaje": r["mensaje"],
            "origen": r["origen"], "avisos": json.loads(r["avisos"] or "[]"), "copy": copy,
-           "campos": IA.campos_de(tipo, n_bl), "wireframe": tipo in ("digital", "whatsapp", "mail", "tarjeta", "tarjeta_portada"), "ia": tipo != "tarjeta_portada",
+           "campos": IA.campos_de(tipo, n_bl), "wireframe": tipo in ("digital", "whatsapp", "mail", "tarjeta", "tarjeta_portada"), "ia": tipo not in PT.TIPOS,
            "formatos": ["historia", "post"] if tipo in ("tarjeta", "tarjeta_portada") else [], "version": int((r["actualizado"] or 0) * 1000),
            "slot": min(r["slot"] or 0, max(len(alts) - 1, 0)),
            "alternativas": [{"slot": i, "origen": a["origen"], "resumen": _resumen_copy(tipo, a["copy"])} for i, a in enumerate(alts)] if len(alts) > 1 else [],
@@ -192,7 +188,7 @@ def detalle(pid: int) -> dict:
             "cliente": p["cliente"], "generaciones": m.get("generaciones", []),
             "biblia": m.get("biblia", "electro"), "biblias": X.BIBLIAS, "aprobado": aprobado, "hojas": m.get("hojas", []), "descartadas": len(m.get("descartadas", [])), "descartadas_detalle": m.get("descartadas", [])[:60],
             "avisos": m.get("avisos", []), "ignoradas": m.get("ignoradas", []), "opciones": {**OPCIONES_DEFECTO, **m.get("opciones", {})},
-            "tonos": IA.tonos(p["cliente"]), "max_copys": MAX_COPYS, "branding": _branding_publico(m), "referencias": _referencias_publicas(m), "referencias_max": RF.MAX_ARCHIVOS, "ia_activa": bool(IA.clave()),
+            "tonos": IA.tonos(), "max_copys": MAX_COPYS, "branding": _branding_publico(m), "referencias": _referencias_publicas(m), "referencias_max": RF.MAX_ARCHIVOS, "ia_activa": bool(IA.clave()),
             "tipos": {k: v for k, v in X.TIPOS.items() if k not in PT.TIPOS}, "piezas": piezas}
 
 
@@ -314,12 +310,18 @@ def crear_tarjeta(campana_id: int, otra_id: int | None, usuario_id: int) -> int:
                 (carpeta / nombre_cap).write_bytes(mini)
             fila = {**fila, "biblia": "tarjeta", "cadena": g["cadena"], "captura": nombre_cap}
             piezas.append({"hoja": g["cadena"].capitalize(), "tipo": "tarjeta", "dinamicas": [[fila]]})
-    textos = {"biblia": "tarjeta", "cadenas": cadenas, "hasta": PT.maximo_descuento(todas), "n": len(todas), "vigencia_texto": PT.base_portada(todas)["vigencia"]}
-    piezas.append({"hoja": "Textos complementarios", "tipo": "tarjeta_textos", "dinamicas": [[textos]]})
     for i, p in enumerate(piezas):
         p["orden"] = i
     with db() as c:
         _guardar_piezas(c, pid, piezas)
+        # Aquí no se redacta nada: el texto de cada pieza sale de la matriz (la columna «producto», igual que la captura) y el plan nace listo.
+        for r in c.execute("SELECT * FROM plan_pieza WHERE plan_id=?", (pid,)).fetchall():
+            din = json.loads(r["filas"])
+            copy, origen = IA.generar(r["tipo"], din, {})
+            el = {"copy": copy, "origen": origen, "avisos": IA.validar(r["tipo"], copy, din, {})}
+            c.execute("UPDATE plan_pieza SET copy=?, origen=?, avisos=?, alternativas=?, slot=0, estado='listo', mensaje='', actualizado=? WHERE id=?",
+                      (json.dumps(copy, ensure_ascii=False), origen, json.dumps(el["avisos"], ensure_ascii=False), json.dumps([el], ensure_ascii=False), time.time(), r["id"]))
+        c.execute("UPDATE plan SET estado='listo', progreso=1, mensaje='' WHERE id=?", (pid,))
     return pid
 
 
@@ -560,7 +562,7 @@ def regenerar(pid: int, zid: int, indicacion: str = "") -> dict:
     if len(indicacion) > IA.LIMITE_INDICACION:
         raise ErrorPlan(f"Lo que quieres cambiar pasa de {IA.LIMITE_INDICACION} letras. Resúmelo un poco.")
     with db() as c:
-        _plan_row(c, pid)
+        _sin_ia(c, pid)
     try:
         _redactar(pid, zid, indicacion)
     except IA.ErrorIA as e:
@@ -608,6 +610,7 @@ def ajustar_campo(pid: int, zid: int, campo: str, indicacion: str) -> dict:
     if len(indicacion) > IA.LIMITE_INDICACION:
         raise ErrorPlan(f"Lo que quieres cambiar pasa de {IA.LIMITE_INDICACION} letras. Resúmelo un poco.")
     with db() as c:
+        _sin_ia(c, pid)
         r = _pieza_para_editar(c, pid, zid)
         if r["tipo"] not in X.CON_COPY or not r["copy"]:
             raise ErrorPlan("Esta pieza todavía no tiene un texto que ajustar.")
@@ -680,9 +683,18 @@ def _correr(pid: int, incluir_editadas: bool):
         _vivos.discard(pid)
 
 
+SIN_IA = "La PPT de Tarjeta no usa IA: el texto sale de la columna «producto» de la matriz. Edítalo a mano si hace falta."
+
+
+def _sin_ia(c, pid: int):
+    if _plan_row(c, pid)["cliente"] == "tarjeta":
+        raise ErrorPlan(SIN_IA, 409)
+
+
 def lanzar(pid: int, incluir_editadas: bool = False):
     with db() as c:
         p = _plan_row(c, pid)
+        _sin_ia(c, pid)
         if pid in _vivos:
             raise ErrorPlan("Ya se están redactando las propuestas.", 409)
         n = c.execute("SELECT COUNT(*) FROM plan_pieza WHERE plan_id=? AND tipo IN ({})".format(",".join("?" * len(X.CON_COPY))), (pid, *X.CON_COPY)).fetchone()[0]
