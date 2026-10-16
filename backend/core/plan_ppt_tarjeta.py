@@ -10,7 +10,6 @@ from __future__ import annotations
 import io
 import re
 import time
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import yaml
@@ -187,7 +186,6 @@ def construir(plan: dict, piezas: list[dict]) -> bytes:
     capturas = Path(plan.get("capturas") or "")
     prs = Presentation()
     prs.slide_width, prs.slide_height = Inches(ANCHO), Inches(ALTO)
-    fondos = plan.get("look")                # los fondos que subió Creativo para las cajas: {'general': {...}, 'piezas': {id de pieza: {...}}}
     dinamicas = [p for p in piezas if p["tipo"] == "tarjeta"]
     filas = [p["dinamicas"][0][0] for p in dinamicas]
     comun = PT.vigencia_comun(filas)
@@ -200,23 +198,24 @@ def construir(plan: dict, piezas: list[dict]) -> bytes:
         if legales.get(c):
             _legal(prs, anio, c, legales[c])
 
-    # los bocetos se dibujan en paralelo: son muchos y cada uno tarda un poco
+    # las cajas salen de la caché del plan (dibujadas una vez, de a una); sin ella se dibujan aquí, sin saturar el servidor
     def dibujar(p):
         copy = p.get("copy") or IA.vacio(p["tipo"])
         f = p["dinamicas"][0][0]
         out = {}
         for fm in formatos:
-            fondo = ((fondos["piezas"].get(p.get("id")) or fondos["general"]) or {}).get(fm) if fondos else None
+            if plan.get("cajas"):
+                out[fm] = plan["cajas"]({**p, "copy": copy}, fm)
+                continue
             if p["tipo"] == "tarjeta_portada":
-                png = WT.portada_png(fm, copy, f.get("cadenas", []), fondo)
+                im = WT.portada_img(fm, copy, f.get("cadenas", []))
             else:
                 cap = capturas / f["captura"] if f.get("captura") else None
-                png = WT.dinamica_png(fm, copy, f, f.get("cadena", "jumbo"), cap if cap and cap.exists() else None, fondo)
-            out[fm] = _png_a(png, 0.6)
+                im = WT.dinamica_img(fm, copy, f, f.get("cadena", "jumbo"), cap if cap and cap.exists() else None)
+            out[fm] = WT.a_jpeg(im, 0.6)
         return out
     visibles = [p for p in piezas if p["tipo"] in ("tarjeta", "tarjeta_portada")]
-    with ThreadPoolExecutor(max_workers=4) as ex:
-        imagenes = dict(zip((id(p) for p in visibles), ex.map(dibujar, visibles)))
+    imagenes = {id(p): dibujar(p) for p in visibles}
 
     portada = next((p for p in piezas if p["tipo"] == "tarjeta_portada"), None)
     if portada and portada.get("copy") and {"historia", "post"} <= set(formatos):

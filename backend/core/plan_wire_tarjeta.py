@@ -183,14 +183,38 @@ def _comun(L: Lienzo, copy: dict, fila: dict, cadena: str, formato: str, captura
     _pie(L, pie_y, ancho, 34 if historia else 26, 14 if historia else 11, oscuro=bool(fondo))
 
 
-def dinamica_png(formato: str, copy: dict, fila: dict, cadena: str, captura=None, fondo: bytes | None = None) -> bytes:
+def dinamica_img(formato: str, copy: dict, fila: dict, cadena: str, captura=None, fondo: bytes | None = None) -> Image.Image:
+    """La caja de una dinámica como imagen, sin codificar: casi todo el tiempo de un boceto se iba en armar el PNG."""
     w, h = FORMATOS[formato]
     L = Lienzo(w, h, C["panel"])
     _comun(L, copy, fila, cadena, formato, captura, fondo)
-    return L.png()
+    return L.im
+
+
+def dinamica_png(formato: str, copy: dict, fila: dict, cadena: str, captura=None, fondo: bytes | None = None) -> bytes:
+    return _png(dinamica_img(formato, copy, fila, cadena, captura, fondo))
+
+
+def _png(im: Image.Image) -> bytes:
+    b = io.BytesIO()
+    im.save(b, "PNG")
+    return b.getvalue()
+
+
+def a_jpeg(im: Image.Image, escala: float = 1.0, calidad: int = 88) -> bytes:
+    """La imagen en JPEG, a esa escala: una caja con fondo en PNG pesa varios MB y tarda en armarse; en JPEG, una fracción."""
+    if escala != 1.0:
+        im = im.resize((max(1, int(im.width * escala)), max(1, int(im.height * escala))), Image.LANCZOS)
+    b = io.BytesIO()
+    im.convert("RGB").save(b, "JPEG", quality=calidad)
+    return b.getvalue()
 
 
 def portada_png(formato: str, copy: dict, cadenas: list[str], fondo: bytes | None = None) -> bytes:
+    return _png(portada_img(formato, copy, cadenas, fondo))
+
+
+def portada_img(formato: str, copy: dict, cadenas: list[str], fondo: bytes | None = None) -> Image.Image:
     """La portada de la campaña: «Hasta 50% DTO.», la pastilla, «En» y las cadenas, una foto grande y la vigencia."""
     w, h = FORMATOS[formato]
     historia = formato == "historia"
@@ -219,7 +243,7 @@ def portada_png(formato: str, copy: dict, cadenas: list[str], fondo: bytes | Non
         vig_y, pie_y = 440, 506
     L.texto(30, vig_y, (copy.get("vigencia") or "Válido del … al …"), 20 if historia else 15, 800, tinta if fondo else C["oscuro"], ancho=w - 60, align="center", max_lineas=1)
     _pie(L, pie_y, w, 34 if historia else 26, 14 if historia else 11, oscuro=bool(fondo))
-    return L.png()
+    return L.im
 
 
 def miniatura_captura(datos: bytes, lado: int = 900) -> bytes | None:

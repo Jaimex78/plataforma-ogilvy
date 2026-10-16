@@ -131,8 +131,9 @@ def creativo_lista(u: dict = Depends(CREATIVO)):
 
 @router.get("/api/creativo/{pid}")
 def creativo_ver(pid: int, u: dict = Depends(CREATIVO)):
+    """El detalle de la PPT. Deja en marcha el dibujo de las cajas que falten y dice cuántas van (`cajas`)."""
     try:
-        return S.creativo_detalle(pid)
+        return S.creativo_detalle(pid, calentando=True)
     except S.ErrorPlan as e:
         _err(e)
 
@@ -187,19 +188,10 @@ def creativo_caja(pid: int, zid: int, formato: str = "historia", v: int = 0, anc
     """La caja de una dinámica con el fondo de Creativo puesto, para ver cómo queda. Con `ancho` sale chica y en JPEG (para la cuadrícula)."""
     try:
         S.creativo_detalle(pid)
-        png = S.wireframe(pid, zid, formato, con_look=True)
+        img = S.wireframe(pid, zid, formato, con_look=True, ancho=ancho)
     except S.ErrorPlan as e:
         _err(e)
-    if 60 <= ancho <= 1080:
-        import io
-        from PIL import Image
-        with Image.open(io.BytesIO(png)) as im:
-            im = im.convert("RGB")
-            im = im.resize((ancho, max(1, round(im.height * ancho / im.width))), Image.LANCZOS)
-            b = io.BytesIO()
-            im.save(b, "JPEG", quality=82)
-        return Response(b.getvalue(), media_type="image/jpeg", headers={"Cache-Control": "private, max-age=60"})
-    return Response(png, media_type="image/png", headers={"Cache-Control": "private, max-age=60"})
+    return Response(img, media_type="image/jpeg" if img[:2] == b"\xff\xd8" else "image/png", headers={"Cache-Control": "private, max-age=300"})
 
 
 @router.get("/api/creativo/{pid}/look/{cual}")

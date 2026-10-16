@@ -278,12 +278,14 @@ def restaurar(pid: int, zid: int, d: Restaurar, u: dict = Depends(PLAN)):
 
 
 @router.get("/api/plan/{pid}/piezas/{zid}/wireframe.png")
-def wireframe(pid: int, zid: int, v: int = 0, formato: str = "historia", u: dict = Depends(PLAN)):
+def wireframe(pid: int, zid: int, v: int = 0, formato: str = "historia", ancho: int = 0, u: dict = Depends(PLAN)):
+    """El boceto de la pieza. Con `ancho` (solo las cajas de Tarjeta) sale chico y en JPEG, de la caché: es lo que usan las pantallas."""
     try:
-        png = S.wireframe(pid, zid, formato)
+        img = S.wireframe(pid, zid, formato, ancho=ancho)
     except S.ErrorPlan as e:
         _err(e)
-    return Response(png, media_type="image/png", headers={"Cache-Control": "private, max-age=3600"})
+    tipo = "image/jpeg" if img[:2] == b"\xff\xd8" else "image/png"
+    return Response(img, media_type=tipo, headers={"Cache-Control": "private, max-age=3600"})
 
 
 @router.get("/api/plan/{pid}/piezas/{zid}/wireframe-mapa")
