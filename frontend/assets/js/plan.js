@@ -42,7 +42,7 @@ const AYUDA = {
   oferta: 'Lo más grande del arte: el precio o el descuento con su medio de pago, como vienen del cliente.',
   cierre: 'El llamado de abajo, junto al logo de Jumbo. La vigencia y los legales los pone el cliente.',
   porcentaje: 'Lo que va en el círculo naranja: el descuento con la Tarjeta Cencosud («40%», «PAGA 2 LLEVA 4»). Sale de la matriz.',
-  descripcion: 'La frase que va debajo del producto. Empieza con «En» y nombra los productos o marcas de la dinámica.',
+  descripcion: 'La frase que va debajo del producto. Es la columna «producto» de la matriz, igual que el texto de la captura. Cámbiala solo si hace falta.',
   combinalos: '«¡Combínalos como quieras!» cuando la dinámica deja combinar productos. Déjalo vacío si no aplica.',
   vigencia: 'Hasta cuándo vale, como va en la pieza («Válido del 18 al 20 de septiembre 2026»).',
   hasta: 'El descuento más alto de todas las dinámicas, para la portada de la campaña.',
@@ -180,7 +180,7 @@ function guia() {
   }
   if (P.estado === 'limpio') {
     return `<div class="guia"><h2>Paso 2 de 5 · ${tar ? 'Revisa las dinámicas y elige cómo quieren los textos' : 'Revisa lo de Jumbo y elige cómo quieren los textos'}</h2>
-      <p>${tar ? `Armé la PPT con ${P.generaciones.map(g => `${g.dinamicas} dinámica${g.dinamicas === 1 ? '' : 's'} de ${X.esc(g.cadena.charAt(0).toUpperCase() + g.cadena.slice(1))}`).join(' y ')}. Todo lo de abajo es opcional.`
+      <p>${tar ? `Armé la PPT con ${P.generaciones.map(g => `${g.dinamicas} dinámica${g.dinamicas === 1 ? '' : 's'} de ${X.esc(g.cadena.charAt(0).toUpperCase() + g.cadena.slice(1))}`).join(' y ')}. Los textos de cada dinámica salen tal cual de la columna «producto» de la matriz; el tono y las opciones aplican a los textos complementarios de la pauta. Todo lo de abajo es opcional.`
         : 'Quité las filas de Metro y de otras marcas. Todo lo de abajo es opcional.'}</p>
       ${conCopy ? `<h3 class="est-t">Cómo quieren los textos</h3>${estiloCampos()}<div class="guia-bot"><button class="btn p" id="generar">Generar propuestas</button></div>`
         : '<div class="aviso warn" style="margin-top:12px">En este archivo no hay piezas de Jumbo que lleven texto (spot, cuña, digital o mail). Revisa el tipo de cada hoja en el resumen de abajo.</div>'}</div>`;
@@ -214,7 +214,7 @@ function guia() {
 
 // --- cómo quieren que suenen los textos: tono, instrucciones y documento de branding
 const tonoDe = k => P.tonos.find(x => x.clave === k) || P.tonos[0];
-const CATEGORIAS = ['spot', 'cuna', 'digital', 'whatsapp', 'mail', 'tarjeta', 'tarjeta_textos'];
+const CATEGORIAS = ['spot', 'cuna', 'digital', 'whatsapp', 'mail', 'tarjeta_textos'];     // el texto de cada dinámica sale de la matriz: no tiene opciones
 function copysCampos() {
   const tipos = CATEGORIAS.filter(t => P.piezas.some(z => z.tipo === t && z.con_copy));
   if (!tipos.length) return '';
@@ -494,7 +494,7 @@ function acciones(z) {
     ${z.avisos.filter(a => !(seg && /palabras/.test(a))).map(a => `<div class="aviso warn">${X.esc(a)}</div>`).join('')}
     <div class="acciones"><button class="btn sm p" data-guardar="${z.id}" disabled>Guardar cambios</button>
       ${z.tipo === 'spot' || z.tipo === 'cuna' ? `<a class="btn sm" data-word="${z.id}" href="/api/plan/${P.id}/piezas/${z.id}/word">Descargar Word</a>` : ''}
-      ${z.ia === false ? '' : `<button class="btn sm ghost" data-otra="${z.id}" title="Reescribe esta opción completa, distinta a las otras, sin instrucciones tuyas">Otra propuesta distinta</button>`}
+      ${z.ia === false || z.tipo === 'tarjeta' ? '' : `<button class="btn sm ghost" data-otra="${z.id}" title="Reescribe esta opción completa, distinta a las otras, sin instrucciones tuyas">Otra propuesta distinta</button>`}
       <span class="xs sin-guardar hide" data-sin-guardar="${z.id}">Hay cambios sin guardar.</span></div>
     ${varios ? `<details class="otra otra-d" data-d="o${z.id}" ${abierto['o' + z.id] ? 'open' : ''}><summary>Pedirle a la IA un cambio en toda la pieza</summary>
       <p class="ayuda">Para cambiar un solo texto usa «Ajustar con IA» junto a ese texto. Aquí describes un cambio que toca varios: la IA reescribe toda la pieza y lo anterior queda en «Versiones anteriores».</p>

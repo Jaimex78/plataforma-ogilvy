@@ -114,17 +114,9 @@ def porcentaje_de(f: dict) -> str:
     return ""
 
 
-def _minuscula(t: str) -> str:
-    return t[:1].lower() + t[1:] if t and not t[:2].isupper() else t
-
-
 def descripcion_base(f: dict) -> str:
-    prod = re.sub(r"\s+", " ", str(f.get("producto") or "")).strip()
-    if not prod:
-        return ""
-    if _num(f.get("tmc_dto")) or (_num(f.get("pague_tmc")) and _num(f.get("lleve_tmc"))):
-        return prod if re.match(r"en\b", prod, re.I) else f"En {_minuscula(prod)}"
-    return prod
+    """La descripción de la pieza es la columna «producto» de la matriz, tal cual: es el mismo texto que trae la captura de la oferta."""
+    return re.sub(r"\s+", " ", str(f.get("producto") or "")).strip()
 
 
 def combinalos_de(f: dict) -> str:
