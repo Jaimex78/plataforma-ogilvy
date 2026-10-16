@@ -18,12 +18,12 @@ export function montar(ctx, h) {
 
 async function vistaLista() {
   const items = await X.api('/creativo');
-  X.shell(`${X.tit('Equipo Creativo', 'PPT con el <b>look</b>')}
-    <div class="hola"><div><b>La PPT ya viene armada por Cuentas</b><span>Abre una, copia el enlace .json de cada cadena para Illustrator y, cuando tengas los PNG finales de cada dinámica, súbelos: la plataforma arma la PPT para el cliente, sin capturas, y tú decides el orden.</span></div></div>
+  X.shell(`${X.tit('Equipo Creativo', 'PNG finales y <b>PPT del cliente</b>')}
+    <div class="hola"><div><b>Así se arma la PPT del cliente</b><span>1. Pulsa <b>Abrir</b> en la PPT que Cuentas ya aprobó. 2. Copia el enlace .json de cada cadena para Illustrator. 3. Sube los PNG finales de cada dinámica. 4. Ajusta el orden y descarga la PPT, sin capturas ni bocetos.</span></div></div>
     ${items.length ? `<table class="t"><tr><th>Aprobada</th><th>PPT</th><th>Dinámicas</th><th>PNG finales</th><th></th></tr>
       ${items.map(p => `<tr><td class="xs">${X.fecha(p.aprobado.en, true)}<div class="muted">${X.esc(p.aprobado.por || '')}</div></td><td><b>${X.esc(p.nombre)}</b>${p.aprobado.vigente ? '' : ' <span class="tag rev">Cuentas cambió algo</span>'}</td>
         <td>${X.esc(detalleCadenas(p))}</td><td>${p.con_arte ? `<span class="tag ok">${p.con_arte} de ${p.dinamicas}</span>` : '<span class="tag gris">Sin subir</span>'}</td>
-        <td style="white-space:nowrap"><a class="btn sm ghost" href="#/creativo/${p.id}">Abrir</a></td></tr>`).join('')}</table>`
+        <td style="white-space:nowrap"><a class="btn sm" href="#/creativo/${p.id}">Abrir y subir PNG</a></td></tr>`).join('')}</table>`
       : '<p class="muted">Todavía no hay PPT aprobadas. Cuando el Equipo de Cuentas le dé el check a una, aparece aquí.</p>'}`, ACTIVO);
 }
 
@@ -41,7 +41,7 @@ const tituloPieza = z => z.tipo === 'tarjeta_portada' ? 'Portada de la campaña'
 function pintar() {
   const a = D.aprobado;
   X.shell(`<a class="sm volver" href="#/creativo">← Todas las PPT</a>
-    <div style="margin-top:12px">${X.tit('Equipo Creativo · PPT con el look', X.esc(D.nombre))}</div>
+    <div style="margin-top:12px">${X.tit('Equipo Creativo · PNG finales y PPT', X.esc(D.nombre))}</div>
     <div class="guia"><h2>1 · La PPT de Cuentas</h2>
       <p>${X.esc(a.por || 'Cuentas')} le dio el check (${X.fecha(a.en, true)}). Trae ${D.dinamicas} dinámica${D.dinamicas === 1 ? '' : 's'} (${X.esc(detalleCadenas(D))}), con la portada, los legales y los bocetos de historia y de post.</p>
       ${a.vigente ? '' : '<div class="aviso warn" style="margin-top:12px">Cuentas cambió algo después del check. Revisa que tus PNG sigan al día con lo que cambió.</div>'}
