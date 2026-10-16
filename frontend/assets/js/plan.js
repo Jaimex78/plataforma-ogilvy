@@ -218,7 +218,7 @@ function guiaTarjeta() {
         <a class="btn p" id="bajarPptT" href="/api/plan/${P.id}/ppt?formatos=historia,post">Descargar PPT</a>${botonesExcel()}<button class="btn ghost" id="quitarCheck">Quitar el check para seguir editando</button></div>
       <p class="xs muted" style="margin-top:10px">La PPT lleva portada, legales, la portada de la campaña y las dinámicas de cada cadena, con sus textos en las notas de cada lámina. El Excel es el mismo de siempre, uno por cadena.</p>
       ${enlacesJson()}
-      <p class="sm" style="margin-top:12px"><b>Siguiente paso:</b> el Equipo Creativo le pone el look de fondo en ${veCreativo() ? `<a href="#/creativo/${P.id}" style="font-weight:700;color:var(--primario-ink)">PPT con el look</a>` : '«PPT con el look»'}.</p>${arch}</div>`;
+      <p class="sm" style="margin-top:12px"><b>Siguiente paso:</b> el Equipo Creativo sube los PNG finales de cada dinámica y arma la PPT del cliente en ${veCreativo() ? `<a href="#/creativo/${P.id}" style="font-weight:700;color:var(--primario-ink)">PNG finales y PPT</a>` : '«PNG finales y PPT»'}.</p>${arch}</div>`;
   }
   return `<div class="guia"><h2>Paso 2 de 3 · Revisa los textos y da el check</h2>
     <p>Aquí no se escribe nada con IA: la descripción de cada dinámica es la columna «producto» de la matriz, igual que el texto de la captura. El porcentaje, el «Combínalos» y la vigencia salen de las demás columnas. Abre una pieza para ver su boceto de historia y de post, corrige a mano lo que haga falta y pulsa <b>«Dar el check»</b>.</p>

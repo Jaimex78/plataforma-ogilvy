@@ -16,7 +16,7 @@ MODULOS = {
     "historial":       {"nombre": "Historial",          "grupo": "Seguimiento", "icono": "historial", "vista": "#/historial",   "listo": True},
     "biblioteca":      {"nombre": "Matrices aprobadas", "grupo": "Biblioteca",  "icono": "matrices",  "vista": "#/matrices",    "listo": True},
     "plan_medios":     {"nombre": "Plan de medios",     "grupo": "Generar",     "icono": "plan",      "vista": "#/plan",        "listo": True},
-    "creativo":        {"nombre": "PPT con el look",    "grupo": "Equipo Creativo", "icono": "plan",  "vista": "#/creativo",    "listo": True},
+    "creativo":        {"nombre": "PNG finales y PPT",  "grupo": "Equipo Creativo", "icono": "plan",  "vista": "#/creativo",    "listo": True},
 }
 
 # Quien se creó con un rol de las versiones anteriores conserva lo que veía.
