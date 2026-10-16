@@ -302,7 +302,7 @@ def _locucion(prs, p: dict, n: int, plan: dict, etiqueta: str):
     _forma(s, x, y + 0.35, 0.09, h - 0.7, VERDE)
     _texto(s, x + 0.45, y + 0.3, w - 0.9, 0.3, "LOCUCIÓN", pt=10.5, color=VERDE_OSC, negrita=True)
     texto = f"“{loc}”" if loc else "Sin texto todavía."
-    pt = _tamano([texto], w - 0.9, h - 1.5, 28, 14, 1.3)
+    pt = _tamano([texto], w - 0.9, h - 1.8, 28, 14, 1.3)
     _texto(s, x + 0.45, y + 0.75, w - 0.9, h - 1.5, texto, pt=pt, ancla=MSO_ANCHOR.MIDDLE, interlineado=1.2)
     _texto(s, x + 0.45, y + h - 0.6, w - 0.9, 0.35, f"{IA._contar(loc)} palabras · para {seg} segundos caben unas {IA.palabras_objetivo(seg)}", pt=11, color=GRIS)
     # datos y legales

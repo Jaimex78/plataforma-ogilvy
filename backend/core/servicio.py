@@ -317,16 +317,13 @@ def plantilla(cadena: str) -> list[str]:
     return ajustes.columnas(cadena)
 
 
-def exportar(campana_id: int) -> Path:
-    from openpyxl import Workbook
-    from openpyxl.drawing.image import Image as XImg
-    from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
-    from openpyxl.utils import get_column_letter
-
+def filas_confirmadas(campana_id: int) -> tuple[dict, list[tuple[dict, dict, str]], list[dict]]:
+    """Las dinámicas confirmadas de una generación, listas para salir: [(captura, fila, ruta de la captura)] ordenadas por página y
+    nomenclatura, con los ajustes que hizo la persona y la descripción armada. Devuelve también las capturas sin cruce.
+    Lo usan el Excel y la PPT de Tarjeta: las dos salen de las mismas filas."""
     with db() as c:
         camp = c.execute("SELECT * FROM campana WHERE id=?", (campana_id,)).fetchone()
         caps = [dict(r) for r in c.execute("SELECT * FROM captura WHERE campana_id=? ORDER BY id", (campana_id,))]
-    cols = plantilla(camp["cadena"])
     mats = {ch: {f["nomenclatura"]: f for f in filas_matriz(campana_id, ch)} for ch in CADENAS}
     ruta_cap = {}
     with db() as c:
@@ -360,8 +357,24 @@ def exportar(campana_id: int) -> Path:
                 nota.append(dec["nota"])
             fila = armar_salida(fila, ajustes.obtener("etiqueta_medio"))
             fila.update({"captura": "", "nota_diferencia": " | ".join(nota)})
-            filas_out.append((cap, fila))
+            filas_out.append((cap, fila, ruta_cap.get(cap["archivo_id"], "")))
     filas_out.sort(key=lambda t: (int(t[1].get("pagina") or 0), str(t[1].get("nomenclatura"))))
+    return dict(camp), filas_out, sin
+
+
+def exportar(campana_id: int) -> Path:
+    from openpyxl import Workbook
+    from openpyxl.drawing.image import Image as XImg
+    from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+    from openpyxl.utils import get_column_letter
+
+    camp, filas_out, sin = filas_confirmadas(campana_id)
+    filas_out = [(cap, fila) for cap, fila, _ in filas_out]
+    cols = plantilla(camp["cadena"])
+    ruta_cap = {}
+    with db() as c:
+        for r in c.execute("SELECT id,ruta FROM archivo WHERE campana_id=? AND tipo='captura'", (campana_id,)):
+            ruta_cap[r["id"]] = r["ruta"]
 
     wb = Workbook()
     ws = wb.active

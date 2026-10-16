@@ -169,7 +169,7 @@ function shell(contenido, activo = '') {
       nav += `<div class="grupo">${esc(g)}</div>`;
       ms.forEach(m => {
         if (m.id === 'generar') {
-          nav += `<button class="it" data-nueva="jumbo">${ico('mas')}<span>Nueva · Jumbo</span></button><button class="it" data-nueva="metro">${ico('mas')}<span>Nueva · Metro</span></button>`;
+          nav += `<button class="it" data-nueva="jumbo">${ico('mas')}<span>Nueva · Jumbo</span></button><button class="it" data-nueva="metro">${ico('mas')}<span>Nueva · Metro</span></button>${it('#/ppt', 'PPT de ofertas', 'ppt', '', 'plan')}`;
         } else nav += it(m.vista, esc(m.nombre), ACTIVO_DE[m.id] || ('m-' + m.id), m.listo ? '' : '<span class="dev">En proceso</span>', m.icono);
       });
     });
@@ -570,7 +570,7 @@ function pantallaListo() {
       <h2>${ok} dinámica${ok === 1 ? '' : 's'}</h2>
       <p class="sm muted" style="margin-bottom:20px">${auto} las reconoció la plataforma sola${ok - auto ? ` · ${ok - auto} las verificaste tú` : ''}${sin ? ` · <b>${sin}</b> sin cruce` : ''}${pend ? ` · <b>${pend}</b> quedaron sin revisar` : ''}.</p>
       ${pend ? `<div class="aviso">Quedan ${pend} dinámicas sin verificar. Irán a la hoja "Sin cruce" del Excel.<br><button class="btn sm" id="vpend" style="margin-top:8px">Verificarlas ahora</button></div>` : ''}
-      <div class="botones" style="margin-top:6px"><button class="btn p" id="desc" ${ok ? '' : 'disabled'}>Descargar matriz</button><a class="btn" href="#/">Generar otra</a></div>
+      <div class="botones" style="margin-top:6px"><button class="btn p" id="desc" ${ok ? '' : 'disabled'}>Descargar matriz</button><a class="btn" href="#/">Generar otra</a>${ok && ['jumbo', 'metro'].includes(J.cadena) ? `<a class="btn" href="#/ppt?g=${J.id}" title="Arma la PPT con los bocetos y los textos de estas dinámicas">Armar la PPT</a>` : ''}</div>
       <p class="xs muted" id="dmsg" style="margin-top:12px"></p></div>
     <details style="margin-top:30px;max-width:880px"><summary class="sm" style="cursor:pointer"><b>Revisar una dinámica</b></summary>
       <div class="thumbs" style="margin-top:12px">${t.map(c => `<span data-r="${c.id}" style="cursor:pointer;position:relative"><img data-api-src="/api/trabajos/${J.id}/capturas/${c.id}/imagen" title="${esc(c.nombre)}" style="${c.estado !== 'confirmada' ? 'outline:2px solid var(--red)' : ''}"></span>`).join('')}</div></details>`, 'inicio');
@@ -846,7 +846,7 @@ const ACC = { respaldo_manual: 'Hizo un respaldo', respaldo_descargado: 'Descarg
   generar_excel: 'Armó el Excel', descargar: 'Descargó', biblioteca_subir: 'Subió una matriz a la biblioteca', biblioteca_editar: 'Editó una matriz', biblioteca_reemplazar: 'Reemplazó una matriz',
   biblioteca_quitar: 'Quitó una matriz', crear_usuario: 'Creó un usuario', invitacion_creada: 'Creó un enlace para crear una contraseña', invitacion_aceptada: 'Creó su contraseña con un enlace', restablecer_clave: 'Restableció una contraseña', activar_usuario: 'Activó un usuario', desactivar_usuario: 'Desactivó un usuario',
   configuracion: 'Cambió la configuración', retencion_manual: 'Borró archivos antiguos', retencion_automatica: 'Borrado automático de archivos', exportar_actividad: 'Exportó la actividad',
-  plan_subir: 'Subió un plan de medios', plan_tipo_hoja: 'Cambió el tipo de una hoja del plan', plan_generar: 'Generó los copys del plan', plan_editar: 'Editó un copy del plan', plan_regenerar: 'Pidió otra propuesta de un copy', plan_restaurar: 'Volvió a una versión anterior de un copy', plan_excel: 'Armó el Excel del plan', plan_opciones_copy: 'Definió cuántas opciones de copy por categoría', plan_opcion: 'Eligió una opción de copy', plan_ajustar: 'Ajustó un texto con IA', plan_diagramacion: 'Cambió la diagramación de un boceto', plan_aprobar: 'Dio el check a un plan', plan_aprobar_quitado: 'Quitó el check de un plan', plan_referencia: 'Adjuntó material de referencia a un plan', plan_referencia_quitada: 'Quitó material de referencia de un plan',
+  plan_subir: 'Subió un plan de medios', plan_tipo_hoja: 'Cambió el tipo de una hoja del plan', plan_generar: 'Generó los copys del plan', plan_editar: 'Editó un copy del plan', plan_regenerar: 'Pidió otra propuesta de un copy', plan_restaurar: 'Volvió a una versión anterior de un copy', plan_excel: 'Armó el Excel del plan', plan_opciones_copy: 'Definió cuántas opciones de copy por categoría', plan_opcion: 'Eligió una opción de copy', plan_ajustar: 'Ajustó un texto con IA', plan_diagramacion: 'Cambió la diagramación de un boceto', plan_aprobar: 'Dio el check a un plan', plan_tarjeta_crear: 'Armó una PPT de ofertas de Tarjeta', plan_aprobar_quitado: 'Quitó el check de un plan', plan_referencia: 'Adjuntó material de referencia a un plan', plan_referencia_quitada: 'Quitó material de referencia de un plan',
   plan_backup_manual: 'Pasó Excel del plan al backup', plan_backup_automatico: 'Pasó Excel del plan al backup (automático)' };
 const GRUPOS = [['', 'Todas'], ['login', 'Ingresos'], ['subir', 'Subidas'], ['generar', 'Generaciones'], ['descargar', 'Descargas'], ['biblioteca', 'Biblioteca'], ['verificar', 'Verificaciones'], ['configuracion', 'Configuración']];
 async function vistaActividad() {
@@ -909,6 +909,7 @@ async function route() {
     if (h.startsWith('#/historial')) { if (!tengo('historial')) return go('#/'); enTarjeta(); return vistaHistorial(); }
     const m = h.match(/^#\/generar\/(\d+)/);
     if (m) { if (!tengo('generar')) return go('#/'); enTarjeta(); cambiando = false; qBib = ''; elegida = {}; return vistaGenerar(+m[1]); }
+    if (h.startsWith('#/ppt')) { if (!tengo('generar')) return go('#/'); enTarjeta(); return (await import('./plan.js' + V)).montar(ctxModulo(), h); }
     if (h.startsWith('#/plan')) {
       if (!(yo.clientes || []).some(c => c.slug === 'jumbo' && c.modulos.some(x => x.id === 'plan_medios'))) return go('#/');
       if (clienteSlug !== 'jumbo') elegirCliente('jumbo');

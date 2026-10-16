@@ -17,6 +17,9 @@ const ICONO = {
   mail: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/>',
   whatsapp: '<path d="M4 20l1.3-4A8 8 0 1 1 8 18.7z"/><path d="M9 9.5c0 3 2.5 5.5 5.5 5.5l1-1.5-2-1-.8.8c-.8-.4-1.600-1.200-2-2l.8-.8-1-2z"/>',
   otro: '<path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/>',
+  tarjeta: '<rect x="3" y="6" width="18" height="12" rx="2"/><path d="M3 10h18M7 15h4"/>',
+  tarjeta_portada: '<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 8h6M9 12h6"/>',
+  tarjeta_textos: '<path d="M5 6h14M5 12h14M5 18h9"/>',
 };
 
 // Ayuda de cada campo, en palabras sencillas.
@@ -38,9 +41,17 @@ const AYUDA = {
   titular: 'La franja de arriba del arte: el producto, las categorías o las marcas.',
   oferta: 'Lo más grande del arte: el precio o el descuento con su medio de pago, como vienen del cliente.',
   cierre: 'El llamado de abajo, junto al logo de Jumbo. La vigencia y los legales los pone el cliente.',
+  porcentaje: 'Lo que va en el círculo naranja: el descuento con la Tarjeta Cencosud («40%», «PAGA 2 LLEVA 4»). Sale de la matriz.',
+  descripcion: 'La frase que va debajo del producto. Empieza con «En» y nombra los productos o marcas de la dinámica.',
+  combinalos: '«¡Combínalos como quieras!» cuando la dinámica deja combinar productos. Déjalo vacío si no aplica.',
+  vigencia: 'Hasta cuándo vale, como va en la pieza («Válido del 18 al 20 de septiembre 2026»).',
+  hasta: 'El descuento más alto de todas las dinámicas, para la portada de la campaña.',
 };
 const ayudaDe = (clave, z) => {
   if (AYUDA[clave]) return AYUDA[clave];
+  if (/^principal_/.test(clave)) return 'El texto que acompaña la pauta. Dice el descuento más alto y que es con la Tarjeta Cencosud.';
+  if (/^titulo_/.test(clave)) return 'Un título corto para la pauta.';
+  if (/^desc_/.test(clave)) return 'Una descripción corta para la pauta.';
   const m = clave.match(/^b(\d+)_(titular|texto)$/);
   if (!m) return '';
   const llamado = z.dinamicas[+m[1] - 1]?.llamado;
@@ -57,14 +68,18 @@ const GRUPO_AYUDA = {
   'Cierre': 'El botón del final.',
 };
 
-const ORIGEN = { ia: ['ok', 'Propuesta de IA'], muestra: ['rev', 'Texto de ejemplo'], editado: ['azul', 'Editada por ti'] };
-const ORIGEN_V = { ia: 'IA', muestra: 'Ejemplo', editado: 'Editada por ti' };
+const ORIGEN = { ia: ['ok', 'Propuesta de IA'], muestra: ['rev', 'Texto de ejemplo'], editado: ['azul', 'Editada por ti'], datos: ['gris', 'De la matriz'] };
+const ORIGEN_V = { ia: 'IA', muestra: 'Ejemplo', editado: 'Editada por ti', datos: 'De la matriz' };
 
 export function montar(ctx, h) {
   X = ctx;
-  const m = h.match(/^#\/plan\/(\d+)/);
-  return m ? vistaDetalle(+m[1]) : vistaLista();
+  const m = h.match(/^#\/(?:plan|ppt)\/(\d+)/);
+  if (m) return vistaDetalle(+m[1]);
+  return h.startsWith('#/ppt') ? vistaListaTarjeta() : vistaLista();
 }
+// Los planes de Tarjeta Cencosud (la PPT de ofertas) viven en #/ppt y los de Jumbo en #/plan.
+const esTarjeta = () => !!P && P.cliente === 'tarjeta';
+const BASE = () => esTarjeta() ? '#/ppt' : '#/plan';
 
 // ---------------------------------------------------------------- lista y subida
 const BIBLIAS = {
@@ -131,14 +146,16 @@ function vigilar() {
 }
 
 function pintar() {
-  X.shell(`<a class="sm volver" href="#/plan">← Todos los planes</a>
-    <div style="margin-top:12px">${X.tit('Jumbo · plan de medios', X.esc(P.nombre))}</div>
-    ${pasos()}${guia()}${P.estado === 'limpio' || P.estado === 'generando' ? '' : estiloDetalle()}${resumen()}${listaPiezas()}`, 'm-plan_medios');
+  const t = esTarjeta();
+  X.shell(`<a class="sm volver" href="${BASE()}">← ${t ? 'Todas las PPT de ofertas' : 'Todos los planes'}</a>
+    <div style="margin-top:12px">${X.tit(t ? 'Tarjeta Cencosud · PPT de ofertas' : 'Jumbo · plan de medios', X.esc(P.nombre))}</div>
+    ${pasos()}${guia()}${P.estado === 'limpio' || P.estado === 'generando' ? '' : estiloDetalle()}${t ? resumenTarjeta() : resumen()}${listaPiezas()}`, t ? 'ppt' : 'm-plan_medios');
   enlazar();
 }
 
 // --- en qué paso va la persona
 const PASOS = ['Subir el Excel', 'Revisar lo de Jumbo', 'Generar propuestas', 'Leer y ajustar', 'Check y PPT'];
+const PASOS_T = ['Generación', 'Revisar dinámicas', 'Generar textos', 'Leer y ajustar', 'Check y PPT'];
 function paso() {
   if (P.estado === 'limpio') return 2;
   if (P.estado === 'generando') return 3;
@@ -147,7 +164,7 @@ function paso() {
 }
 function pasos() {
   const p = paso();
-  return `<ol class="pasos" aria-label="Pasos">${PASOS.map((t, i) => `<li class="${i + 1 < p ? 'hecho' : i + 1 === p ? 'actual' : ''}"><span>${i + 1 < p ? OK : i + 1}</span>${t}</li>`).join('')}</ol>`;
+  return `<ol class="pasos" aria-label="Pasos">${(esTarjeta() ? PASOS_T : PASOS).map((t, i) => `<li class="${i + 1 < p ? 'hecho' : i + 1 === p ? 'actual' : ''}"><span>${i + 1 < p ? OK : i + 1}</span>${t}</li>`).join('')}</ol>`;
 }
 
 // --- qué sigue: un cuadro con lo que toca hacer, dicho en sencillo
@@ -155,14 +172,16 @@ function guia() {
   const conCopy = P.piezas.filter(z => z.con_copy).length;
   const muestra = P.piezas.some(z => z.origen === 'muestra');
   const avisoMuestra = muestra ? '<div class="aviso warn" style="margin-top:14px">Algunos textos son <b>de ejemplo</b>: se armaron con plantillas porque todavía no hay una llave de OpenAI. Quien administra la pega en <b>Jumbo, Configuración, IA para los copys</b>. Después puedes pedir una propuesta de IA en cada pieza.</div>' : '';
+  const tar = esTarjeta();
   const arch = P.archivado_en && !P.archivo_export ? `<div class="aviso" style="margin-top:14px">Los archivos de este plan (el Excel del cliente y el que armó la plataforma) pasaron al backup el ${X.fecha(P.archivado_en)}. El plan sigue aquí y puedes volver a armar el Excel cuando quieras.</div>` : '';
   if (P.estado === 'generando') {
     return `<div class="guia"><h2>Paso 3 de 5 · Escribiendo las propuestas</h2><p>La IA está escribiendo el texto de cada pieza. Tarda menos de un minuto; no cierres esta página.</p>
       <div class="barra" id="progreso" style="margin:14px 0 8px"><i style="width:${Math.round(P.progreso * 100)}%"></i></div><span class="sm muted" id="progresoTxt">${X.esc(P.mensaje)}</span></div>`;
   }
   if (P.estado === 'limpio') {
-    return `<div class="guia"><h2>Paso 2 de 5 · Revisa lo de Jumbo y elige cómo quieren los textos</h2>
-      <p>Quité las filas de Metro y de otras marcas. Todo lo de abajo es opcional.</p>
+    return `<div class="guia"><h2>Paso 2 de 5 · ${tar ? 'Revisa las dinámicas y elige cómo quieren los textos' : 'Revisa lo de Jumbo y elige cómo quieren los textos'}</h2>
+      <p>${tar ? `Armé la PPT con ${P.generaciones.map(g => `${g.dinamicas} dinámica${g.dinamicas === 1 ? '' : 's'} de ${X.esc(g.cadena.charAt(0).toUpperCase() + g.cadena.slice(1))}`).join(' y ')}. Todo lo de abajo es opcional.`
+        : 'Quité las filas de Metro y de otras marcas. Todo lo de abajo es opcional.'}</p>
       ${conCopy ? `<h3 class="est-t">Cómo quieren los textos</h3>${estiloCampos()}<div class="guia-bot"><button class="btn p" id="generar">Generar propuestas</button></div>`
         : '<div class="aviso warn" style="margin-top:12px">En este archivo no hay piezas de Jumbo que lleven texto (spot, cuña, digital o mail). Revisa el tipo de cada hoja en el resumen de abajo.</div>'}</div>`;
   }
@@ -173,6 +192,13 @@ function guia() {
   }
   const ap = P.aprobado;
   if (ap && ap.vigente) {
+    if (tar) {
+      return `<div class="guia"><h2>Paso 5 de 5 · Aprobada: descarga la PPT</h2>
+        <p>${X.esc(ap.por || 'Alguien')} le dio el check (${X.fecha(ap.en, true)}). La PPT se arma con lo último que ves aquí. Si cambias algo, el check se quita y hay que volver a darlo.</p>
+        <div class="guia-bot"><select id="pptFormatos" aria-label="Qué piezas lleva la PPT"><option value="historia,post">Historias y posts</option><option value="historia">Solo historias (1080x1920)</option><option value="post">Solo posts (1080x1080)</option></select>
+          <a class="btn p" id="bajarPptT" href="/api/plan/${P.id}/ppt?formatos=historia,post">Descargar PPT</a><button class="btn ghost" id="quitarCheck">Quitar el check para seguir editando</button></div>
+        <p class="xs muted" style="margin-top:10px">Lleva portada, legales, las dinámicas de Jumbo y de Metro, los textos complementarios y, en las notas de cada lámina, los textos de la pieza. El Excel de las dinámicas se descarga desde su generación.</p>${err}${avisoMuestra}</div>`;
+    }
     return `<div class="guia"><h2>Paso 5 de 5 · El plan está aprobado: descarga la PPT</h2>
       <p>${X.esc(ap.por || 'Alguien')} le dio el check (${X.fecha(ap.en, true)}). La PPT se arma con lo último que ves aquí: los textos elegidos, los ajustes y las diagramaciones. Si cambias algo, el check se quita y hay que volver a darlo.</p>
       <div class="guia-bot"><a class="btn p" href="/api/plan/${P.id}/ppt">Descargar PPT</a><a class="btn" href="/api/plan/${P.id}/excel">Excel de apoyo</a><button class="btn ghost" id="quitarCheck">Quitar el check para seguir editando</button></div>
@@ -180,7 +206,7 @@ function guia() {
   }
   const viejo = ap && !ap.vigente ? `<div class="aviso warn" style="margin-top:14px">Cambiaste algo después del check que dio ${X.esc(ap.por || 'alguien')} (${X.fecha(ap.en, true)}). Revísalo y vuelve a darlo para que la PPT lleve lo último.</div>` : '';
   return `<div class="guia"><h2>Paso 4 de 5 · Lee y ajusta cada pieza</h2>
-    <p>Abre cada pieza de la lista para leer lo que escribió la IA. Si pediste varias opciones, elige cuál va en el plan. Cada texto tiene su botón <b>«Ajustar con IA»</b>, y los bocetos tienen otras propuestas de diagramación. Cuando todo esté bien, pulsa <b>«Dar el check»</b>: el plan queda aprobado y se arma la PPT para el cliente.</p>
+    <p>Abre cada pieza de la lista para leer ${tar ? 'sus textos' : 'lo que escribió la IA'}. Si pediste varias opciones, elige cuál va en el plan. Cada texto tiene su botón <b>«Ajustar con IA»</b>${tar ? ', y los bocetos muestran la historia y el post' : ', y los bocetos tienen otras propuestas de diagramación'}. Cuando todo esté bien, pulsa <b>«Dar el check»</b>: el plan queda aprobado y se arma la PPT para el cliente.</p>
     <div class="guia-bot"><button class="btn p" id="aprobar">Dar el check</button>
       <button class="btn ghost" id="regenTodo">${P.estado === 'error' ? 'Reintentar' : 'Volver a generar todo'}</button></div>
     <p class="xs muted" style="margin-top:10px">«Volver a generar todo» escribe propuestas nuevas para todas las piezas. Las que tienen ahora no se pierden: quedan en «Versiones anteriores» de cada pieza.</p>${viejo}${err}${arch}${avisoMuestra}</div>`;
@@ -188,7 +214,7 @@ function guia() {
 
 // --- cómo quieren que suenen los textos: tono, instrucciones y documento de branding
 const tonoDe = k => P.tonos.find(x => x.clave === k) || P.tonos[0];
-const CATEGORIAS = ['spot', 'cuna', 'digital', 'whatsapp', 'mail'];
+const CATEGORIAS = ['spot', 'cuna', 'digital', 'whatsapp', 'mail', 'tarjeta', 'tarjeta_textos'];
 function copysCampos() {
   const tipos = CATEGORIAS.filter(t => P.piezas.some(z => z.tipo === t && z.con_copy));
   if (!tipos.length) return '';
@@ -319,13 +345,57 @@ function resumen() {
       <p class="xs muted" style="margin-top:8px">Sirve para saber cuántas palabras caben en la locución (unas 2,5 por segundo).</p>` : ''}</div></details>`;
 }
 
+// --- Tarjeta: de qué generaciones sale la PPT
+const cadenaNombre = c => (c || '').charAt(0).toUpperCase() + (c || '').slice(1);
+function resumenTarjeta() {
+  const ds = P.piezas.filter(z => z.tipo === 'tarjeta').length;
+  return `<details class="panel resumen" data-d="resumen" ${abierto.resumen ? 'open' : ''}><summary><h2>De dónde sale esta PPT</h2>
+      <span class="xs muted">${ds} dinámica${ds === 1 ? '' : 's'} · ${P.generaciones.map(g => cadenaNombre(g.cadena)).join(' y ')}</span></summary>
+    <div class="resumen-cuerpo">
+      <table class="t"><tr><th>Cadena</th><th>Generación</th><th>Dinámicas</th><th></th></tr>
+        ${P.generaciones.map(g => `<tr><td><b>${X.esc(cadenaNombre(g.cadena))}</b></td><td>${X.esc(g.nombre)}</td><td>${g.dinamicas}</td><td><a class="btn sm ghost" href="#/generar/${g.id}">Abrir la generación</a></td></tr>`).join('')}</table>
+      ${P.avisos.map(a => `<div class="aviso warn">${X.esc(a)}</div>`).join('')}
+      <p class="xs muted" style="margin-top:10px">Las dinámicas y sus capturas se copiaron al armar la PPT. Si cambias algo en la generación, arma otra PPT.</p></div></details>`;
+}
+async function vistaListaTarjeta() {
+  const [items, trabajos] = await Promise.all([X.api('/plan?cliente=tarjeta'), X.api('/trabajos')]);
+  const EST = { limpio: 'Por generar', generando: 'Escribiendo', listo: 'Con textos', error: 'Con error' };
+  const listas = trabajos.filter(t => ['revision', 'exportada'].includes(t.estado) && ['jumbo', 'metro'].includes(t.cadena));
+  const op = t => `<option value="${t.id}">${X.esc((t.nombre || '').replace(/^[^·]+· /, '') || 'Generación ' + t.id)} · ${X.fecha(t.creada_en, true)}</option>`;
+  X.shell(`${X.tit('Tarjeta Cencosud', 'PPT de <b>ofertas</b>')}
+    <div class="hola"><div><b>Arma la PPT con los bocetos y los textos</b><span>Parte de una generación ya verificada (Jumbo, Metro o las dos). La plataforma arma portada, legales, las historias y los posts con sus textos, los textos complementarios de la pauta y la PPT para el cliente.</span></div></div>
+    ${listas.length ? `<div class="panel" style="margin-bottom:22px"><div class="cap">Armar una PPT nueva</div>
+      <div class="grid2" style="margin-top:10px">
+        <div class="field"><label for="gJumbo">Generación de Jumbo</label><select id="gJumbo"><option value="">Sin Jumbo</option>${listas.filter(t => t.cadena === 'jumbo').map(op).join('')}</select></div>
+        <div class="field"><label for="gMetro">Generación de Metro</label><select id="gMetro"><option value="">Sin Metro</option>${listas.filter(t => t.cadena === 'metro').map(op).join('')}</select></div></div>
+      <div class="guia-bot"><button class="btn p" id="armarPpt" disabled>Armar la PPT</button></div></div>`
+      : '<div class="aviso warn" style="margin-bottom:22px">Todavía no hay generaciones listas. Cuando verifiques las dinámicas de una generación aparece aquí para armar la PPT.</div>'}
+    <h2 class="s" style="margin:0 0 12px">PPT anteriores</h2>
+    ${items.length ? `<table class="t"><tr><th>Cuándo</th><th>PPT</th><th>Quién</th><th>Piezas</th><th>Estado</th><th></th></tr>
+      ${items.map(p => `<tr><td class="xs">${X.fecha(p.creado_en, true)}</td><td><b>${X.esc(p.nombre)}</b></td><td>${X.esc(p.autor || '')}</td><td>${p.piezas}</td>
+        <td>${X.esc(p.aprobado ? 'Aprobada' : EST[p.estado] || p.estado)}</td><td style="white-space:nowrap">${p.aprobado ? `<a class="btn sm ghost" href="/api/plan/${p.id}/ppt">Descargar PPT</a> ` : ''}<a class="btn sm ghost" href="#/ppt/${p.id}">Abrir</a></td></tr>`).join('')}</table>`
+      : '<p class="muted">Todavía no has armado ninguna PPT.</p>'}`, 'ppt');
+  const j = X.$('gJumbo'), m = X.$('gMetro'), b = X.$('armarPpt');
+  if (!b) return;
+  const g = +((location.hash.match(/[?&]g=(\d+)/) || [])[1] || 0), pre = listas.find(t => t.id === g);
+  if (pre) (pre.cadena === 'jumbo' ? j : m).value = String(pre.id);
+  const medir = () => { b.disabled = !(j.value || m.value); };
+  j.onchange = m.onchange = medir; medir();
+  b.onclick = async () => {
+    const a = +(j.value || m.value), o = j.value && m.value ? +m.value : null;
+    b.disabled = true; b.textContent = 'Armando…';
+    try { const r = await X.api('/plan/tarjeta', { method: 'POST', body: { campana_id: a, otra_id: o } }); X.go('#/ppt/' + r.id); }
+    catch (e) { X.toast(e.message, true); b.disabled = false; b.textContent = 'Armar la PPT'; }
+  };
+}
+
 // --- piezas
 function listaPiezas() {
-  if (!P.piezas.length) return '<div class="vacio" style="margin-top:20px"><h2>No hay filas de Jumbo</h2><p>El archivo no trae filas de Jumbo en las hojas que pude leer.</p></div>';
+  if (!P.piezas.length) return `<div class="vacio" style="margin-top:20px"><h2>No hay piezas</h2><p>${esTarjeta() ? 'La generación no trae dinámicas confirmadas.' : 'El archivo no trae filas de Jumbo en las hojas que pude leer.'}</p></div>`;
   let out = `<div class="piezas-cab"><h2 class="s" style="margin:0">Las piezas</h2>${P.piezas.some(z => z.con_copy && z.copy) ? '<span><button class="enlace" id="abrirTodas">Abrir todas</button> · <button class="enlace" id="cerrarTodas">Cerrar todas</button></span>' : ''}</div>`;
   let hoja = null;
   P.piezas.forEach(z => {
-    if (z.hoja !== hoja) { hoja = z.hoja; out += `<h3 class="hoja-t">Hoja «${X.esc(hoja)}»</h3>`; }
+    if (z.hoja !== hoja) { hoja = z.hoja; out += `<h3 class="hoja-t">${esTarjeta() ? X.esc(hoja) : `Hoja «${X.esc(hoja)}»`}</h3>`; }
     out += tarjeta(z);
   });
   return out;
@@ -333,9 +403,12 @@ function listaPiezas() {
 
 const tipoDe = z => {
   const d = z.dinamicas[0] || {};
+  if (z.tipo === 'tarjeta') return `${z.tipo_nombre} · ${cadenaNombre(d.cadena)}`;
   return z.tipo_nombre + (['spot', 'cuna', 'digital', 'whatsapp'].includes(z.tipo) ? (d.biblia === 'food' ? ' · dinámica de descuento' : d.llamado ? ' · varias marcas' : ' · producto') : '');
 };
 const tituloDe = z => {
+  if (z.tipo === 'tarjeta') return corto((z.dinamicas[0] || {}).nombre || z.titulo, 80);
+  if (z.tipo === 'tarjeta_portada' || z.tipo === 'tarjeta_textos') return z.titulo;
   if (z.tipo === 'mail') return `${z.dinamicas.length} bloque${z.dinamicas.length === 1 ? '' : 's'}: ${corto(z.dinamicas.map(d => d.llamado ? 'llamado' : d.nombre).join(', '), 70)}`;
   const d = z.dinamicas[0] || {};
   return corto(d.llamado ? d.texto.split(/(?<=[.!?])\s/)[0] : d.nombre, 80);
@@ -345,6 +418,9 @@ const previaDe = z => {
   if (z.estado === 'error') return z.mensaje;
   if (!z.copy) return 'Todavía sin texto.';
   const c = z.copy;
+  if (z.tipo === 'tarjeta') return corto([c.porcentaje, c.descripcion].filter(Boolean).join('  →  '), 120);
+  if (z.tipo === 'tarjeta_portada') return corto([c.hasta, c.vigencia].filter(Boolean).join('  →  '), 120);
+  if (z.tipo === 'tarjeta_textos') return corto(c.principal_1, 120);
   return corto(z.tipo === 'digital' ? [c.ap_titular, c.pr_titular].filter(Boolean).join('  →  ') : z.tipo === 'whatsapp' ? [c.titular, c.oferta].filter(Boolean).join('  →  ') : z.tipo === 'mail' ? c.asunto : c.locucion, 120);
 };
 
@@ -356,7 +432,22 @@ function etiquetas(z) {
   return `${z.alternativas.length > 1 ? `<span class="tag gris">Opción ${z.slot + 1} de ${z.alternativas.length}</span>` : ''}<span class="tag ${cl}">${tx}</span>${z.avisos.length ? '<span class="tag rev">Revisar</span>' : ''}`;
 }
 
+function datosMatriz(z) {
+  const d = z.dinamicas[0] || {};
+  let cuerpo;
+  if (z.tipo === 'tarjeta') {
+    const oferta = d.pague && d.lleve ? `Paga ${d.pague} lleva ${d.lleve}` : d.descuento ? `${d.descuento}% de descuento` : '';
+    cuerpo = `<div class="dato"><div class="cap">${X.esc(cadenaNombre(d.cadena))} · ${X.esc(d.nomenclatura || 'sin nomenclatura')}</div>
+      <div class="sm"><b>${X.esc(d.nombre)}</b></div>
+      <div class="xs muted">${[oferta, d.pvp_tmc ? 'Con tarjeta ' + pesos(d.pvp_tmc) : '', d.vigencia ? 'vigencia ' + X.esc(String(d.vigencia).toLowerCase()) : '', d.con_captura ? 'con captura de la oferta' : 'sin captura'].filter(Boolean).join(' · ')}</div>
+      ${d.legales ? `<div class="xs muted">Legales: ${X.esc(corto(d.legales, 220))}</div>` : ''}</div>`;
+  } else {
+    cuerpo = `<div class="dato"><div class="sm">Se calcula con las ${d.n || ''} dinámicas de ${(d.cadenas || []).map(cadenaNombre).join(' y ')}: el descuento más alto y la vigencia que más se repite.</div></div>`;
+  }
+  return `<details class="datos" data-d="d${z.id}" ${abierto['d' + z.id] ? 'open' : ''}><summary>De dónde sale: datos de la matriz</summary>${cuerpo}</details>`;
+}
 function datosExcel(z) {
+  if (esTarjeta()) return datosMatriz(z);
   const filas = z.dinamicas.map((d, i) => `<div class="dato">
     <div class="cap">${z.dinamicas.length > 1 ? `Bloque ${i + 1} · ` : ''}${d.biblia === 'food' ? 'Dinámica de descuento' : d.llamado ? 'Llamado de varias marcas' : 'Producto'}${d.seccion ? ` · sección ${X.esc(d.seccion)}` : ''}</div>
     <div class="sm"><b>${X.esc(d.llamado ? d.texto : d.nombre)}</b></div>
@@ -368,12 +459,14 @@ function datosExcel(z) {
   return `<details class="datos" data-d="d${z.id}" ${abierto['d' + z.id] ? 'open' : ''}><summary>De dónde sale: datos del Excel</summary>${filas}</details>`;
 }
 
+const LIMITE_T = { principal: 125, titulo: 40, desc: 90 };      // los de la pauta del cliente
+const conIA = (z, c) => z.ia !== false && (z.tipo !== 'tarjeta' || c.clave === 'descripcion');
 function campo(z, c) {
-  const v = X.esc(z.copy[c.clave] || ''), id = `f${z.id}-${c.clave}`, ayuda = ayudaDe(c.clave, z), max = MAXIMO[c.clave];
+  const v = X.esc(z.copy[c.clave] || ''), id = `f${z.id}-${c.clave}`, ayuda = ayudaDe(c.clave, z), max = c.limite ? LIMITE_T[c.clave.split('_')[0]] : MAXIMO[c.clave];
   // Los textos cortos también van en una caja que crece, para que se lea completo lo que escribió la IA (sin saltos de línea).
   const filas = c.multilinea ? (c.clave === 'locucion' ? 5 : 3) : Math.max(2, Math.ceil((z.copy[c.clave] || '').length / (z.tipo === 'digital' ? 30 : 44)));
-  const ia = `<button type="button" class="aj-btn" data-aj="${c.clave}" aria-expanded="false" aria-controls="aj${z.id}-${c.clave}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/></svg>Ajustar con IA</button>`;
-  const form = `<div class="aj-form hide" id="aj${z.id}-${c.clave}" data-ajf="${c.clave}"><textarea rows="2" maxlength="600" aria-label="Qué quieres cambiar en «${X.esc(c.etiqueta)}»" placeholder="Qué quieres distinto en este texto. Por ejemplo: más corto, que arranque con el precio."></textarea>
+  const ia = !conIA(z, c) ? '' : `<button type="button" class="aj-btn" data-aj="${c.clave}" aria-expanded="false" aria-controls="aj${z.id}-${c.clave}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/></svg>Ajustar con IA</button>`;
+  const form = !conIA(z, c) ? '' : `<div class="aj-form hide" id="aj${z.id}-${c.clave}" data-ajf="${c.clave}"><textarea rows="2" maxlength="600" aria-label="Qué quieres cambiar en «${X.esc(c.etiqueta)}»" placeholder="Qué quieres distinto en este texto. Por ejemplo: más corto, que arranque con el precio."></textarea>
     <div class="acciones"><button type="button" class="btn sm k" data-ajok="${c.clave}" disabled>Ajustar este texto</button><button type="button" class="btn sm ghost" data-ajno="${c.clave}">Cancelar</button></div>
     <p class="xs muted">La IA cambia solo este texto. Lo de antes queda en «Versiones anteriores».</p></div>`;
   return `<div class="cf-c"><div class="cf-et"><label for="${id}">${X.esc(c.etiqueta)}</label>${ia}</div>${ayuda ? `<p class="ayuda">${X.esc(ayuda)}</p>` : ''}` + (c.clave === 'ci_url'
@@ -396,12 +489,12 @@ function tituloGrupo(z, nombre) {
 
 function acciones(z) {
   const seg = z.tipo === 'spot' ? P.opciones.duracion_spot : z.tipo === 'cuna' ? P.opciones.duracion_cuna : 0;
-  const varios = z.campos.length > 1;      // con un solo texto (spot, cuña) el botón del propio texto ya es el ajuste con IA
+  const varios = z.campos.length > 1 && z.tipo !== 'tarjeta' && z.ia !== false;      // con un solo texto (spot, cuña) el botón del propio texto ya es el ajuste con IA
   return `${seg ? `<div class="cont" data-cont="${Math.round(seg * 2.5)}" data-seg="${seg}"></div>` : ''}
     ${z.avisos.filter(a => !(seg && /palabras/.test(a))).map(a => `<div class="aviso warn">${X.esc(a)}</div>`).join('')}
     <div class="acciones"><button class="btn sm p" data-guardar="${z.id}" disabled>Guardar cambios</button>
       ${z.tipo === 'spot' || z.tipo === 'cuna' ? `<a class="btn sm" data-word="${z.id}" href="/api/plan/${P.id}/piezas/${z.id}/word">Descargar Word</a>` : ''}
-      <button class="btn sm ghost" data-otra="${z.id}" title="Reescribe esta opción completa, distinta a las otras, sin instrucciones tuyas">Otra propuesta distinta</button>
+      ${z.ia === false ? '' : `<button class="btn sm ghost" data-otra="${z.id}" title="Reescribe esta opción completa, distinta a las otras, sin instrucciones tuyas">Otra propuesta distinta</button>`}
       <span class="xs sin-guardar hide" data-sin-guardar="${z.id}">Hay cambios sin guardar.</span></div>
     ${varios ? `<details class="otra otra-d" data-d="o${z.id}" ${abierto['o' + z.id] ? 'open' : ''}><summary>Pedirle a la IA un cambio en toda la pieza</summary>
       <p class="ayuda">Para cambiar un solo texto usa «Ajustar con IA» junto a ese texto. Aquí describes un cambio que toca varios: la IA reescribe toda la pieza y lo anterior queda en «Versiones anteriores».</p>
@@ -440,11 +533,14 @@ function cuerpo(z) {
   if (z.estado === 'error') return `<div class="pz-cuerpo"><div class="aviso warn">${X.esc(z.mensaje)}</div><button class="btn sm" data-regen="${z.id}">Intentar de nuevo</button>${datosExcel(z)}</div>`;
   if (!z.copy) return `<div class="pz-cuerpo">${P.estado === 'limpio' ? '<p class="sm muted">Todavía sin propuesta. Pulsa «Generar propuestas» arriba.</p>'
     : `<p class="sm muted">Esta pieza todavía no tiene propuesta (el plan es de antes de que este medio llevara texto).</p><button class="btn sm k" data-regen="${z.id}">Escribir la propuesta de esta pieza</button>`}${datosExcel(z)}</div>`;
-  const wf = z.wireframe ? `<div class="wf-bloque ${z.tipo}"><button class="wf" data-ver="${z.id}" aria-label="Ver el boceto grande"><img data-api-src="/api/plan/${P.id}/piezas/${z.id}/wireframe.png?v=${z.version}" alt="Boceto en grises de ${X.esc(z.titulo)}"></button>
+  const wfT = z.formatos && z.formatos.length ? `<div class="wf-tarjeta">${z.formatos.map(f => `<figure class="${f}"><button class="wf" data-ver="${z.id}" data-formato="${f}" aria-label="Ver ${f === 'historia' ? 'la historia' : 'el post'} grande"><img data-api-src="/api/plan/${P.id}/piezas/${z.id}/wireframe.png?formato=${f}&v=${z.version}" alt="Boceto en grises: ${f === 'historia' ? 'historia' : 'post'} de ${X.esc(z.titulo)}"></button><figcaption class="xs muted">${f === 'historia' ? 'Historia · 1080x1920' : 'Post · 1080x1080'}</figcaption></figure>`).join('')}</div>
+    <p class="xs muted" style="margin-top:6px">Bocetos en grises con los elementos fijos de la marca. Clic para verlos grandes. Se actualizan al guardar.</p>` : '';
+  const wf = z.wireframe && wfT ? wfT : z.wireframe ? `<div class="wf-bloque ${z.tipo}"><button class="wf" data-ver="${z.id}" aria-label="Ver el boceto grande"><img data-api-src="/api/plan/${P.id}/piezas/${z.id}/wireframe.png?v=${z.version}" alt="Boceto en grises de ${X.esc(z.titulo)}"></button>
     <p class="xs muted" style="margin-top:6px">Boceto en grises: muestra dónde va cada texto, sin diseño. Clic para verlo grande. Se actualiza al guardar.</p>${diagramaciones(z)}</div>` : '';
   const g = grupos(z);
   const gr = ([n, cs]) => `<section class="cf-g"><h4>${X.esc(tituloGrupo(z, n))}</h4>${GRUPO_AYUDA[n] ? `<p class="ayuda">${X.esc(GRUPO_AYUDA[n])}</p>` : ''}${cs.map(c => campo(z, c)).join('')}</section>`;
   const pie = `${acciones(z)}${versiones(z)}${datosExcel(z)}`;
+  if (z.formatos && z.formatos.length) return `<div class="pz-cuerpo tarjeta-cols"><div>${opcionesHtml(z)}${g.map(gr).join('')}${pie}</div><div class="wf-bloque tarjeta">${wf}</div></div>`;
   if (z.tipo === 'digital') return `<div class="pz-cuerpo">${opcionesHtml(z)}${wf}<div class="tres-col">${g.map(gr).join('')}</div>${pie}</div>`;
   if (z.tipo === 'whatsapp') return `<div class="pz-cuerpo">${opcionesHtml(z)}<div class="wa-cols"><div>${g.map(gr).join('')}${pie}</div>${wf}</div></div>`;
   if (z.tipo === 'mail') {
@@ -472,7 +568,7 @@ function contar(raiz) {
   });
   raiz.querySelectorAll('[data-max]').forEach(c => {
     const [k, max] = c.dataset.max.split(':'), t = raiz.querySelector(`[data-k="${k}"]`); if (!t) return;
-    const n = t.value.length; c.textContent = `${n} de ${max} letras${n > +max ? ': es largo, puede cortarse en la bandeja.' : ''}`;
+    const n = t.value.length; c.textContent = `${n} de ${max} letras${n > +max ? (/^(principal|titulo|desc)_/.test(k) ? ': pasa el límite de la pauta.' : ': es largo, puede cortarse en la bandeja.') : ''}`;
     c.style.color = n > +max ? '#B26A00' : '';
   });
 }
@@ -593,8 +689,7 @@ function enlazarTarjeta(sec) {
     try { await pendiente(); reemplazar(z.id, await X.api(`/plan/${P.id}/piezas/${z.id}/diagramacion`, { method: 'POST', body: b.dataset.diag === 'sig' ? {} : { diag: +b.dataset.diag } })); }
     catch (e) { X.toast(e.message, true); sec.querySelectorAll('[data-diag]').forEach(x => { x.disabled = false; }); }
   });
-  const v = sec.querySelector('[data-ver]');
-  if (v) v.onclick = () => verGrande(z);
+  sec.querySelectorAll('[data-ver]').forEach(v => { v.onclick = () => verGrande(z, v.dataset.formato); });
   if (z.tipo === 'mail' && z.copy) seguirMail(sec, z);
 }
 
@@ -611,11 +706,11 @@ function reemplazar(id, nueva) {
   enlazarTarjeta(document.querySelector(`.pz[data-z="${id}"]`));
 }
 
-function verGrande(z) {
+function verGrande(z, formato) {
   document.getElementById('dlgWf')?.remove();
   const d = document.createElement('dialog'); d.id = 'dlgWf'; d.className = 'dlg-wf';
   d.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px"><h3 style="margin:0">${X.esc(tituloDe(z))}</h3><button class="btn sm ghost" id="cierraWf">Cerrar</button></div>
-    <div class="dlg-img"><img data-api-src="/api/plan/${P.id}/piezas/${z.id}/wireframe.png?v=${z.version}" alt="Boceto grande"></div>`;
+    <div class="dlg-img"><img data-api-src="/api/plan/${P.id}/piezas/${z.id}/wireframe.png?${formato ? 'formato=' + formato + '&' : ''}v=${z.version}" alt="Boceto grande"></div>`;
   document.body.appendChild(d);
   X.$('cierraWf').onclick = () => d.close(); d.addEventListener('close', () => d.remove());
   d.addEventListener('click', e => { if (e.target === d) d.close(); });
@@ -656,6 +751,8 @@ function enlazar() {
     try { P = await X.api(`/plan/${P.id}/aprobar`, { method: 'POST' }); pintar(); scrollTo(0, 0); X.toast('Plan aprobado. Ya puedes descargar la PPT.'); }
     catch (x) { X.toast(x.message, true); e.target.disabled = false; e.target.textContent = 'Dar el check'; }
   };
+  const fmt = X.$('pptFormatos');
+  if (fmt) fmt.onchange = () => { X.$('bajarPptT').href = `/api/plan/${P.id}/ppt?formatos=${fmt.value}`; };
   if (X.$('quitarCheck')) X.$('quitarCheck').onclick = async () => {
     try { P = await X.api(`/plan/${P.id}/aprobar`, { method: 'DELETE' }); pintar(); scrollTo(0, 0); X.toast('Check quitado: puedes seguir editando.'); }
     catch (x) { X.toast(x.message, true); }

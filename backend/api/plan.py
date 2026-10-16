@@ -2,17 +2,37 @@
 from __future__ import annotations
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Response, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
-from .. import ajustes
+from .. import ajustes, clientes
 from ..auth import seguridad as seg
+from ..db.conexion import db
 from ..core import plan_ia as IA, plan_servicio as S
 
 router = APIRouter()
-PLAN = seg.requiere_modulo("plan_medios", cliente="jumbo")
+# Cada plan es de un cliente: el plan de medios es de Jumbo y la PPT de ofertas es de Tarjeta Cencosud. Quien entra a un plan necesita
+# el módulo de ese cliente (plan de medios en Jumbo, generar en Tarjeta). Administración siempre pasa.
+MODULO_DE_CLIENTE = {"jumbo": "plan_medios", "tarjeta": "generar"}
+
+
+def PLAN(request: Request, u: dict = Depends(seg.operador)) -> dict:
+    pid = request.path_params.get("pid")
+    cliente = request.query_params.get("cliente", "jumbo")
+    if pid is not None:
+        with db() as c:
+            r = c.execute("SELECT cliente FROM plan WHERE id=?", (pid,)).fetchone()
+        cliente = r["cliente"] if r else "jumbo"
+    if cliente not in MODULO_DE_CLIENTE:
+        raise HTTPException(422, "Cliente no válido.")
+    if u["admin"] or clientes.puede(u["acceso"], MODULO_DE_CLIENTE[cliente], cliente):
+        return u
+    raise HTTPException(403, "No tienes permiso para esto.")
+
+
+TARJETA = seg.requiere_modulo("generar", cliente="tarjeta")
 ADMIN = seg.requiere_rol()
 CSRF = [Depends(seg.anti_csrf)]
 
@@ -49,8 +69,23 @@ class Generar(BaseModel):
 
 
 @router.get("/api/plan")
-def lista(u: dict = Depends(PLAN)):
-    return S.listar()
+def lista(cliente: str = "jumbo", u: dict = Depends(PLAN)):
+    return S.listar(cliente)
+
+
+class PlanTarjeta(BaseModel):
+    campana_id: int
+    otra_id: int | None = None
+
+
+@router.post("/api/plan/tarjeta", dependencies=CSRF)
+def crear_tarjeta(d: PlanTarjeta, u: dict = Depends(TARJETA)):
+    try:
+        pid = S.crear_tarjeta(d.campana_id, d.otra_id, u["id"])
+    except S.ErrorPlan as e:
+        _err(e)
+    seg.auditar(u, "plan_tarjeta_crear", str(pid), f"generaciones {d.campana_id}" + (f" y {d.otra_id}" if d.otra_id else ""))
+    return S.detalle(pid)
 
 
 @router.post("/api/plan", dependencies=CSRF)
@@ -243,9 +278,9 @@ def restaurar(pid: int, zid: int, d: Restaurar, u: dict = Depends(PLAN)):
 
 
 @router.get("/api/plan/{pid}/piezas/{zid}/wireframe.png")
-def wireframe(pid: int, zid: int, v: int = 0, u: dict = Depends(PLAN)):
+def wireframe(pid: int, zid: int, v: int = 0, formato: str = "historia", u: dict = Depends(PLAN)):
     try:
-        png = S.wireframe(pid, zid)
+        png = S.wireframe(pid, zid, formato)
     except S.ErrorPlan as e:
         _err(e)
     return Response(png, media_type="image/png", headers={"Cache-Control": "private, max-age=3600"})
@@ -301,9 +336,9 @@ def quitar_aprobacion(pid: int, u: dict = Depends(PLAN)):
 
 
 @router.get("/api/plan/{pid}/ppt")
-def ppt(pid: int, u: dict = Depends(PLAN)):
+def ppt(pid: int, formatos: str = "historia,post", u: dict = Depends(PLAN)):
     try:
-        datos, nombre = S.ppt(pid)
+        datos, nombre = S.ppt(pid, [f for f in formatos.split(",") if f in ("historia", "post")] or ["historia", "post"])
     except S.ErrorPlan as e:
         _err(e)
     seg.auditar(u, "descargar", nombre)
