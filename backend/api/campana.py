@@ -82,6 +82,19 @@ class Renovar(BaseModel):
     renovar: bool = False
 
 
+class Armado(BaseModel):
+    portada: bool | None = None
+    legales: bool | None = None
+    portada_campana: bool | None = None
+    divisores: bool | None = None
+    gracias: bool | None = None
+    pie: bool | None = None
+    por_lamina: int | None = None
+    distribucion: str | None = None
+    orden: dict[str, list[int]] | None = None
+    excluidas: list[int] | None = None
+
+
 @router.get("/api/trabajos/{tid}/enlace")
 def enlace_ver(tid: int, u: dict = Depends(AMBOS)):
     try:
@@ -181,6 +194,78 @@ def creativo_quitar_pieza(pid: int, zid: int, u: dict = Depends(CREATIVO)):
         _err(e)
     seg.auditar(u, "creativo_look_quitado", f"{pid}/{zid}")
     return d
+
+
+# ---- los PNG finales de cada dinámica y la PPT para el cliente
+MAX_POR_ENVIO = 12            # el servidor tiene poca memoria: el navegador manda los archivos de a pocos
+
+
+@router.post("/api/creativo/{pid}/arte", dependencies=CSRF)
+async def creativo_subir_arte(pid: int, archivos: list[UploadFile] = File(...), u: dict = Depends(CREATIVO)):
+    """Varios PNG finales a la vez: cada uno se asigna a su dinámica por la nomenclatura del nombre del archivo y a su formato por la medida."""
+    if len(archivos) > MAX_POR_ENVIO:
+        raise HTTPException(422, f"Sube hasta {MAX_POR_ENVIO} archivos por vez.")
+    crudos = [(f.filename or "arte", await f.read()) for f in archivos]
+    try:
+        d = await run_in_threadpool(S.guardar_arte, pid, crudos, u["nombre"])
+    except S.ErrorPlan as e:
+        _err(e)
+    seg.auditar(u, "creativo_arte", str(pid), f"{len(d['asignados'])} asignados, {len(d['sin_asignar'])} sin asignar")
+    return d
+
+
+@router.post("/api/creativo/{pid}/piezas/{zid}/arte/{formato}", dependencies=CSRF)
+async def creativo_subir_arte_pieza(pid: int, zid: int, formato: str, archivo: UploadFile = File(...), u: dict = Depends(CREATIVO)):
+    contenido = await archivo.read()
+    try:
+        d = await run_in_threadpool(S.guardar_arte_pieza, pid, zid, formato, archivo.filename or "arte", contenido, u["nombre"])
+    except S.ErrorPlan as e:
+        _err(e)
+    seg.auditar(u, "creativo_arte", f"{pid}/{zid}/{formato}", (archivo.filename or "")[:200])
+    return d
+
+
+@router.delete("/api/creativo/{pid}/piezas/{zid}/arte", dependencies=CSRF)
+@router.delete("/api/creativo/{pid}/piezas/{zid}/arte/{formato}", dependencies=CSRF)
+def creativo_quitar_arte(pid: int, zid: int, formato: str | None = None, u: dict = Depends(CREATIVO)):
+    try:
+        d = S.quitar_arte(pid, zid, formato)
+    except S.ErrorPlan as e:
+        _err(e)
+    seg.auditar(u, "creativo_arte_quitado", f"{pid}/{zid}/{formato or 'todo'}")
+    return d
+
+
+@router.get("/api/creativo/{pid}/piezas/{zid}/arte/{formato}")
+def creativo_arte(pid: int, zid: int, formato: str, ancho: int = 240, v: int = 0, u: dict = Depends(CREATIVO)):
+    try:
+        img = S.arte_miniatura(pid, zid, formato, ancho)
+    except S.ErrorPlan as e:
+        _err(e)
+    return Response(img, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=300"})
+
+
+@router.put("/api/creativo/{pid}/armado", dependencies=CSRF)
+def creativo_armado(pid: int, d: Armado, u: dict = Depends(CREATIVO)):
+    """Cómo quiere Creativo la PPT para el cliente: qué láminas lleva, qué dinámicas entran, en qué orden y cuántas piezas por lámina."""
+    try:
+        out = S.guardar_armado(pid, d.model_dump(exclude_none=True))
+    except S.ErrorPlan as e:
+        _err(e)
+    seg.auditar(u, "creativo_armado", str(pid))
+    return out
+
+
+@router.get("/api/creativo/{pid}/ppt-cliente")
+def creativo_ppt_cliente(pid: int, u: dict = Depends(CREATIVO)):
+    """La PPT para el cliente, armada con los PNG finales de Creativo (sin capturas ni bocetos)."""
+    try:
+        datos, nombre = S.ppt_cliente(pid)
+    except S.ErrorPlan as e:
+        _err(e)
+    seg.auditar(u, "descargar", nombre)
+    return Response(datos, media_type="application/vnd.openxmlformats-officedocument.presentationml.presentation",
+                    headers={"Content-Disposition": "attachment; filename*=utf-8''" + quote(nombre)})
 
 
 @router.get("/api/creativo/{pid}/piezas/{zid}/wireframe.png")
