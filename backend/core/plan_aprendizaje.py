@@ -87,7 +87,7 @@ def resumen(c) -> dict:
     for t in ("digital", "mail"):
         for r in c.execute("SELECT campana, diag, n FROM plan_pref WHERE tipo=? AND n>0 ORDER BY n DESC LIMIT 12", (t,)):
             prefs.append({"tipo": t, "campana": r["campana"], "diag": r["diag"], "nombre": W.nombre_diagramacion(t, r["diag"])[0], "veces": r["n"]})
-    aprobados = {t: c.execute("SELECT COUNT(*) FROM plan_aprobado WHERE tipo=?", (t,)).fetchone()[0] for t in ("spot", "cuna", "digital", "whatsapp", "mail")}
+    aprobados = {t: c.execute("SELECT COUNT(*) FROM plan_aprobado WHERE tipo=?", (t,)).fetchone()[0] for t in ("spot", "cuna", "digital", "whatsapp", "mail", "tarjeta", "tarjeta_textos")}
     return {"diagramaciones": prefs, "copys_aprobados": aprobados}
 
 

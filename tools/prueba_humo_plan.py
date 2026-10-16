@@ -145,6 +145,9 @@ def main():
         from pptx import Presentation
         prs = Presentation(io.BytesIO(datos)) if st == 200 else None
         paso("PPT del plan", st == 200 and len(prs.slides) >= 8, f"{len(prs.slides) if prs else 0} láminas, {len(datos or b'')//1024} KB")
+        st, lista = c.pedir("GET", "/api/plan?cliente=tarjeta")
+        paso("La lista de PPT de Tarjeta responde y no mezcla los planes de Jumbo", st == 200 and lista == [], f"{st}")
+        paso("Armar una PPT de Tarjeta con una generación que no existe: 404", c.pedir("POST", "/api/plan/tarjeta", {"campana_id": 99999})[0] == 404)
         paso("Backup: nada que mover en un plan nuevo", c.pedir("POST", "/api/plan-backup/ejecutar", {})[1].get("planes") == 0)
         print("\nTodo bien.")
     finally:

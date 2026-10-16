@@ -625,3 +625,12 @@ details.otra-d[open]>summary{margin-bottom:6px}
 /* arte de WhatsApp */
 .wa-cols{display:grid;grid-template-columns:minmax(300px,1fr) minmax(0,1.1fr);gap:26px;align-items:start}
 @media(max-width:1000px){.wa-cols{grid-template-columns:1fr}}
+
+/* PPT de ofertas de Tarjeta: campos a la izquierda; a la derecha, la historia y el post, que acompañan al leer */
+.tarjeta-cols{display:grid;grid-template-columns:minmax(300px,1fr) minmax(0,1.05fr);gap:26px;align-items:start}
+.wf-bloque.tarjeta{position:sticky;top:16px;max-height:calc(100vh - 32px);overflow:auto;align-self:start}
+.wf-tarjeta{display:grid;grid-template-columns:5fr 6fr;gap:10px;align-items:start}
+.wf-tarjeta figure{margin:0}
+.wf-tarjeta figcaption{text-align:center;margin-top:6px}
+@media(max-width:1000px){.tarjeta-cols{grid-template-columns:1fr}.wf-bloque.tarjeta{position:static;max-height:none}}
+@media(max-width:520px){.wf-tarjeta{grid-template-columns:1fr 1fr;gap:8px}}

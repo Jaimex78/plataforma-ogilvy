@@ -15,7 +15,8 @@ from pathlib import Path
 
 from .. import config
 from ..db.conexion import db
-from . import plan_aprendizaje as AP, plan_branding as B, plan_excel as X, plan_export as XE, plan_ia as IA, plan_ppt as PPT, plan_referencias as RF, plan_wire as W, plan_word as WD
+from . import (plan_aprendizaje as AP, plan_branding as B, plan_excel as X, plan_export as XE, plan_ia as IA, plan_ppt as PPT, plan_ppt_tarjeta as PPTT,
+               plan_referencias as RF, plan_tarjeta as PT, plan_wire as W, plan_wire_tarjeta as WT, plan_word as WD)
 
 ESQUEMA = """
 CREATE TABLE IF NOT EXISTS plan(
@@ -30,7 +31,7 @@ CREATE TABLE IF NOT EXISTS plan_pieza(
   actualizado REAL, versiones TEXT NOT NULL DEFAULT '[]');
 CREATE INDEX IF NOT EXISTS ix_plan_pieza ON plan_pieza(plan_id, orden);
 """
-TIPOS_COPY = ("spot", "cuna", "digital", "whatsapp", "mail")
+TIPOS_COPY = ("spot", "cuna", "digital", "whatsapp", "mail", "tarjeta", "tarjeta_textos")
 MAX_COPYS = 5          # opciones de copy que se pueden pedir por categoría
 OPCIONES_DEFECTO = {"duracion_spot": 10, "duracion_cuna": 20, "tono": "defecto", "tono_texto": "", "instrucciones": "",
                     "n_copys": {t: 1 for t in TIPOS_COPY}, "campana": ""}
@@ -66,6 +67,14 @@ def _plan_row(c, pid: int):
 
 
 def _titulo(dinamicas: list[list[dict]], tipo: str, hoja: str) -> str:
+    if tipo == "tarjeta_portada":
+        return "Portada de la campaña"
+    if tipo == "tarjeta_textos":
+        return "Textos complementarios de la pauta"
+    if tipo == "tarjeta":
+        b = dinamicas[0][0]
+        t = re.sub(r"\s+", " ", str(b.get("producto") or b.get("descripcion_folleto") or hoja)).strip()
+        return f"{str(b.get('cadena', '')).capitalize()} · " + (t[:72] + "…" if len(t) > 72 else t)
     if tipo == "mail":
         return f"Mail · {len(dinamicas)} dinámicas"
     b = dinamicas[0][0]
@@ -76,6 +85,12 @@ def _titulo(dinamicas: list[list[dict]], tipo: str, hoja: str) -> str:
 
 def _resumen_dinamica(g: list[dict]) -> dict:
     b = g[0]
+    if b.get("biblia") == "tarjeta":
+        return {"llamado": False, "no": b.get("pagina") or "", "seccion": "", "marca": "", "nombre": str(b.get("producto") or ""), "texto": "", "bullets": [],
+                "pvp_regular": None, "pvp_oferta": None, "pvp_tmc": b.get("pvp_tmc"), "unidades": b.get("unidades") or "", "garantia": "",
+                "vigencia": b.get("vigencia") or "", "obs_agencia": "", "foto": "", "apoyo": [], "biblia": "tarjeta", "legales": b.get("legales") or "",
+                "cadena": b.get("cadena", ""), "nomenclatura": b.get("nomenclatura", ""), "con_captura": bool(b.get("captura")),
+                "descuento": b.get("tmc_dto"), "pague": b.get("pague_tmc"), "lleve": b.get("lleve_tmc"), "n": b.get("n"), "cadenas": b.get("cadenas", [])}
     return {"llamado": b["llamado"], "no": b["no"], "seccion": b["seccion"], "marca": b["marca"],
             "nombre": W._nombre(g), "texto": b.get("texto_llamado", ""), "bullets": W._bullets(g),
             "pvp_regular": b["pvp_regular"], "pvp_oferta": b["pvp_oferta"], "pvp_tmc": b["pvp_tmc"],
@@ -88,6 +103,12 @@ def _resumen_copy(tipo: str, copy: dict) -> str:
     """Una línea para reconocer una versión sin abrirla."""
     if tipo in ("spot", "cuna"):
         t = copy.get("locucion", "")
+    elif tipo == "tarjeta":
+        t = " · ".join(x for x in (copy.get("porcentaje"), copy.get("descripcion")) if x)
+    elif tipo == "tarjeta_portada":
+        t = " · ".join(x for x in (copy.get("hasta"), copy.get("vigencia")) if x)
+    elif tipo == "tarjeta_textos":
+        t = copy.get("principal_1", "")
     elif tipo == "whatsapp":
         t = " · ".join(x for x in (copy.get("titular"), copy.get("oferta")) if x)
     elif tipo == "digital":
@@ -141,7 +162,8 @@ def pieza_json(r, defectos: dict | None = None) -> dict:
     out = {"id": r["id"], "orden": r["orden"], "hoja": r["hoja"], "tipo": tipo, "tipo_nombre": X.TIPOS.get(tipo, tipo),
            "con_copy": tipo in X.CON_COPY, "titulo": _titulo(din, tipo, r["hoja"]), "estado": r["estado"], "mensaje": r["mensaje"],
            "origen": r["origen"], "avisos": json.loads(r["avisos"] or "[]"), "copy": copy,
-           "campos": IA.campos_de(tipo, n_bl), "wireframe": tipo in ("digital", "whatsapp", "mail"), "version": int((r["actualizado"] or 0) * 1000),
+           "campos": IA.campos_de(tipo, n_bl), "wireframe": tipo in ("digital", "whatsapp", "mail", "tarjeta", "tarjeta_portada"), "ia": tipo != "tarjeta_portada",
+           "formatos": ["historia", "post"] if tipo in ("tarjeta", "tarjeta_portada") else [], "version": int((r["actualizado"] or 0) * 1000),
            "slot": min(r["slot"] or 0, max(len(alts) - 1, 0)),
            "alternativas": [{"slot": i, "origen": a["origen"], "resumen": _resumen_copy(tipo, a["copy"])} for i, a in enumerate(alts)] if len(alts) > 1 else [],
            "versiones": [{"n": v["n"], "origen": v["origen"], "ts": v["ts"], "resumen": _resumen_copy(tipo, v["copy"])} for v in json.loads(r["versiones"] or "[]")],
@@ -167,16 +189,17 @@ def detalle(pid: int) -> dict:
     return {"id": p["id"], "nombre": p["nombre"], "autor": p["autor"], "creado_en": p["creado_en"], "estado": p["estado"],
             "progreso": p["progreso"], "mensaje": p["mensaje"], "archivo_export": bool(p["archivo_export"]), "exportado_en": p["exportado_en"],
             "archivado_en": p["archivado_en"],
+            "cliente": p["cliente"], "generaciones": m.get("generaciones", []),
             "biblia": m.get("biblia", "electro"), "biblias": X.BIBLIAS, "aprobado": aprobado, "hojas": m.get("hojas", []), "descartadas": len(m.get("descartadas", [])), "descartadas_detalle": m.get("descartadas", [])[:60],
             "avisos": m.get("avisos", []), "ignoradas": m.get("ignoradas", []), "opciones": {**OPCIONES_DEFECTO, **m.get("opciones", {})},
-            "tonos": IA.tonos(), "max_copys": MAX_COPYS, "branding": _branding_publico(m), "referencias": _referencias_publicas(m), "referencias_max": RF.MAX_ARCHIVOS, "ia_activa": bool(IA.clave()),
-            "tipos": X.TIPOS, "piezas": piezas}
+            "tonos": IA.tonos(p["cliente"]), "max_copys": MAX_COPYS, "branding": _branding_publico(m), "referencias": _referencias_publicas(m), "referencias_max": RF.MAX_ARCHIVOS, "ia_activa": bool(IA.clave()),
+            "tipos": {k: v for k, v in X.TIPOS.items() if k not in PT.TIPOS}, "piezas": piezas}
 
 
-def listar() -> list[dict]:
+def listar(cliente: str = "jumbo") -> list[dict]:
     with db() as c:
         out = []
-        for p in c.execute("SELECT p.*, u.nombre AS autor FROM plan p LEFT JOIN usuario u ON u.id=p.creado_por ORDER BY p.creado_en DESC LIMIT 100"):
+        for p in c.execute("SELECT p.*, u.nombre AS autor FROM plan p LEFT JOIN usuario u ON u.id=p.creado_por WHERE p.cliente=? ORDER BY p.creado_en DESC LIMIT 100", (cliente,)):
             n = c.execute("SELECT COUNT(*) FROM plan_pieza WHERE plan_id=?", (p["id"],)).fetchone()[0]
             out.append({"id": p["id"], "nombre": p["nombre"], "autor": p["autor"], "creado_en": p["creado_en"], "estado": p["estado"],
                         "piezas": n, "exportado_en": p["exportado_en"], "biblia": _meta(p).get("biblia", "electro"),
@@ -236,6 +259,66 @@ def crear(nombre: str, contenido: bytes, usuario_id: int, biblia: str = "electro
                         (Path(nombre).name, str(ruta), usuario_id, time.time(),
                          json.dumps(_meta_de(r, {}, dict(OPCIONES_DEFECTO), biblia), ensure_ascii=False, default=str)))
         pid = cur.lastrowid
+        _guardar_piezas(c, pid, piezas)
+    return pid
+
+
+def crear_tarjeta(campana_id: int, otra_id: int | None, usuario_id: int) -> int:
+    """El plan de PPT de Tarjeta Cencosud a partir de una generación y, si se quiere, la de la otra cadena (Jumbo y Metro juntas).
+    Cada dinámica confirmada es una pieza; además van la portada de la campaña y los textos complementarios de la pauta."""
+    from . import servicio as SV
+    ids = [campana_id] + ([otra_id] if otra_id else [])
+    if len(set(ids)) != len(ids):
+        raise ErrorPlan("Elige dos generaciones distintas.")
+    gens, avisos = [], []
+    for cid in ids:
+        with db() as c:
+            camp = c.execute("SELECT id, nombre, cadena, estado FROM campana WHERE id=?", (cid,)).fetchone()
+        if not camp:
+            raise ErrorPlan("No encuentro esa generación.", 404)
+        if camp["estado"] not in ("revision", "exportada"):
+            raise ErrorPlan(f"«{camp['nombre']}» todavía no está lista: termina de verificar sus dinámicas primero.", 409)
+        _, filas, sin = SV.filas_confirmadas(cid)
+        if not filas:
+            raise ErrorPlan(f"«{camp['nombre']}» no tiene dinámicas confirmadas.", 409)
+        if sin:
+            avisos.append(f"«{camp['nombre']}»: {len(sin)} captura(s) sin cruce o sin revisar no entraron a la PPT.")
+        gens.append({"id": cid, "cadena": camp["cadena"], "nombre": camp["nombre"], "filas": filas})
+    if len({g["cadena"] for g in gens}) != len(gens):
+        raise ErrorPlan("Para sumar otra generación elige una de la otra cadena (Jumbo con Metro).")
+    gens.sort(key=lambda g: PT.CADENAS.index(g["cadena"]))
+    todas = [f for g in gens for _, f, _ in g["filas"]]
+    cadenas = [g["cadena"] for g in gens]
+    linea1, linea2 = PT.titulo_portada(todas)
+    nombre = f"Tarjeta · {PT.cadenas_nombres(cadenas)} · {(linea1 + ' ' + linea2).strip().lower()}"
+    meta = {"biblia": "tarjeta", "hojas": [], "descartadas": [], "ignoradas": [], "avisos": avisos, "tipos": {}, "opciones": dict(OPCIONES_DEFECTO),
+            "generaciones": [{"id": g["id"], "cadena": g["cadena"], "nombre": g["nombre"], "dinamicas": len(g["filas"])} for g in gens]}
+    with db() as c:
+        pid = c.execute("INSERT INTO plan(cliente,nombre,ruta,creado_por,creado_en,meta) VALUES('tarjeta',?,?,?,?,?)",
+                        (nombre, "", usuario_id, time.time(), json.dumps(meta, ensure_ascii=False, default=str))).lastrowid
+    carpeta = config.UPLOADS / "plan-tarjeta" / str(pid)
+    carpeta.mkdir(parents=True, exist_ok=True)
+    piezas, k = [], 0
+    portada = {"biblia": "tarjeta", "cadenas": cadenas, "base": PT.base_portada(todas), "hasta": PT.maximo_descuento(todas)}
+    piezas.append({"hoja": "Portada", "tipo": "tarjeta_portada", "dinamicas": [[portada]]})
+    for g in gens:
+        for _, fila, ruta in g["filas"]:
+            k += 1
+            nombre_cap = ""
+            try:
+                mini = WT.miniatura_captura(Path(ruta).read_bytes()) if ruta else None
+            except OSError:
+                mini = None
+            if mini:
+                nombre_cap = f"c{k}.jpg"
+                (carpeta / nombre_cap).write_bytes(mini)
+            fila = {**fila, "biblia": "tarjeta", "cadena": g["cadena"], "captura": nombre_cap}
+            piezas.append({"hoja": g["cadena"].capitalize(), "tipo": "tarjeta", "dinamicas": [[fila]]})
+    textos = {"biblia": "tarjeta", "cadenas": cadenas, "hasta": PT.maximo_descuento(todas), "n": len(todas), "vigencia_texto": PT.base_portada(todas)["vigencia"]}
+    piezas.append({"hoja": "Textos complementarios", "tipo": "tarjeta_textos", "dinamicas": [[textos]]})
+    for i, p in enumerate(piezas):
+        p["orden"] = i
+    with db() as c:
         _guardar_piezas(c, pid, piezas)
     return pid
 
@@ -443,7 +526,7 @@ def _redactar(pid: int, zid: int, indicacion: str = "", todas: bool = False):
             for _ in range(_n_copys(opciones, r["tipo"])):
                 copy, origen = IA.generar(r["tipo"], din, opciones, ejemplos=ejemplos, previas=[x["copy"] for x in nuevas] or None)
                 nuevas.append({"copy": copy, "origen": origen, "avisos": IA.validar(r["tipo"], copy, din, opciones)})
-                if origen == "muestra":
+                if origen in ("muestra", "datos"):
                     break      # sin llave todas saldrían iguales: una sola, y el plan lo dice
         else:
             actual = json.loads(r["copy"]) if (indicacion.strip() and r["copy"]) else None
@@ -565,7 +648,7 @@ def cambiar_diagramacion(pid: int, zid: int, diag: int | None = None) -> dict:
 def _correr(pid: int, incluir_editadas: bool):
     try:
         with db() as c:
-            zs = [r["id"] for r in c.execute("SELECT id, origen, copy FROM plan_pieza WHERE plan_id=? AND tipo IN ('spot','cuna','digital','whatsapp','mail') ORDER BY orden", (pid,))
+            zs = [r["id"] for r in c.execute("SELECT id, origen, copy FROM plan_pieza WHERE plan_id=? AND tipo IN ({}) ORDER BY orden".format(",".join("?" * len(X.CON_COPY))), (pid, *X.CON_COPY))
                   if incluir_editadas or r["origen"] != "editado"]
         total, hechas, fallos = len(zs), 0, []
         lock = threading.Lock()
@@ -602,7 +685,7 @@ def lanzar(pid: int, incluir_editadas: bool = False):
         p = _plan_row(c, pid)
         if pid in _vivos:
             raise ErrorPlan("Ya se están redactando las propuestas.", 409)
-        n = c.execute("SELECT COUNT(*) FROM plan_pieza WHERE plan_id=? AND tipo IN ('spot','cuna','digital','whatsapp','mail')", (pid,)).fetchone()[0]
+        n = c.execute("SELECT COUNT(*) FROM plan_pieza WHERE plan_id=? AND tipo IN ({})".format(",".join("?" * len(X.CON_COPY))), (pid, *X.CON_COPY)).fetchone()[0]
         if not n:
             raise ErrorPlan("En este archivo no hay piezas de Jumbo que lleven copy (spot, cuña, digital o mail).")
         c.execute("UPDATE plan SET estado='generando', progreso=0, mensaje='Empezando…' WHERE id=?", (pid,))
@@ -667,14 +750,22 @@ def restaurar(pid: int, zid: int, n: int) -> dict:
 
 
 # ---------------------------------------------------------------------------- wireframe y Excel
-def wireframe(pid: int, zid: int) -> bytes:
+def wireframe(pid: int, zid: int, formato: str = "historia") -> bytes:
     with db() as c:
         _plan_row(c, pid)
         r = c.execute("SELECT * FROM plan_pieza WHERE id=? AND plan_id=?", (zid, pid)).fetchone()
         defectos = _defectos(c, pid)
-    if not r or r["tipo"] not in ("digital", "whatsapp", "mail"):
+    if not r or r["tipo"] not in ("digital", "whatsapp", "mail", "tarjeta", "tarjeta_portada"):
         raise ErrorPlan("Esta pieza no tiene wireframe.", 404)
     din = json.loads(r["filas"])
+    if r["tipo"] in ("tarjeta", "tarjeta_portada"):
+        formato = formato if formato in WT.FORMATOS else "historia"
+        copy = json.loads(r["copy"]) if r["copy"] else IA.vacio(r["tipo"])
+        fila = din[0][0]
+        if r["tipo"] == "tarjeta_portada":
+            return WT.portada_png(formato, copy, fila.get("cadenas", []))
+        ruta = config.UPLOADS / "plan-tarjeta" / str(pid) / fila["captura"] if fila.get("captura") else None
+        return WT.dinamica_png(formato, copy, fila, fila.get("cadena", "jumbo"), ruta)
     copy = json.loads(r["copy"]) if r["copy"] else IA.vacio(r["tipo"], len(din) if r["tipo"] == "mail" else 0)
     diag = _diag_de(r, defectos)
     if r["tipo"] == "digital":
@@ -731,6 +822,8 @@ def exportar(pid: int) -> Path:
         p = _plan_row(c, pid)
         filas = c.execute("SELECT * FROM plan_pieza WHERE plan_id=? ORDER BY orden", (pid,)).fetchall()
         defectos = _defectos(c, pid)
+    if _meta(p).get("biblia") == "tarjeta":
+        raise ErrorPlan("El Excel de las dinámicas de Tarjeta se descarga desde su generación. Aquí se arma la PPT.", 404)
     if not any(r["copy"] for r in filas if r["tipo"] in X.CON_COPY) and any(r["tipo"] in X.CON_COPY for r in filas):
         raise ErrorPlan("Primero genera las propuestas de copy.")
     piezas = _piezas_de_salida(filas, defectos)
@@ -777,7 +870,7 @@ def quitar_aprobacion(pid: int):
         c.execute("UPDATE plan SET meta=? WHERE id=?", (json.dumps(m, ensure_ascii=False, default=str), pid))
 
 
-def ppt(pid: int) -> tuple[bytes, str]:
+def ppt(pid: int, formatos: list[str] | None = None) -> tuple[bytes, str]:
     """La PPT del plan, armada ahora con lo último de cada pieza. Solo existe después del check."""
     with db() as c:
         p = _plan_row(c, pid)
@@ -790,6 +883,12 @@ def ppt(pid: int) -> tuple[bytes, str]:
         defectos = _defectos(c, pid)
     m = _meta(p)
     opc = {**OPCIONES_DEFECTO, **m.get("opciones", {})}
+    if m.get("biblia") == "tarjeta":
+        datos = PPTT.construir({"nombre": p["nombre"], "campana": opc["campana"], "aprobado": a, "referencias": _referencias_para_ppt(pid, m),
+                                "capturas": str(config.UPLOADS / "plan-tarjeta" / str(pid)), "generaciones": m.get("generaciones", []),
+                                "formatos": formatos or ["historia", "post"]},
+                               _piezas_de_salida(filas, defectos))
+        return datos, PPTT.nombre_descarga(p["nombre"])
     datos = PPT.construir({"nombre": p["nombre"], "biblia": m.get("biblia", "electro"), "campana": opc["campana"], "duracion_spot": opc["duracion_spot"],
                            "duracion_cuna": opc["duracion_cuna"], "aprobado": a, "referencias": _referencias_para_ppt(pid, m)}, _piezas_de_salida(filas, defectos))
     return datos, PPT.nombre_descarga(p["nombre"], m.get("biblia", "electro"))
@@ -804,6 +903,9 @@ def _excel_desactualizado(c, p) -> bool:
 def ruta_excel(pid: int) -> tuple[Path, str]:
     with db() as c:
         p = _plan_row(c, pid)
+    if _meta(p).get("biblia") == "tarjeta":
+        raise ErrorPlan("El Excel de las dinámicas de Tarjeta se descarga desde su generación. Aquí se arma la PPT.", 404)
+    with db() as c:
         viejo = bool(p["archivo_export"]) and _excel_desactualizado(c, p)
     if not p["archivo_export"]:
         return exportar(pid), XE.nombre_descarga(p["nombre"])      # nunca se armó (o pasó al backup): se arma ahora, con lo último
@@ -863,7 +965,7 @@ def _por_mover(c, dias: int) -> list:
     """Planes con más de `dias` días que todavía tienen algún archivo fuera del backup: el Excel armado, o el original si no se movió.
     Un plan archivado al que se le vuelve a armar el Excel vuelve a quedar pendiente (solo se mueve el archivo nuevo)."""
     return c.execute("""SELECT id, ruta, archivo_export, creado_en FROM plan
-                        WHERE creado_en<? AND estado!='generando' AND (archivo_export IS NOT NULL OR ruta NOT LIKE '%/backup/plan/%')""",
+                        WHERE cliente='jumbo' AND creado_en<? AND estado!='generando' AND (archivo_export IS NOT NULL OR ruta NOT LIKE '%/backup/plan/%')""",
                      (time.time() - dias * 86400,)).fetchall()
 
 
