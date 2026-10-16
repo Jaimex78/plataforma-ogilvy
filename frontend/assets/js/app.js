@@ -55,6 +55,34 @@ document.addEventListener('click', ev => {
   ev.preventDefault();
   descargar(a.getAttribute('href')).catch(x => toast(x.message, true));
 });
+// El enlace .json de una cadena, para que Creativo lo conecte con Illustrator: los mismos datos del Excel, siempre al día.
+const enlaceJsonHtml = (tid, cadena) => `<div class="enlace-json" data-enlace="${tid}" data-cadena="${esc(cadena)}"><span class="xs muted">Cargando el enlace…</span></div>`;
+async function pintarEnlaces(raiz = document) {
+  const renueva = !!yo && (yo.admin || (yo.clientes || []).some(c => c.slug === 'tarjeta' && c.modulos.some(m => m.id === 'generar')));
+  for (const el of raiz.querySelectorAll('[data-enlace]')) {
+    const tid = el.dataset.enlace, nom = el.dataset.cadena;
+    const dibujar = e => {
+      el.innerHTML = e.existe ? `<div class="cap" style="margin-bottom:6px">Enlace .json de ${esc(nom)} para Illustrator</div>
+        <div class="enlace-fila"><input type="text" readonly value="${esc(location.origin + e.ruta)}" aria-label="Enlace .json de ${esc(nom)}">
+          <button type="button" class="btn sm" data-copiar>Copiar</button>${renueva ? '<button type="button" class="btn sm ghost" data-renovar title="El enlace anterior deja de servir">Renovar</button>' : ''}</div>`
+        : `<button type="button" class="btn sm" data-crear>Crear el enlace .json de ${esc(nom)}</button>`;
+      const inp = el.querySelector('input');
+      const c = el.querySelector('[data-copiar]');
+      if (c) c.onclick = async () => {
+        try { await navigator.clipboard.writeText(inp.value); } catch { inp.select(); document.execCommand('copy'); }
+        toast('Enlace copiado. Pégalo en Illustrator.');
+      };
+      const cr = el.querySelector('[data-crear]');
+      if (cr) cr.onclick = async () => { cr.disabled = true; try { dibujar(await api(`/trabajos/${tid}/enlace`, { method: 'POST' })); } catch (x) { toast(x.message, true); cr.disabled = false; } };
+      const rn = el.querySelector('[data-renovar]');
+      if (rn) rn.onclick = async () => {
+        if (!confirm('El enlace anterior dejará de servir: quien lo tenga conectado en Illustrator tendrá que pegar el nuevo. ¿Renovarlo?')) return;
+        try { dibujar(await api(`/trabajos/${tid}/enlace`, { method: 'POST', body: { renovar: true } })); toast('Enlace renovado.'); } catch (x) { toast(x.message, true); }
+      };
+    };
+    try { dibujar(await api(`/trabajos/${tid}/enlace`)); } catch (x) { el.innerHTML = `<span class="xs muted">${esc(x.message)}</span>`; }
+  }
+}
 function toast(msg, error = false) {
   const t = document.createElement('div'); t.className = 'toast' + (error ? ' err' : ''); t.textContent = msg;
   document.body.appendChild(t); setTimeout(() => t.remove(), 4200);
@@ -109,7 +137,7 @@ function lucesInteractivas(panel, paleta = PALETA_AZUL) {
 }
 
 // Lo que app.js le presta a los módulos que se cargan aparte (plan.js): así no dependen del orden de carga ni repiten código.
-const ctxModulo = () => ({ api, toast, esc, shell, tit, $, go, fecha, I, MESES, yo: () => yo, pedirBlob, campoClave, enlazarOjos, poll: (fn, ms) => { clearInterval(timer); timer = setInterval(fn, ms); }, parar: () => clearInterval(timer) });
+const ctxModulo = () => ({ api, toast, esc, shell, tit, $, go, fecha, I, MESES, yo: () => yo, pedirBlob, campoClave, enlazarOjos, enlaceJsonHtml, pintarEnlaces, poll: (fn, ms) => { clearInterval(timer); timer = setInterval(fn, ms); }, parar: () => clearInterval(timer) });
 
 // ----------------------------------------------------------------- tema y cliente
 let clienteSlug = '';
@@ -724,6 +752,7 @@ async function listoCampana() {
       <p class="sm muted">${d.auto} las reconoció la plataforma sola${d.ok - d.auto ? ` · ${d.ok - d.auto} las verificaste tú` : ''}${d.sin ? ` · <b>${d.sin}</b> sin cruce` : ''}${d.pend ? ` · <b>${d.pend}</b> sin revisar` : ''}.</p>
       ${d.pend ? `<div class="aviso">Quedan ${d.pend} sin verificar: irán a la hoja «Sin cruce» del Excel.<br><button class="btn sm" data-pend="${c}" style="margin-top:8px">Verificarlas ahora</button></div>` : ''}
       <div class="botones" style="margin-top:10px"><button class="btn p" data-excel-c="${c}" ${d.ok ? '' : 'disabled'}>Descargar Excel de ${NOMC[c]}</button></div>
+      ${enlaceJsonHtml(CP[c].id, NOMC[c])}
       <details style="margin-top:14px"><summary class="sm" style="cursor:pointer"><b>Revisar una dinámica</b></summary>
         <div class="thumbs" style="margin-top:12px">${d.cs.map(x => `<span data-rev="${c}:${x.id}" style="cursor:pointer;position:relative"><img data-api-src="/api/trabajos/${CP[c].id}/capturas/${x.id}/imagen" title="${esc(x.nombre)}" style="${x.estado !== 'confirmada' ? 'outline:2px solid var(--red)' : ''}"></span>`).join('')}</div></details></section>`;
   };
@@ -736,6 +765,7 @@ async function listoCampana() {
         : `<button class="btn p" id="armarPptC" ${total ? '' : 'disabled'}>Armar la PPT de ${hay.length === 2 ? 'Jumbo y Metro' : hay.length ? NOMC[hay[0]] : 'la campaña'}</button>`}
         <a class="btn" href="#/">Nueva campaña</a></div>
       <p class="xs muted" id="dmsgC" style="margin-top:12px"></p></div>`, 'inicio');
+  pintarEnlaces();
   document.querySelectorAll('[data-excel-c]').forEach(b => b.onclick = async () => {
     const c = b.dataset.excelC, txt = b.textContent; b.disabled = true; $('dmsgC').innerHTML = '<span class="spin"></span> Armando el Excel de ' + NOMC[c] + '…';
     try { const r = await api(`/trabajos/${CP[c].id}/exportar`, { method: 'POST' }); $('dmsgC').textContent = 'Descargando ' + r.archivo;

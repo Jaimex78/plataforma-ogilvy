@@ -10,7 +10,7 @@ import re
 from functools import lru_cache
 from pathlib import Path
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageOps
 
 from .. import config
 from .plan_wire import C, Lienzo, S
@@ -74,9 +74,9 @@ def _pastilla(L: Lienzo, x, y, w=216, h=58):
         L.texto(x + w - 60, y + h / 2 - 6, "TC", 11, 800, AZUL, ancho=48, align="center")
 
 
-def _en_logo(L: Lienzo, x, y, cadenas: list[str], tam=78):
+def _en_logo(L: Lienzo, x, y, cadenas: list[str], tam=78, color=C["texto"]):
     """«En» y el logo de la cadena (o de las cadenas, en la portada)."""
-    L.texto(x, y + tam / 2 - 24, "En", 40, 800, C["texto"], ancho=60)
+    L.texto(x, y + tam / 2 - 24, "En", 40, 800, color, ancho=60)
     xx = x + 52
     for c in cadenas:
         if not _pegar(L, _logo(c), xx, y, tam, tam):
@@ -85,7 +85,7 @@ def _en_logo(L: Lienzo, x, y, cadenas: list[str], tam=78):
         xx += tam + 6
 
 
-def _circulo_porcentaje(L: Lienzo, cx, cy, r, porcentaje: str, hasta=False):
+def _circulo_porcentaje(L: Lienzo, cx, cy, r, porcentaje: str, hasta=False, texto=C["texto"]):
     L.circulo(cx, cy, r, fill=NARANJA)
     m = re.fullmatch(r"\s*(\d+)\s*%\s*", porcentaje or "")
     if m:
@@ -93,10 +93,10 @@ def _circulo_porcentaje(L: Lienzo, cx, cy, r, porcentaje: str, hasta=False):
         px = int(r * 1.05) if len(num) <= 2 else int(r * 0.8)
         w = L.ancho_texto(num, px, 800)
         L.texto(cx - w / 2 - r * 0.05, cy - px * 0.62, num, px, 800, C["blanco"], ancho=w + 4)
-        L.texto(cx + r + 8, cy - r * 0.78, "%", int(r * 0.72), 800, C["texto"], ancho=r)
-        L.texto(cx + r + 6, cy + r * 0.05, "DTO.", int(r * 0.3), 800, C["texto"], ancho=r)
+        L.texto(cx + r + 8, cy - r * 0.78, "%", int(r * 0.72), 800, texto, ancho=r)
+        L.texto(cx + r + 6, cy + r * 0.05, "DTO.", int(r * 0.3), 800, texto, ancho=r)
         if hasta:
-            L.texto(cx - r * 0.7, cy - r - r * 0.34, "HASTA", int(r * 0.34), 800, C["texto"], ancho=r * 1.5)
+            L.texto(cx - r * 0.7, cy - r - r * 0.34, "HASTA", int(r * 0.34), 800, texto, ancho=r * 1.5)
     else:
         t = (porcentaje or "").replace(" LLEVA", "\nLLEVA") if "PAGA" in (porcentaje or "") else (porcentaje or "")
         px = _ajustar(L, t, r * 1.5, r * 1.3, int(r * 0.5), 12, 800, 1.1)
@@ -118,31 +118,51 @@ def _captura(L: Lienzo, ruta, x, y, w, h, etiqueta="CAPTURA DE LA OFERTA"):
         L.etiqueta(x + 8, y - 9, etiqueta, fill=C["oscuro"], px=9, peso=800)
 
 
-def _pie(L: Lienzo, y, ancho, alto=34, px=14):
+def _con_fondo(L: Lienzo, fondo: bytes, desde: float):
+    """El fondo que subió Creativo llena la caja entera, ajustado a su tamaño. Abajo va un degradado oscuro que deja leer el texto, como en las
+    piezas diseñadas."""
+    with Image.open(io.BytesIO(fondo)) as im:
+        L.im.paste(ImageOps.fit(im.convert("RGB"), L.im.size, Image.LANCZOS, centering=(0.5, 0.35)), (0, 0))
+    w, h = L.im.size
+    y0 = int(h * desde)
+    alfa = Image.linear_gradient("L").resize((w, h - y0)).point(lambda v: int(v * 0.82))
+    L.im.paste(Image.new("RGB", (w, h - y0), (0, 0, 0)), (0, y0), alfa)
+    # arriba, uno más suave: el «%», el «DTO.» y el «En» van en blanco y tienen que leerse aunque el fondo sea claro
+    y1 = int(h * 0.34)
+    arriba = Image.linear_gradient("L").rotate(180).resize((w, y1)).point(lambda v: int(v * 0.5))
+    L.im.paste(Image.new("RGB", (w, y1), (0, 0, 0)), (0, 0), arriba)
+
+
+def _pie(L: Lienzo, y, ancho, alto=34, px=14, oscuro=False):
     """DAVIbank, el legal fijo y el logo de Cencosud."""
-    L.texto(26, y + 4, "DAVIbank", px, 800, C["suave"], ancho=100)
+    L.texto(26, y + 4, "DAVIbank", px, 800, C["blanco"] if oscuro else C["suave"], ancho=100)
     for i, ww in enumerate((1, .96, 1, .7)):
-        L.rect(138, y + 3 + i * 7, (ancho - 138 - 118) * ww, 4, fill=C["trazo"], r=2)
+        L.rect(138, y + 3 + i * 7, (ancho - 138 - 118) * ww, 4, fill="#C9CED6" if oscuro else C["trazo"], r=2)
     L.rect(ancho - 98, y, 74, alto - 6, fill=AZUL, r=5)
     L.texto(ancho - 98, y + (alto - 6) / 2 - 8, "cencosud", 12, 800, C["blanco"], ancho=74, align="center")
 
 
-def _comun(L: Lienzo, copy: dict, fila: dict, cadena: str, formato: str, captura):
-    """Los elementos de una dinámica (historia o post); cambian las medidas."""
+def _comun(L: Lienzo, copy: dict, fila: dict, cadena: str, formato: str, captura, fondo: bytes | None = None):
+    """Los elementos de una dinámica (historia o post); cambian las medidas. Con `fondo` (el de Creativo) el texto va en blanco sobre el degradado."""
     historia = formato == "historia"
     ancho = L.w
+    texto = C["blanco"] if fondo else C["texto"]
+    if fondo:
+        _con_fondo(L, fondo, 0.55)
     if historia:
-        L.rect(0, 640, ancho, 320, fill=C["caja"])
-        _circulo_porcentaje(L, 118, 175, 74, copy.get("porcentaje", ""))
+        if not fondo:
+            L.rect(0, 640, ancho, 320, fill=C["caja"])
+        _circulo_porcentaje(L, 118, 175, 74, copy.get("porcentaje", ""), texto=texto)
         _pastilla(L, 268, 126)
-        _en_logo(L, 296, 196, [cadena], 84)
+        _en_logo(L, 296, 196, [cadena], 84, texto)
         _captura(L, captura, 50, 300, ancho - 100, 320)
         desc_y, desc_h, pill_y, vig_y, pie_y = 656, 108, 776, 828, 898
     else:
-        L.rect(0, 360, ancho, 180, fill=C["caja"])
-        _circulo_porcentaje(L, 84, 84, 52, copy.get("porcentaje", ""))
+        if not fondo:
+            L.rect(0, 360, ancho, 180, fill=C["caja"])
+        _circulo_porcentaje(L, 84, 84, 52, copy.get("porcentaje", ""), texto=texto)
         _pastilla(L, 268, 32, 232, 52)
-        _en_logo(L, 330, 94, [cadena], 56)
+        _en_logo(L, 330, 94, [cadena], 56, texto)
         _captura(L, captura, 40, 166, ancho - 80, 190)
         desc_y, desc_h, pill_y, vig_y, pie_y = 366, 68, 440, 474, 506
     # descripción
@@ -150,7 +170,7 @@ def _comun(L: Lienzo, copy: dict, fila: dict, cadena: str, formato: str, captura
     if d:
         px = _ajustar(L, d, ancho - 130, desc_h - 14, 26 if historia else 19, 11, 700)
         h = L.alto_texto(d, px, 700, ancho - 130, inter=1.22)
-        L.texto(65, desc_y + (desc_h - h) / 2, d, px, 700, C["texto"], ancho=ancho - 130, align="center", inter=1.22)
+        L.texto(65, desc_y + (desc_h - h) / 2, d, px, 700, texto, ancho=ancho - 130, align="center", inter=1.22)
     else:
         L.rect(90, desc_y + desc_h / 2 - 6, ancho - 180, 12, fill=C["trazo"], r=6)
     comb = (copy.get("combinalos") or "").strip()
@@ -159,18 +179,18 @@ def _comun(L: Lienzo, copy: dict, fila: dict, cadena: str, formato: str, captura
         L.rect((ancho - w) / 2, pill_y, w, 32 if historia else 26, fill=AZUL, r=16)
         L.texto((ancho - w) / 2, pill_y + (8 if historia else 5), comb, 16 if historia else 13, 700, C["blanco"], ancho=w, align="center", max_lineas=1)
     v = (copy.get("vigencia") or "").strip()
-    L.texto(30, vig_y, v or "Válido del … al …", 18 if historia else 14, 800, C["oscuro"], ancho=ancho - 60, align="center", max_lineas=1)
-    _pie(L, pie_y, ancho, 34 if historia else 26, 14 if historia else 11)
+    L.texto(30, vig_y, v or "Válido del … al …", 18 if historia else 14, 800, texto if fondo else C["oscuro"], ancho=ancho - 60, align="center", max_lineas=1)
+    _pie(L, pie_y, ancho, 34 if historia else 26, 14 if historia else 11, oscuro=bool(fondo))
 
 
-def dinamica_png(formato: str, copy: dict, fila: dict, cadena: str, captura=None) -> bytes:
+def dinamica_png(formato: str, copy: dict, fila: dict, cadena: str, captura=None, fondo: bytes | None = None) -> bytes:
     w, h = FORMATOS[formato]
     L = Lienzo(w, h, C["panel"])
-    _comun(L, copy, fila, cadena, formato, captura)
+    _comun(L, copy, fila, cadena, formato, captura, fondo)
     return L.png()
 
 
-def portada_png(formato: str, copy: dict, cadenas: list[str]) -> bytes:
+def portada_png(formato: str, copy: dict, cadenas: list[str], fondo: bytes | None = None) -> bytes:
     """La portada de la campaña: «Hasta 50% DTO.», la pastilla, «En» y las cadenas, una foto grande y la vigencia."""
     w, h = FORMATOS[formato]
     historia = formato == "historia"
@@ -178,22 +198,27 @@ def portada_png(formato: str, copy: dict, cadenas: list[str]) -> bytes:
     m = re.search(r"(\d+)", copy.get("hasta", "") or "")
     texto = f"{m.group(1)}%" if m else ""
     cads = [c for c in ("metro", "jumbo") if c in cadenas] or ["jumbo"]
+    tinta = C["blanco"] if fondo else C["texto"]
+    if fondo:
+        _con_fondo(L, fondo, 0.6)
     if historia:
-        L.rect(0, 700, w, 260, fill=C["caja"])
-        _circulo_porcentaje(L, 140, 190, 84, texto, hasta=True)
+        if not fondo:
+            L.rect(0, 700, w, 260, fill=C["caja"])
+        _circulo_porcentaje(L, 140, 190, 84, texto, hasta=True, texto=tinta)
         _pastilla(L, 306, 120, 210)
-        _en_logo(L, 300, 200, cads, 66)
+        _en_logo(L, 300, 200, cads, 66, tinta)
         L.foto(40, 330, w - 80, 380, "FOTO DE PORTADA", r=8)
         vig_y, pie_y = 790, 898
     else:
-        L.rect(0, 410, w, 130, fill=C["caja"])
-        _circulo_porcentaje(L, 96, 98, 56, texto, hasta=True)
+        if not fondo:
+            L.rect(0, 410, w, 130, fill=C["caja"])
+        _circulo_porcentaje(L, 96, 98, 56, texto, hasta=True, texto=tinta)
         _pastilla(L, 272, 36, 232, 52)
-        _en_logo(L, 300, 98, cads, 52)
+        _en_logo(L, 300, 98, cads, 52, tinta)
         L.foto(34, 168, w - 68, 232, "FOTO DE PORTADA", r=8)
         vig_y, pie_y = 440, 506
-    L.texto(30, vig_y, (copy.get("vigencia") or "Válido del … al …"), 20 if historia else 15, 800, C["oscuro"], ancho=w - 60, align="center", max_lineas=1)
-    _pie(L, pie_y, w, 34 if historia else 26, 14 if historia else 11)
+    L.texto(30, vig_y, (copy.get("vigencia") or "Válido del … al …"), 20 if historia else 15, 800, tinta if fondo else C["oscuro"], ancho=w - 60, align="center", max_lineas=1)
+    _pie(L, pie_y, w, 34 if historia else 26, 14 if historia else 11, oscuro=bool(fondo))
     return L.png()
 
 

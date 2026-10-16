@@ -201,6 +201,7 @@ function guia() {
 }
 
 // --- Tarjeta: el Excel de cada generación (el de siempre) se baja también desde aquí, junto a la PPT
+const enlacesJson = () => `<div class="enlaces-json">${P.generaciones.map(g => X.enlaceJsonHtml(g.id, cadenaNombre(g.cadena))).join('')}</div>`;
 const botonesExcel = () => P.generaciones.map(g => `<button class="btn" type="button" data-excel="${g.id}" data-cadena="${X.esc(cadenaNombre(g.cadena))}">Descargar Excel de ${X.esc(cadenaNombre(g.cadena))}</button>`).join('');
 
 // ¿La persona tiene el módulo del Equipo Creativo? Si lo tiene, el aviso del siguiente paso es un enlace.
@@ -216,12 +217,13 @@ function guiaTarjeta() {
       <div class="guia-bot"><select id="pptFormatos" aria-label="Qué piezas lleva la PPT"><option value="historia,post">Historias y posts</option><option value="historia">Solo historias (1080x1920)</option><option value="post">Solo posts (1080x1080)</option></select>
         <a class="btn p" id="bajarPptT" href="/api/plan/${P.id}/ppt?formatos=historia,post">Descargar PPT</a>${botonesExcel()}<button class="btn ghost" id="quitarCheck">Quitar el check para seguir editando</button></div>
       <p class="xs muted" style="margin-top:10px">La PPT lleva portada, legales, la portada de la campaña y las dinámicas de cada cadena, con sus textos en las notas de cada lámina. El Excel es el mismo de siempre, uno por cadena.</p>
+      ${enlacesJson()}
       <p class="sm" style="margin-top:12px"><b>Siguiente paso:</b> el Equipo Creativo le pone el look de fondo en ${veCreativo() ? `<a href="#/creativo/${P.id}" style="font-weight:700;color:var(--primario-ink)">PPT con el look</a>` : '«PPT con el look»'}.</p>${arch}</div>`;
   }
   return `<div class="guia"><h2>Paso 2 de 3 · Revisa los textos y da el check</h2>
     <p>Aquí no se escribe nada con IA: la descripción de cada dinámica es la columna «producto» de la matriz, igual que el texto de la captura. El porcentaje, el «Combínalos» y la vigencia salen de las demás columnas. Abre una pieza para ver su boceto de historia y de post, corrige a mano lo que haga falta y pulsa <b>«Dar el check»</b>.</p>
     <div class="guia-bot"><button class="btn p" id="aprobar">Dar el check</button>${botonesExcel()}</div>
-    <p class="xs muted" style="margin-top:10px">El Excel de cada cadena, el de siempre, se puede descargar en cualquier momento.</p>${avisoCambio}${arch}</div>`;
+    <p class="xs muted" style="margin-top:10px">El Excel de cada cadena, el de siempre, se puede descargar en cualquier momento.</p>${enlacesJson()}${avisoCambio}${arch}</div>`;
 }
 
 // --- cómo quieren que suenen los textos: tono, instrucciones y documento de branding
@@ -729,6 +731,7 @@ function verGrande(z, formato) {
 
 function enlazar() {
   document.querySelectorAll('.pz').forEach(enlazarTarjeta);
+  if (esTarjeta()) X.pintarEnlaces();
   const res = document.querySelector('details.resumen');
   if (res) res.addEventListener('toggle', () => { abierto.resumen = res.open; });
   document.querySelectorAll('[data-hoja]').forEach(s => s.onchange = async () => {
