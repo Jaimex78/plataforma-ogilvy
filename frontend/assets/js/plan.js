@@ -200,6 +200,9 @@ function guia() {
     <p class="xs muted" style="margin-top:10px">«Volver a generar todo» escribe propuestas nuevas para todas las piezas. Las que tienen ahora no se pierden: quedan en «Versiones anteriores» de cada pieza.</p>${viejo}${err}${arch}${avisoMuestra}</div>`;
 }
 
+// --- Tarjeta: el Excel de cada generación (el de siempre) se baja también desde aquí, junto a la PPT
+const botonesExcel = () => P.generaciones.map(g => `<button class="btn" type="button" data-excel="${g.id}" data-cadena="${X.esc(cadenaNombre(g.cadena))}">Descargar Excel de ${X.esc(cadenaNombre(g.cadena))}</button>`).join('');
+
 // --- Tarjeta: sin IA. El texto sale de la matriz; solo se revisa, se da el check y se descarga
 function guiaTarjeta() {
   const ap = P.aprobado, avisoCambio = ap && !ap.vigente ? `<div class="aviso warn" style="margin-top:14px">Cambiaste algo después del check que dio ${X.esc(ap.por || 'alguien')} (${X.fecha(ap.en, true)}). Revísalo y vuelve a darlo para que la PPT lleve lo último.</div>` : '';
@@ -208,12 +211,13 @@ function guiaTarjeta() {
     return `<div class="guia"><h2>Paso 3 de 3 · Aprobada: descarga la PPT</h2>
       <p>${X.esc(ap.por || 'Alguien')} le dio el check (${X.fecha(ap.en, true)}). La PPT se arma con lo último que ves aquí. Si cambias algo, el check se quita y hay que volver a darlo.</p>
       <div class="guia-bot"><select id="pptFormatos" aria-label="Qué piezas lleva la PPT"><option value="historia,post">Historias y posts</option><option value="historia">Solo historias (1080x1920)</option><option value="post">Solo posts (1080x1080)</option></select>
-        <a class="btn p" id="bajarPptT" href="/api/plan/${P.id}/ppt?formatos=historia,post">Descargar PPT</a><button class="btn ghost" id="quitarCheck">Quitar el check para seguir editando</button></div>
-      <p class="xs muted" style="margin-top:10px">Lleva portada, legales, la portada de la campaña y las dinámicas de cada cadena, con sus textos en las notas de cada lámina. El Excel de las dinámicas se descarga desde su generación.</p>${arch}</div>`;
+        <a class="btn p" id="bajarPptT" href="/api/plan/${P.id}/ppt?formatos=historia,post">Descargar PPT</a>${botonesExcel()}<button class="btn ghost" id="quitarCheck">Quitar el check para seguir editando</button></div>
+      <p class="xs muted" style="margin-top:10px">La PPT lleva portada, legales, la portada de la campaña y las dinámicas de cada cadena, con sus textos en las notas de cada lámina. El Excel es el mismo de siempre, uno por cadena.</p>${arch}</div>`;
   }
   return `<div class="guia"><h2>Paso 2 de 3 · Revisa los textos y da el check</h2>
     <p>Aquí no se escribe nada con IA: la descripción de cada dinámica es la columna «producto» de la matriz, igual que el texto de la captura. El porcentaje, el «Combínalos» y la vigencia salen de las demás columnas. Abre una pieza para ver su boceto de historia y de post, corrige a mano lo que haga falta y pulsa <b>«Dar el check»</b>.</p>
-    <div class="guia-bot"><button class="btn p" id="aprobar">Dar el check</button></div>${avisoCambio}${arch}</div>`;
+    <div class="guia-bot"><button class="btn p" id="aprobar">Dar el check</button>${botonesExcel()}</div>
+    <p class="xs muted" style="margin-top:10px">El Excel de cada cadena, el de siempre, se puede descargar en cualquier momento.</p>${avisoCambio}${arch}</div>`;
 }
 
 // --- cómo quieren que suenen los textos: tono, instrucciones y documento de branding
@@ -357,7 +361,7 @@ function resumenTarjeta() {
       <span class="xs muted">${ds} dinámica${ds === 1 ? '' : 's'} · ${P.generaciones.map(g => cadenaNombre(g.cadena)).join(' y ')}</span></summary>
     <div class="resumen-cuerpo">
       <table class="t"><tr><th>Cadena</th><th>Generación</th><th>Dinámicas</th><th></th></tr>
-        ${P.generaciones.map(g => `<tr><td><b>${X.esc(cadenaNombre(g.cadena))}</b></td><td>${X.esc(g.nombre)}</td><td>${g.dinamicas}</td><td><a class="btn sm ghost" href="#/generar/${g.id}">Abrir la generación</a></td></tr>`).join('')}</table>
+        ${P.generaciones.map(g => `<tr><td><b>${X.esc(cadenaNombre(g.cadena))}</b></td><td>${X.esc(g.nombre)}</td><td>${g.dinamicas}</td><td style="white-space:nowrap"><button class="btn sm ghost" type="button" data-excel="${g.id}" data-cadena="${X.esc(cadenaNombre(g.cadena))}">Descargar Excel</button> <a class="btn sm ghost" href="#/generar/${g.id}">Abrir la generación</a></td></tr>`).join('')}</table>
       ${P.avisos.map(a => `<div class="aviso warn">${X.esc(a)}</div>`).join('')}
       <p class="xs muted" style="margin-top:10px">Las dinámicas y sus capturas se copiaron al armar la PPT. Si cambias algo en la generación, arma otra PPT.</p></div></details>`;
 }
@@ -753,6 +757,15 @@ function enlazar() {
     try { P = await X.api(`/plan/${P.id}/aprobar`, { method: 'POST' }); pintar(); scrollTo(0, 0); X.toast('Plan aprobado. Ya puedes descargar la PPT.'); }
     catch (x) { X.toast(x.message, true); e.target.disabled = false; e.target.textContent = 'Dar el check'; }
   };
+  document.querySelectorAll('[data-excel]').forEach(b => b.onclick = async () => {
+    const texto = b.textContent; b.disabled = true; b.textContent = 'Armando el Excel…';
+    try {
+      const r = await X.api(`/trabajos/${b.dataset.excel}/exportar`, { method: 'POST' });
+      const a = document.createElement('a'); a.href = '/api/descargas/' + encodeURIComponent(r.archivo);      // el mismo Excel de la generación; el clic lo baja con la sesión
+      document.body.appendChild(a); a.click(); a.remove(); X.toast('Excel de ' + b.dataset.cadena + ' listo para descargar.');
+    } catch (e) { X.toast(e.message, true); }
+    b.disabled = false; b.textContent = texto;
+  });
   const fmt = X.$('pptFormatos');
   if (fmt) fmt.onchange = () => { X.$('bajarPptT').href = `/api/plan/${P.id}/ppt?formatos=${fmt.value}`; };
   if (X.$('quitarCheck')) X.$('quitarCheck').onclick = async () => {
