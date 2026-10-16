@@ -130,8 +130,8 @@ function aplicarTema(c) {
 }
 const OGILVY = '/assets/ogilvy/logo-ogilvy-black.png', OGILVY_B = '/assets/ogilvy/logo-ogilvy-white.png';
 // Cada módulo, a qué pantalla lleva y con qué marca queda resaltado en el menú.
-const ACTIVO_DE = { generar: 'inicio', reportes: 'reportes', historial: 'historial', biblioteca: 'matrices' };
-const MODULO_DE = { inicio: 'generar', reportes: 'reportes', historial: 'historial', matrices: 'biblioteca' };
+const ACTIVO_DE = { generar: 'inicio', reportes: 'reportes', historial: 'historial', biblioteca: 'matrices', creativo: 'creativo' };
+const MODULO_DE = { inicio: 'generar', reportes: 'reportes', historial: 'historial', matrices: 'biblioteca', creativo: 'creativo' };
 // Pantallas que pertenecen al cliente Tarjeta Cencosud: al entrar a ellas, el cliente activo pasa a ser ese.
 const CLIENTE_DE_VISTA = 'tarjeta';
 
@@ -169,7 +169,7 @@ function shell(contenido, activo = '') {
       nav += `<div class="grupo">${esc(g)}</div>`;
       ms.forEach(m => {
         if (m.id === 'generar') {
-          nav += `<button class="it" data-nueva="jumbo">${ico('mas')}<span>Nueva · Jumbo</span></button><button class="it" data-nueva="metro">${ico('mas')}<span>Nueva · Metro</span></button>${it('#/ppt', 'PPT de ofertas', 'ppt', '', 'plan')}`;
+          nav += `<button class="it" data-campana>${ico('mas')}<span>Nueva campaña</span></button>${it('#/ppt', 'PPT de ofertas', 'ppt', '', 'plan')}`;
         } else nav += it(m.vista, esc(m.nombre), ACTIVO_DE[m.id] || ('m-' + m.id), m.listo ? '' : '<span class="dev">En proceso</span>', m.icono);
       });
     });
@@ -197,9 +197,7 @@ function shell(contenido, activo = '') {
     document.addEventListener('click', () => { const m = $('menuCli'); if (m) m.classList.add('hide'); }, { once: true });
     document.querySelectorAll('[data-cli]').forEach(b => b.onclick = () => { elegirCliente(b.dataset.cli); go('#/'); route(); });
   }
-  document.querySelectorAll('[data-nueva]').forEach(b => b.onclick = async () => {
-    try { const x = await api('/trabajos', { method: 'POST', body: { cadena: b.dataset.nueva } }); go('#/generar/' + x.id); } catch (e) { toast(e.message, true); }
-  });
+  document.querySelectorAll('[data-campana]').forEach(b => b.onclick = nuevaCampana);
 }
 
 
@@ -336,28 +334,30 @@ function iniciarSesion() {
 
 // ------------------------------------------------------------------ inicio
 const ESTADO = { borrador: 'Sin generar', cruzando: 'Generando', revision: 'Por verificar', exportada: 'Descargable', error: 'Con error' };
+const estadoCadena = t => !t ? '—' : t.estado === 'borrador' ? (t.capturas ? 'Sin generar' : 'Sin cargar') : (ESTADO[t.estado] || t.estado);
 async function vistaInicio() {
-  const tr = await api('/trabajos');
+  GRUPO = null;
+  const gs = await api('/campanas');
   shell(`
-    ${tit('Inicio', '¿Qué matriz vas a <em>generar</em>?', 'hola')}
-    <div class="hola"><div><b>Hola, ${esc((yo.nombre || '').split(/[ (]/)[0])}</b><span>Jumbo y Metro entregan columnas distintas, por eso eliges primero. Sube lo del correo y la plataforma hace el resto.</span></div></div>
-    <div class="elige">
-      <button class="cadena rise" data-c="jumbo" aria-label="Jumbo"><img class="logo-cadena" src="/assets/tc/logo-jumbo.png" alt="Jumbo Cencosud"><div class="sub">Página, nomenclatura, producto, la dinámica completa, descuento y pague/lleve con Tarjeta Cencosud, legales, precio y PUM.</div><div class="go">Empezar →</div></button>
-      <button class="cadena rise" data-c="metro" aria-label="Metro"><img class="logo-cadena" src="/assets/tc/logo-metro.png" alt="Metro Cencosud"><div class="sub">La misma dinámica, más los gramajes y las unidades por promoción de cada producto.</div><div class="go">Empezar →</div></button>
-    </div>
-    <div style="display:flex;justify-content:space-between;align-items:baseline;margin:46px 0 12px"><h2 class="s" style="margin:0">Últimas generaciones</h2><a href="#/historial" class="sm" style="font-weight:700;color:var(--red-ink)">Ver todo el historial →</a></div>
-    ${tr.length ? `<table class="t"><tr><th>Cuándo</th><th>Cadena</th><th>Matriz</th><th>Quién</th><th>Estado</th><th></th></tr>
-      ${tr.slice(0, 5).map(t => `<tr><td class="xs">${fecha(t.creada_en, true)}</td><td><b>${esc(t.cadena)}</b></td><td>${t.matriz_id ? esc((t.nombre || '').replace(/^[^·]+· /, '')) : '<span class="muted">sin elegir</span>'}</td><td>${esc(t.autor)}</td>
-        <td>${esc(ESTADO[t.estado] || t.estado)}</td><td style="white-space:nowrap">
-        ${t.archivo_export ? `<a class="btn sm ghost" href="/api/descargas/${encodeURIComponent(t.archivo_export)}">Descargar</a> ` : ''}
-        <a class="btn sm ghost" href="#/generar/${t.id}">Abrir</a></td></tr>`).join('')}</table>` : '<p class="muted">Todavía no hay generaciones.</p>'}`, 'inicio');
-  document.querySelectorAll('.cadena').forEach(b => b.onclick = async () => {
-    try { const r = await api('/trabajos', { method: 'POST', body: { cadena: b.dataset.c } }); go('#/generar/' + r.id); } catch (x) { toast(x.message, true); }
-  });
+    ${tit('Equipo de Cuentas', 'Tu <em>campaña</em> de Jumbo y Metro', 'hola')}
+    <div class="hola"><div><b>Hola, ${esc((yo.nombre || '').split(/[ (]/)[0])}</b><span>Sube en un solo lugar las capturas, el .zip y la matriz de Jumbo y de Metro. La plataforma te da un Excel por cadena y la primera PPT, con las dos juntas, para pasársela al Equipo Creativo.</span></div></div>
+    <button class="cadena camp-nueva rise" id="nuevaCampana" type="button" aria-label="Empezar una campaña nueva">
+      <div class="logos-dos"><img class="logo-cadena" src="/assets/tc/logo-jumbo.png" alt="Jumbo Cencosud"><img class="logo-cadena" src="/assets/tc/logo-metro.png" alt="Metro Cencosud"></div>
+      <div class="sub">Capturas y .zip de cada cadena, la matriz de Jumbo y la de Metro. Si esta semana solo hay una cadena, la otra puede quedar vacía.</div><div class="go">Empezar una campaña →</div></button>
+    <div style="display:flex;justify-content:space-between;align-items:baseline;margin:46px 0 12px"><h2 class="s" style="margin:0">Últimas campañas</h2><a href="#/historial" class="sm" style="font-weight:700;color:var(--red-ink)">Ver todo el historial →</a></div>
+    ${gs.length ? `<table class="t"><tr><th>Cuándo</th><th>Jumbo</th><th>Metro</th><th>Quién</th><th></th></tr>
+      ${gs.slice(0, 6).map(g => `<tr><td class="xs">${fecha(g.creada_en, true)}</td><td>${esc(estadoCadena(g.jumbo))}</td><td>${esc(estadoCadena(g.metro))}</td><td>${esc(g.autor || '')}</td>
+        <td style="white-space:nowrap"><a class="btn sm ghost" href="#/campana/${g.id}">Abrir</a></td></tr>`).join('')}</table>` : '<p class="muted">Todavía no hay campañas.</p>'}`, 'inicio');
+  $('nuevaCampana').onclick = nuevaCampana;
+}
+async function nuevaCampana() {
+  try { const r = await api('/campanas', { method: 'POST' }); go('#/campana/' + r.id); } catch (x) { toast(x.message, true); }
 }
 
 // ------------------------------------------------------------- generación
 let J = null, biblio = [], cambiando = false, qBib = '';
+let GRUPO = null;      // la campaña (Jumbo y Metro juntas) que está abierta; null cuando se trabaja una generación suelta
+const NOMC = { jumbo: 'Jumbo', metro: 'Metro' };
 let cola = [], qi = 0, caps = [], elegida = {}, soloUna = false;
 
 async function vistaGenerar(id) {
@@ -373,7 +373,7 @@ async function vistaGenerar(id) {
   pantallaPreparar();
 }
 
-const cab = (sub, prop = 'subir') => tit(`${esc(J.cadena)} · generación`, sub, prop);
+const cab = (sub, prop = 'subir') => tit(GRUPO ? `Campaña · ${esc(NOMC[J.cadena] || J.cadena)}` : `${esc(J.cadena)} · generación`, sub, prop);
 function zona(id, titulo, ayuda, accept) {
   return `<label class="zona chica" id="${id}"><strong>${titulo}</strong><span class="sm muted">${ayuda}</span><input type="file" multiple${accept ? ` accept="${accept}"` : ''}></label>`;
 }
@@ -385,11 +385,15 @@ function conectar(id, subir) {
   z.addEventListener('drop', ev => subir([...ev.dataTransfer.files]));
 }
 async function subir(ruta, files) {
-  if (!files.length) return;
+  if (await subirA(J.id, ruta, files)) { J = await api('/trabajos/' + J.id); pantallaPreparar(); }
+}
+// Sube capturas o el .zip a una generación y cuenta lo que llegó. Devuelve false si no hubo nada que repintar.
+async function subirA(tid, ruta, files) {
+  if (!files.length) return false;
   const fd = new FormData(); files.forEach(f => fd.append('archivos', f));
   toast('Subiendo ' + files.length + (files.length > 1 ? ' archivos…' : ' archivo…'));
   try {
-    const r = await api(`/trabajos/${J.id}/${ruta}`, { method: 'POST', form: fd });
+    const r = await api(`/trabajos/${tid}/${ruta}`, { method: 'POST', form: fd });
     (r.errores || []).forEach(e => toast(`${e.archivo}: ${e.error}`, true));
     // Siempre se dice qué se recibió, también cuando fue nada: antes un .zip sin imágenes se perdía en silencio.
     const caps = (r.creadas || []).length, pdfs = (r.cargados || []).reduce((t, x) => t + (x.paginas || 0), 0);
@@ -401,42 +405,49 @@ async function subir(ruta, files) {
     if (aPdf) toast(`Eso eran PDF: lo puse en el paso 2 (${aPdf} página${aPdf > 1 ? 's' : ''}).`);
     if (aCap) toast(`Eso eran imágenes: las puse en el paso 1 (${aCap}).`);
     if (!caps && !pdfs && !aPdf && !aCap && !(r.errores || []).length) toast('No encontré nada que guardar en lo que subiste.', true);
-    J = await api('/trabajos/' + J.id); pantallaPreparar();
-  } catch (x) { toast(x.message, true); }
+    return true;
+  } catch (x) { toast(x.message, true); return false; }
 }
 
-function selectorMatriz() {
-  const k = qBib.trim().toLowerCase();
-  const lista = biblio.filter(m => !k || (m.nombre + ' ' + (m.hoja || '') + ' ' + m.vigencias.join(' ')).toLowerCase().includes(k));
-  if (!biblio.length) return '<div class="aviso">Todavía no hay matrices de esta cadena en la biblioteca. Pídele a Catalogos que la suba.</div>';
+function selectorMatriz(t = J, bib = biblio, q = qBib, pref = '') {
+  const k = q.trim().toLowerCase();
+  const lista = bib.filter(m => !k || (m.nombre + ' ' + (m.hoja || '') + ' ' + m.vigencias.join(' ')).toLowerCase().includes(k));
+  if (!bib.length) return '<div class="aviso">Todavía no hay matrices de esta cadena en la biblioteca. Pídele a Catalogos que la suba.</div>';
   const porAnio = {};
   lista.forEach(m => { ((porAnio[m.anio] ||= {})[m.mes] ||= []).push(m); });
   const anios = Object.keys(porAnio).sort((a, b) => b - a);
-  return `<input type="search" id="qb" placeholder="Buscar matriz" value="${esc(qBib)}" style="margin-bottom:10px">
+  return `<input type="search" id="${pref}qb" placeholder="Buscar matriz" value="${esc(q)}" style="margin-bottom:10px">
     <div class="acc">${anios.map((a, ia) => Object.keys(porAnio[a]).sort((x, y) => y - x).map((mes, im) => {
       const it = porAnio[a][mes];
       return `<details ${(ia === 0 && im === 0) || k ? 'open' : ''}><summary><span>${MESES[mes - 1]} ${a}</span><span class="muted xs">${it.length} ${it.length > 1 ? 'matrices' : 'matriz'}</span></summary>
-        ${it.map(m => `<div class="item ${J.matriz_id === m.id ? 'sel' : ''}" data-m="${m.id}"><span class="radio"></span>
+        ${it.map(m => `<div class="item ${t.matriz_id === m.id ? 'sel' : ''}" data-m="${m.id}" data-c="${esc(t.cadena)}"><span class="radio"></span>
           <div><div class="nm">${esc(m.nombre)}</div><div class="meta">${m.filas} filas · vigencia ${esc(m.vigencias.slice(0, 2).join(' · ') || 'sin vigencia')}${m.libro ? ' · del libro «' + esc(m.libro) + '»' : ''}</div></div></div>`).join('')}</details>`;
     }).join('')).join('') || '<p class="muted">Sin resultados.</p>'}</div>`;
 }
 
+// Los tres pasos de una cadena (capturas, .zip y matriz). Los usan la generación de siempre y la campaña de Jumbo y Metro juntas.
+function bloquesPrep(t, pref, bib, q, cambiandoMatriz) {
+  const nCap = t.capturas.filter(c => !c.duplicada_de).length, dups = t.capturas.length - nCap;
+  const okCap = nCap > 0, okZip = t.paginas_pdf > 0, okMat = !!t.matriz;
+  const pickMatriz = !okMat || cambiandoMatriz;
+  return `<div class="bloque rise"><div class="top"><span class="n">01</span><h2>Capturas</h2>${okCap ? `<span class="tag ok listo">${I.check}${nCap}</span>` : ''}</div>
+      ${zona(pref + 'z-cap', 'Arrastra las capturas del correo', 'imágenes sueltas (cualquier formato) o un .zip de imágenes', '')}
+      ${okCap ? `<div class="thumbs">${t.capturas.slice(0, 30).map(c => `<span class="${c.duplicada_de ? 'dup' : ''}"><img data-api-src="/api/trabajos/${t.id}/capturas/${c.id}/imagen" title="${esc(c.nombre)}" alt=""></span>`).join('')}</div>
+        ${dups ? `<p class="xs" style="margin-top:8px;color:var(--red-ink)">${dups} duplicada${dups > 1 ? 's' : ''}: se cuentan una sola vez.</p>` : ''}` : ''}</div>
+    <div class="bloque rise"><div class="top"><span class="n">02</span><h2>Páginas en PDF (.zip)</h2>${okZip ? `<span class="tag ok listo">${I.check}${t.paginas_pdf} páginas</span>` : ''}</div>
+      ${zona(pref + 'z-zip', 'Arrastra el .zip de ' + esc(t.cadena === 'jumbo' ? 'Jumbo' : 'Metro'), 'el que viene anclado al correo', '')}</div>
+    <div class="bloque rise"><div class="top"><span class="n">03</span><h2>Matriz</h2>${okMat ? `<span class="tag ok listo">${I.check}elegida</span>` : ''}</div>
+      ${okMat && !pickMatriz ? `<div class="sel-matriz"><div><div class="cap">${MESES[t.matriz.mes - 1]} ${t.matriz.anio}</div><b>${esc(t.matriz.nombre)}</b></div>
+        <button class="btn sm ghost" id="${pref}cambiar" style="margin-left:auto">Cambiar</button></div>` : selectorMatriz(t, bib, q, pref)}</div>`;
+}
+
 function pantallaPreparar() {
-  const nCap = J.capturas.filter(c => !c.duplicada_de).length, dups = J.capturas.length - nCap;
+  const nCap = J.capturas.filter(c => !c.duplicada_de).length;
   const okCap = nCap > 0, okZip = J.paginas_pdf > 0, okMat = !!J.matriz;
   const falta = [!okCap && 'las capturas', !okZip && 'el .zip', !okMat && 'la matriz'].filter(Boolean);
-  const pickMatriz = !okMat || cambiando;
   shell(`${cab('Genera tu <b>matriz</b>', 'subir')}
     <p class="muted" style="margin:10px 0 24px">Tres pasos y listo. La plataforma solo te pregunta lo que no sepa.</p>
-    <div class="bloque rise"><div class="top"><span class="n">01</span><h2>Capturas</h2>${okCap ? `<span class="tag ok listo">${I.check}${nCap}</span>` : ''}</div>
-      ${zona('z-cap', 'Arrastra las capturas del correo', 'imágenes sueltas (cualquier formato) o un .zip de imágenes', '')}
-      ${okCap ? `<div class="thumbs">${J.capturas.slice(0, 30).map(c => `<span class="${c.duplicada_de ? 'dup' : ''}"><img data-api-src="/api/trabajos/${J.id}/capturas/${c.id}/imagen" title="${esc(c.nombre)}" alt=""></span>`).join('')}</div>
-        ${dups ? `<p class="xs" style="margin-top:8px;color:var(--red-ink)">${dups} duplicada${dups > 1 ? 's' : ''}: se cuentan una sola vez.</p>` : ''}` : ''}</div>
-    <div class="bloque rise"><div class="top"><span class="n">02</span><h2>Páginas en PDF (.zip)</h2>${okZip ? `<span class="tag ok listo">${I.check}${J.paginas_pdf} páginas</span>` : ''}</div>
-      ${zona('z-zip', 'Arrastra el .zip de ' + esc(J.cadena === 'jumbo' ? 'Jumbo' : 'Metro'), 'el que viene anclado al correo', '')}</div>
-    <div class="bloque rise"><div class="top"><span class="n">03</span><h2>Matriz</h2>${okMat ? `<span class="tag ok listo">${I.check}elegida</span>` : ''}</div>
-      ${okMat && !pickMatriz ? `<div class="sel-matriz"><div><div class="cap">${MESES[J.matriz.mes - 1]} ${J.matriz.anio}</div><b>${esc(J.matriz.nombre)}</b></div>
-        <button class="btn sm ghost" id="cambiar" style="margin-left:auto">Cambiar</button></div>` : selectorMatriz()}</div>
+    ${bloquesPrep(J, '', biblio, qBib, cambiando)}
     <div class="gen"><button class="btn p" id="gen" ${falta.length ? 'disabled' : ''}>Generar matriz</button>
       <span class="sm muted">${falta.length ? 'Falta: ' + falta.join(', ') + '.' : 'Todo listo.'}</span></div>`, 'inicio');
   conectar('z-cap', f => subir('capturas', f)); conectar('z-zip', f => subir('pdf', f));
@@ -553,13 +564,14 @@ async function decidir(x, estado, nom, fila) {
   } catch (e) { toast(e.message, true); }
 }
 addEventListener('keydown', e => {
-  if (!/generar/.test(location.hash) || !$('si') || ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) return;
+  if (!/generar|campana/.test(location.hash) || !$('si') || ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) return;
   if (e.key === 'Enter' && !$('si').disabled) { e.preventDefault(); $('si').click(); }
   if (e.key === 'ArrowRight') { qi = Math.min(cola.length - 1, qi + 1); pantallaVerificar(); }
 });
 
 // -------- listo y descarga
 function pantallaListo() {
+  if (GRUPO) return seguirCampana();
   const t = caps.filter(c => !c.duplicada_de);
   const ok = t.filter(c => c.estado === 'confirmada').length, sin = t.filter(c => c.estado === 'sin_cruce').length;
   const auto = t.filter(c => c.estado === 'confirmada' && c.decision?.auto).length;
@@ -582,6 +594,175 @@ function pantallaListo() {
   };
   const vp = $('vpend'); if (vp) vp.onclick = () => { cola = caps.filter(c => !c.duplicada_de && c.estado === 'pendiente').map(c => c.id); qi = 0; soloUna = false; pantallaVerificar(); };
   document.querySelectorAll('[data-r]').forEach(d => d.onclick = () => { cola = [+d.dataset.r]; qi = 0; soloUna = true; pantallaVerificar(); });
+}
+
+// ------------------------------------------------------------- campaña (Jumbo y Metro juntas)
+// Una campaña junta dos generaciones de siempre (una por cadena) en un solo flujo: se cargan las dos, se generan a la vez, se verifica lo
+// dudoso de cada una y al final salen un Excel por cadena y la primera PPT con las dos juntas, para el Equipo Creativo.
+const CAD = ['jumbo', 'metro'];
+let CP = { jumbo: null, metro: null, bib: { jumbo: [], metro: [] }, q: { jumbo: '', metro: '' }, cambiando: { jumbo: false, metro: false } };
+const hechaCad = c => !!CP[c] && ['revision', 'exportada'].includes(CP[c].estado);
+const llenaCad = c => !!CP[c] && (CP[c].capturas.length > 0 || CP[c].paginas_pdf > 0 || !!CP[c].matriz);
+const completaCad = c => !!CP[c] && CP[c].capturas.some(x => !x.duplicada_de) && CP[c].paginas_pdf > 0 && !!CP[c].matriz;
+async function cargarCampana() {
+  for (const c of CAD) CP[c] = GRUPO[c + '_id'] ? await api('/trabajos/' + GRUPO[c + '_id']) : null;
+}
+async function vistaCampana(gid) {
+  clearInterval(timer);
+  GRUPO = await api('/campanas/' + gid);
+  CP.cambiando = { jumbo: false, metro: false };
+  await cargarCampana();
+  if (CAD.some(c => CP[c] && CP[c].estado === 'cruzando')) return progresoCampana();
+  const sinGenerar = CAD.filter(c => CP[c] && CP[c].estado === 'borrador' && llenaCad(c));
+  if (sinGenerar.length || !CAD.some(hechaCad)) {
+    for (const c of CAD) if (CP[c] && CP[c].estado === 'borrador') CP.bib[c] = await api('/biblioteca?cadena=' + c);
+    return prepararCampana();
+  }
+  return seguirCampana();
+}
+async function refrescarCadena(c) { CP[c] = await api('/trabajos/' + GRUPO[c + '_id']); }
+
+function columnaCad(c) {
+  const t = CP[c], logo = `/assets/tc/logo-${c}.png`;
+  const cab = `<div class="cad-cab"><img class="logo-cadena" src="${logo}" alt="${NOMC[c]} Cencosud"><h2>${NOMC[c]}</h2></div>`;
+  if (!t) return `<section class="cad-col">${cab}<p class="sm muted">Esta cadena ya no está disponible en esta campaña.</p></section>`;
+  if (hechaCad(c)) {
+    const n = t.capturas.filter(x => !x.duplicada_de).length;
+    return `<section class="cad-col">${cab}<div class="bloque"><div class="top"><span class="tag ok listo">${I.check}Ya generada</span></div><p class="sm muted" style="margin-top:8px">${n} captura${n === 1 ? '' : 's'} leída${n === 1 ? '' : 's'}. Sigue más abajo, en el cierre de la campaña.</p></div></section>`;
+  }
+  const ok = completaCad(c), vacia = !llenaCad(c);
+  return `<section class="cad-col" data-cad="${c}">${cab}
+    <p class="xs muted" style="margin:-4px 0 12px">${vacia ? 'Esta cadena puede quedar vacía si esta semana no aplica.' : ok ? 'Lista para generar.' : 'Faltan pasos de esta cadena.'}</p>
+    ${bloquesPrep(t, c + '-', CP.bib[c], CP.q[c], CP.cambiando[c])}</section>`;
+}
+function prepararCampana() {
+  const llenas = CAD.filter(llenaCad).filter(c => !hechaCad(c));
+  const parciales = llenas.filter(c => !completaCad(c));
+  const listas = llenas.filter(completaCad);
+  const falta = c => [!CP[c].capturas.some(x => !x.duplicada_de) && 'las capturas', !(CP[c].paginas_pdf > 0) && 'el .zip', !CP[c].matriz && 'la matriz'].filter(Boolean);
+  const nada = !listas.length && !parciales.length;
+  const msg = parciales.length ? parciales.map(c => `${NOMC[c]}: falta ${falta(c).join(', ')}`).join(' · ') + '.' : nada ? 'Carga al menos una cadena.' : 'Todo listo.';
+  shell(`${tit('Equipo de Cuentas · campaña', 'Sube <b>Jumbo y Metro</b>', 'subir')}
+    <p class="muted" style="margin:10px 0 24px">Capturas, .zip y matriz de cada cadena, en la misma pantalla. Después la plataforma te da un Excel por cadena y la PPT con las dos juntas.</p>
+    <div class="dos-cadenas">${CAD.map(columnaCad).join('')}</div>
+    <div class="gen"><button class="btn p" id="genCampana" ${parciales.length || nada ? 'disabled' : ''}>Generar ${listas.length > 1 ? 'Jumbo y Metro' : listas.length ? NOMC[listas[0]] : 'campaña'}</button>
+      <span class="sm muted">${esc(msg)}</span></div>`, 'inicio');
+  for (const c of CAD) {
+    if (hechaCad(c)) continue;
+    const alRefrescar = async () => { await refrescarCadena(c); prepararCampana(); };
+    conectar(c + '-z-cap', async f => { if (await subirA(CP[c].id, 'capturas', f)) alRefrescar(); });
+    conectar(c + '-z-zip', async f => { if (await subirA(CP[c].id, 'pdf', f)) alRefrescar(); });
+    document.querySelectorAll(`[data-m][data-c="${c}"]`).forEach(d => d.onclick = async () => {
+      try { await api(`/trabajos/${CP[c].id}/matriz`, { method: 'PUT', body: { matriz_id: +d.dataset.m } }); CP.cambiando[c] = false; alRefrescar(); }
+      catch (x) { toast(x.message, true); }
+    });
+    const q = $(c + '-qb');
+    if (q) q.oninput = () => { CP.q[c] = q.value; const pos = q.selectionStart; prepararCampana(); const n = $(c + '-qb'); n.focus(); n.setSelectionRange(pos, pos); };
+    const cb = $(c + '-cambiar'); if (cb) cb.onclick = () => { CP.cambiando[c] = true; prepararCampana(); };
+  }
+  $('genCampana').onclick = async e => {
+    e.target.disabled = true;
+    try { for (const c of listas) await api(`/trabajos/${CP[c].id}/generar`, { method: 'POST' }); await cargarCampana(); progresoCampana(); }
+    catch (x) { toast(x.message, true); e.target.disabled = false; }
+  };
+}
+
+function progresoCampana() {
+  const activas = () => CAD.filter(c => CP[c] && CP[c].estado === 'cruzando');
+  const fila = c => `<div style="margin-bottom:22px"><div class="cad-cab" style="margin-bottom:10px"><img class="logo-cadena" src="/assets/tc/logo-${c}.png" alt=""><h2>${NOMC[c]}</h2></div>
+    <div class="barra" style="margin:0 0 10px;height:10px"><i id="pb-${c}" style="width:${(CP[c].progreso || 0) * 100}%"></i></div>
+    <p class="sm muted" id="pm-${c}"><span class="spin"></span>&nbsp; ${esc(CP[c].mensaje || 'Iniciando…')}</p></div>`;
+  shell(`${tit('Equipo de Cuentas · campaña', 'Leyendo tus <b>dinámicas</b>', 'reloj')}
+    <div class="rise" style="max-width:640px;margin:34px 0">${activas().map(fila).join('')}
+      <p class="xs muted" style="margin-top:6px">Todo se lee dentro de este equipo. Puedes dejar esta pantalla abierta.</p></div>`, 'inicio');
+  clearInterval(timer);
+  timer = setInterval(async () => {
+    try {
+      for (const c of activas()) {
+        const e = await api(`/trabajos/${CP[c].id}/estado`);
+        if ($('pb-' + c)) $('pb-' + c).style.width = (e.progreso * 100) + '%';
+        if ($('pm-' + c)) $('pm-' + c).innerHTML = `<span class="spin"></span>&nbsp; ${esc(e.mensaje)}`;
+        if (e.estado !== 'cruzando') { await refrescarCadena(c); if (e.estado === 'error') toast(`${NOMC[c]}: ${e.mensaje}`, true); }
+      }
+      if (!activas().length) { clearInterval(timer); vistaCampana(GRUPO.id); }
+    } catch { clearInterval(timer); }
+  }, 1200);
+}
+
+// Verifica, una cadena tras otra, lo que la plataforma no pudo confirmar sola; cuando no queda nada, el cierre de la campaña.
+async function seguirCampana() {
+  clearInterval(timer);
+  for (const c of CAD) {
+    if (!hechaCad(c)) continue;
+    J = CP[c]; caps = await api(`/trabajos/${J.id}/capturas`);
+    cola = caps.filter(x => !x.duplicada_de && x.estado === 'pendiente').map(x => x.id); qi = 0; soloUna = false;
+    if (cola.length) return pantallaVerificar();
+  }
+  return listoCampana();
+}
+
+async function listoCampana() {
+  clearInterval(timer);
+  GRUPO = await api('/campanas/' + GRUPO.id);
+  await cargarCampana();
+  const datos = {};
+  for (const c of CAD) {
+    if (!hechaCad(c)) { datos[c] = null; continue; }
+    const cs = (await api(`/trabajos/${CP[c].id}/capturas`)).filter(x => !x.duplicada_de);
+    const ok = cs.filter(x => x.estado === 'confirmada').length;
+    datos[c] = { cs, ok, sin: cs.filter(x => x.estado === 'sin_cruce').length, pend: cs.filter(x => x.estado === 'pendiente').length, auto: cs.filter(x => x.estado === 'confirmada' && x.decision?.auto).length };
+  }
+  const hay = CAD.filter(c => datos[c]);
+  const total = hay.reduce((t, c) => t + datos[c].ok, 0);
+  const ppt = GRUPO.ppt || [], exacto = ppt.find(p => p.exacto);
+  const tarjeta = c => {
+    const d = datos[c];
+    if (!d) return `<section class="cad-res vacia"><div class="cad-cab"><img class="logo-cadena" src="/assets/tc/logo-${c}.png" alt=""><h2>${NOMC[c]}</h2></div>
+      <p class="sm muted">No se cargó esta vez.</p><button class="btn sm" type="button" data-cargar="${c}">Cargar ${NOMC[c]}</button></section>`;
+    return `<section class="cad-res"><div class="cad-cab"><img class="logo-cadena" src="/assets/tc/logo-${c}.png" alt=""><h2>${NOMC[c]}</h2></div>
+      <div class="num-g">${d.ok} dinámica${d.ok === 1 ? '' : 's'}</div>
+      <p class="sm muted">${d.auto} las reconoció la plataforma sola${d.ok - d.auto ? ` · ${d.ok - d.auto} las verificaste tú` : ''}${d.sin ? ` · <b>${d.sin}</b> sin cruce` : ''}${d.pend ? ` · <b>${d.pend}</b> sin revisar` : ''}.</p>
+      ${d.pend ? `<div class="aviso">Quedan ${d.pend} sin verificar: irán a la hoja «Sin cruce» del Excel.<br><button class="btn sm" data-pend="${c}" style="margin-top:8px">Verificarlas ahora</button></div>` : ''}
+      <div class="botones" style="margin-top:10px"><button class="btn p" data-excel-c="${c}" ${d.ok ? '' : 'disabled'}>Descargar Excel de ${NOMC[c]}</button></div>
+      <details style="margin-top:14px"><summary class="sm" style="cursor:pointer"><b>Revisar una dinámica</b></summary>
+        <div class="thumbs" style="margin-top:12px">${d.cs.map(x => `<span data-rev="${c}:${x.id}" style="cursor:pointer;position:relative"><img data-api-src="/api/trabajos/${CP[c].id}/capturas/${x.id}/imagen" title="${esc(x.nombre)}" style="${x.estado !== 'confirmada' ? 'outline:2px solid var(--red)' : ''}"></span>`).join('')}</div></details></section>`;
+  };
+  shell(`${tit('Equipo de Cuentas · campaña', 'Tu campaña está <b>lista</b>', 'check')}
+    <div class="dos-cadenas rise" style="margin-top:22px">${CAD.map(tarjeta).join('')}</div>
+    <div class="listo-g rise" style="margin-top:22px;max-width:none">
+      <div class="kick">Primera PPT · para el Equipo Creativo</div>
+      <p class="sm muted" style="margin:6px 0 14px">${total ? `La PPT junta las ${total} dinámicas de ${hay.map(c => NOMC[c]).join(' y ')}, con la portada, los legales y los bocetos de historia y post. El Equipo Creativo le pone el look de fondo.` : 'Cuando haya dinámicas confirmadas podrás armar la PPT.'}</p>
+      <div class="botones">${exacto ? `<a class="btn p" href="#/ppt/${exacto.id}">Abrir la PPT armada</a><button class="btn" id="armarPptC" ${total ? '' : 'disabled'}>Armar otra</button>`
+        : `<button class="btn p" id="armarPptC" ${total ? '' : 'disabled'}>Armar la PPT de ${hay.length === 2 ? 'Jumbo y Metro' : hay.length ? NOMC[hay[0]] : 'la campaña'}</button>`}
+        <a class="btn" href="#/">Nueva campaña</a></div>
+      <p class="xs muted" id="dmsgC" style="margin-top:12px"></p></div>`, 'inicio');
+  document.querySelectorAll('[data-excel-c]').forEach(b => b.onclick = async () => {
+    const c = b.dataset.excelC, txt = b.textContent; b.disabled = true; $('dmsgC').innerHTML = '<span class="spin"></span> Armando el Excel de ' + NOMC[c] + '…';
+    try { const r = await api(`/trabajos/${CP[c].id}/exportar`, { method: 'POST' }); $('dmsgC').textContent = 'Descargando ' + r.archivo;
+      await descargar('/api/descargas/' + encodeURIComponent(r.archivo)); b.textContent = 'Descargar de nuevo'; }
+    catch (x) { $('dmsgC').textContent = ''; toast(x.message, true); b.textContent = txt; }
+    b.disabled = false;
+  });
+  document.querySelectorAll('[data-pend]').forEach(b => b.onclick = async () => {
+    const c = b.dataset.pend; J = CP[c]; caps = await api(`/trabajos/${J.id}/capturas`);
+    cola = caps.filter(x => !x.duplicada_de && x.estado === 'pendiente').map(x => x.id); qi = 0; soloUna = false; pantallaVerificar();
+  });
+  document.querySelectorAll('[data-rev]').forEach(d => d.onclick = async () => {
+    const [c, id] = d.dataset.rev.split(':'); J = CP[c]; caps = await api(`/trabajos/${J.id}/capturas`);
+    cola = [+id]; qi = 0; soloUna = true; pantallaVerificar();
+  });
+  document.querySelectorAll('[data-cargar]').forEach(b => b.onclick = async () => {
+    const c = b.dataset.cargar; CP.bib[c] = await api('/biblioteca?cadena=' + c); prepararCampana();
+  });
+  const armar = $('armarPptC');
+  if (armar) armar.onclick = async () => {
+    armar.disabled = true; armar.textContent = 'Armando la PPT…';
+    try {
+      const ids = hay.map(c => CP[c].id);
+      const r = await api('/plan/tarjeta', { method: 'POST', body: { campana_id: ids[0], otra_id: ids[1] || null } });
+      go('#/ppt/' + r.id);
+    } catch (x) { toast(x.message, true); armar.disabled = false; armar.textContent = 'Armar la PPT'; }
+  };
 }
 
 // ------------------------------------------------------------- matrices
@@ -846,7 +1027,7 @@ const ACC = { respaldo_manual: 'Hizo un respaldo', respaldo_descargado: 'Descarg
   generar_excel: 'Armó el Excel', descargar: 'Descargó', biblioteca_subir: 'Subió una matriz a la biblioteca', biblioteca_editar: 'Editó una matriz', biblioteca_reemplazar: 'Reemplazó una matriz',
   biblioteca_quitar: 'Quitó una matriz', crear_usuario: 'Creó un usuario', invitacion_creada: 'Creó un enlace para crear una contraseña', invitacion_aceptada: 'Creó su contraseña con un enlace', restablecer_clave: 'Restableció una contraseña', activar_usuario: 'Activó un usuario', desactivar_usuario: 'Desactivó un usuario',
   configuracion: 'Cambió la configuración', retencion_manual: 'Borró archivos antiguos', retencion_automatica: 'Borrado automático de archivos', exportar_actividad: 'Exportó la actividad',
-  plan_subir: 'Subió un plan de medios', plan_tipo_hoja: 'Cambió el tipo de una hoja del plan', plan_generar: 'Generó los copys del plan', plan_editar: 'Editó un copy del plan', plan_regenerar: 'Pidió otra propuesta de un copy', plan_restaurar: 'Volvió a una versión anterior de un copy', plan_excel: 'Armó el Excel del plan', plan_opciones_copy: 'Definió cuántas opciones de copy por categoría', plan_opcion: 'Eligió una opción de copy', plan_ajustar: 'Ajustó un texto con IA', plan_diagramacion: 'Cambió la diagramación de un boceto', plan_aprobar: 'Dio el check a un plan', plan_tarjeta_crear: 'Armó una PPT de ofertas de Tarjeta', plan_aprobar_quitado: 'Quitó el check de un plan', plan_referencia: 'Adjuntó material de referencia a un plan', plan_referencia_quitada: 'Quitó material de referencia de un plan',
+  plan_subir: 'Subió un plan de medios', plan_tipo_hoja: 'Cambió el tipo de una hoja del plan', plan_generar: 'Generó los copys del plan', plan_editar: 'Editó un copy del plan', plan_regenerar: 'Pidió otra propuesta de un copy', plan_restaurar: 'Volvió a una versión anterior de un copy', plan_excel: 'Armó el Excel del plan', plan_opciones_copy: 'Definió cuántas opciones de copy por categoría', plan_opcion: 'Eligió una opción de copy', plan_ajustar: 'Ajustó un texto con IA', plan_diagramacion: 'Cambió la diagramación de un boceto', plan_aprobar: 'Dio el check a un plan', plan_tarjeta_crear: 'Armó una PPT de ofertas de Tarjeta', iniciar_campana: 'Inició una campaña de Jumbo y Metro', creativo_look: 'Subió el look de una PPT', creativo_look_quitado: 'Quitó el look de una PPT', plan_aprobar_quitado: 'Quitó el check de un plan', plan_referencia: 'Adjuntó material de referencia a un plan', plan_referencia_quitada: 'Quitó material de referencia de un plan',
   plan_backup_manual: 'Pasó Excel del plan al backup', plan_backup_automatico: 'Pasó Excel del plan al backup (automático)' };
 const GRUPOS = [['', 'Todas'], ['login', 'Ingresos'], ['subir', 'Subidas'], ['generar', 'Generaciones'], ['descargar', 'Descargas'], ['biblioteca', 'Biblioteca'], ['verificar', 'Verificaciones'], ['configuracion', 'Configuración']];
 async function vistaActividad() {
@@ -908,7 +1089,10 @@ async function route() {
     if (h.startsWith('#/reportes')) { if (!tengo('reportes')) return go('#/'); enTarjeta(); return vistaReportes(); }
     if (h.startsWith('#/historial')) { if (!tengo('historial')) return go('#/'); enTarjeta(); return vistaHistorial(); }
     const m = h.match(/^#\/generar\/(\d+)/);
-    if (m) { if (!tengo('generar')) return go('#/'); enTarjeta(); cambiando = false; qBib = ''; elegida = {}; return vistaGenerar(+m[1]); }
+    if (m) { if (!tengo('generar')) return go('#/'); enTarjeta(); GRUPO = null; cambiando = false; qBib = ''; elegida = {}; return vistaGenerar(+m[1]); }
+    const camp = h.match(/^#\/campana\/(\d+)/);
+    if (camp) { if (!tengo('generar')) return go('#/'); enTarjeta(); elegida = {}; return vistaCampana(+camp[1]); }
+    if (h.startsWith('#/creativo')) { if (!tengo('creativo')) return go('#/'); enTarjeta(); return (await import('./creativo.js' + V)).montar(ctxModulo(), h); }
     if (h.startsWith('#/ppt')) { if (!tengo('generar')) return go('#/'); enTarjeta(); return (await import('./plan.js' + V)).montar(ctxModulo(), h); }
     if (h.startsWith('#/plan')) {
       if (!(yo.clientes || []).some(c => c.slug === 'jumbo' && c.modulos.some(x => x.id === 'plan_medios'))) return go('#/');

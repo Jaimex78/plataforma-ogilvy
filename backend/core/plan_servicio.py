@@ -15,7 +15,7 @@ from pathlib import Path
 
 from .. import config
 from ..db.conexion import db
-from . import (plan_aprendizaje as AP, plan_branding as B, plan_excel as X, plan_export as XE, plan_ia as IA, plan_ppt as PPT, plan_ppt_tarjeta as PPTT,
+from . import (plan_aprendizaje as AP, plan_branding as B, plan_excel as X, plan_export as XE, plan_ia as IA, plan_ppt as PPT, plan_look as LK, plan_ppt_tarjeta as PPTT,
                plan_referencias as RF, plan_tarjeta as PT, plan_wire as W, plan_wire_tarjeta as WT, plan_word as WD)
 
 ESQUEMA = """
@@ -199,6 +199,7 @@ def listar(cliente: str = "jumbo") -> list[dict]:
             n = c.execute("SELECT COUNT(*) FROM plan_pieza WHERE plan_id=?", (p["id"],)).fetchone()[0]
             out.append({"id": p["id"], "nombre": p["nombre"], "autor": p["autor"], "creado_en": p["creado_en"], "estado": p["estado"],
                         "piezas": n, "exportado_en": p["exportado_en"], "biblia": _meta(p).get("biblia", "electro"),
+                        "generaciones": [g["id"] for g in _meta(p).get("generaciones", [])],
                         "aprobado": bool((_aprobacion(c, p) or {}).get("vigente"))})
     return out
 
@@ -882,8 +883,9 @@ def quitar_aprobacion(pid: int):
         c.execute("UPDATE plan SET meta=? WHERE id=?", (json.dumps(m, ensure_ascii=False, default=str), pid))
 
 
-def ppt(pid: int, formatos: list[str] | None = None) -> tuple[bytes, str]:
-    """La PPT del plan, armada ahora con lo último de cada pieza. Solo existe después del check."""
+def ppt(pid: int, formatos: list[str] | None = None, con_look: bool = False) -> tuple[bytes, str]:
+    """La PPT del plan, armada ahora con lo último de cada pieza. Solo existe después del check.
+    Con `con_look`, el fondo de las láminas es el que subió el Equipo Creativo (solo planes de Tarjeta)."""
     with db() as c:
         p = _plan_row(c, pid)
         a = _aprobacion(c, p)
@@ -896,14 +898,118 @@ def ppt(pid: int, formatos: list[str] | None = None) -> tuple[bytes, str]:
     m = _meta(p)
     opc = {**OPCIONES_DEFECTO, **m.get("opciones", {})}
     if m.get("biblia") == "tarjeta":
+        look = _leer_look(pid) if con_look else None
+        if con_look and not look:
+            raise ErrorPlan("Primero sube el look: la PPT con look lleva de fondo el diseño del Equipo Creativo.", 409)
         datos = PPTT.construir({"nombre": p["nombre"], "campana": opc["campana"], "aprobado": a, "referencias": _referencias_para_ppt(pid, m),
                                 "capturas": str(config.UPLOADS / "plan-tarjeta" / str(pid)), "generaciones": m.get("generaciones", []),
-                                "formatos": formatos or ["historia", "post"]},
+                                "formatos": formatos or ["historia", "post"], "look": look},
                                _piezas_de_salida(filas, defectos))
-        return datos, PPTT.nombre_descarga(p["nombre"])
+        return datos, PPTT.nombre_descarga(p["nombre"], bool(look))
+    if con_look:
+        raise ErrorPlan("El look solo aplica a la PPT de ofertas de Tarjeta.", 404)
     datos = PPT.construir({"nombre": p["nombre"], "biblia": m.get("biblia", "electro"), "campana": opc["campana"], "duracion_spot": opc["duracion_spot"],
                            "duracion_cuna": opc["duracion_cuna"], "aprobado": a, "referencias": _referencias_para_ppt(pid, m)}, _piezas_de_salida(filas, defectos))
     return datos, PPT.nombre_descarga(p["nombre"], m.get("biblia", "electro"))
+
+
+# ---------------------------------------------------------------------------- Equipo Creativo: el look de la PPT de Tarjeta
+def _carpeta_look(pid: int) -> Path:
+    return config.UPLOADS / "plan-tarjeta" / str(pid)
+
+
+def _leer_look(pid: int) -> dict | None:
+    f = {k: _carpeta_look(pid) / f"look-{k}.jpg" for k in ("portada", "interior")}
+    return {k: v.read_bytes() for k, v in f.items()} if all(v.exists() for v in f.values()) else None
+
+
+def _plan_tarjeta(c, pid: int):
+    p = _plan_row(c, pid)
+    if p["cliente"] != "tarjeta":
+        raise ErrorPlan("No encuentro esa PPT.", 404)
+    return p
+
+
+def _creativo_json(c, p) -> dict:
+    m = _meta(p)
+    a = _aprobacion(c, p)
+    look = m.get("look")
+    n = c.execute("SELECT COUNT(*) FROM plan_pieza WHERE plan_id=? AND tipo='tarjeta'", (p["id"],)).fetchone()[0]
+    return {"id": p["id"], "nombre": p["nombre"], "autor": p["autor"], "creado_en": p["creado_en"], "dinamicas": n,
+            "generaciones": [{"cadena": g["cadena"], "dinamicas": g["dinamicas"]} for g in m.get("generaciones", [])],
+            "aprobado": a, "look": {"nombres": look["nombres"], "por": look["por"], "ts": look["ts"]} if look and _leer_look(p["id"]) else None}
+
+
+def creativo_lista() -> list[dict]:
+    """Las PPT que Cuentas ya aprobó (con el check): las que Creativo puede vestir con su look."""
+    with db() as c:
+        ps = c.execute("SELECT p.*, u.nombre AS autor FROM plan p LEFT JOIN usuario u ON u.id=p.creado_por WHERE p.cliente='tarjeta' ORDER BY p.creado_en DESC LIMIT 100").fetchall()
+        return [j for j in (_creativo_json(c, p) for p in ps) if j["aprobado"]]
+
+
+def creativo_detalle(pid: int) -> dict:
+    with db() as c:
+        return _creativo_json(c, _plan_tarjeta(c, pid))
+
+
+def guardar_look(pid: int, archivos: list[tuple[str, bytes]], nombre: str) -> dict:
+    with db() as c:
+        _plan_tarjeta(c, pid)
+    try:
+        imagenes = LK.procesar(archivos)
+    except LK.ErrorLook as e:
+        raise ErrorPlan(str(e), 422)
+    carpeta = _carpeta_look(pid)
+    carpeta.mkdir(parents=True, exist_ok=True)
+    for k, b in imagenes.items():
+        (carpeta / f"look-{k}.jpg").write_bytes(b)
+    with db() as c:
+        p = _plan_tarjeta(c, pid)
+        m = _meta(p)
+        m["look"] = {"nombres": [Path(n or "look").name[:120] for n, _ in archivos], "por": nombre, "ts": time.time()}
+        c.execute("UPDATE plan SET meta=? WHERE id=?", (json.dumps(m, ensure_ascii=False, default=str), pid))
+        return _creativo_json(c, _plan_tarjeta(c, pid))
+
+
+def quitar_look(pid: int) -> dict:
+    with db() as c:
+        p = _plan_tarjeta(c, pid)
+        m = _meta(p)
+        m.pop("look", None)
+        c.execute("UPDATE plan SET meta=? WHERE id=?", (json.dumps(m, ensure_ascii=False, default=str), pid))
+    for k in ("portada", "interior"):
+        (_carpeta_look(pid) / f"look-{k}.jpg").unlink(missing_ok=True)
+    return creativo_detalle(pid)
+
+
+def look_miniatura(pid: int, cual: str) -> bytes:
+    """El fondo de la portada o del interior, en chico, para que Creativo vea qué quedó puesto."""
+    if cual not in ("portada", "interior"):
+        raise ErrorPlan("Ese fondo no existe.", 404)
+    with db() as c:
+        _plan_tarjeta(c, pid)
+    f = _carpeta_look(pid) / f"look-{cual}.jpg"
+    if not f.exists():
+        raise ErrorPlan("Todavía no hay look.", 404)
+    from PIL import Image
+    with Image.open(f) as im:
+        im.thumbnail((720, 405))
+        b = io.BytesIO()
+        im.save(b, "JPEG", quality=82)
+        return b.getvalue()
+
+
+def planes_de_generaciones(ids: list[int]) -> list[dict]:
+    """Las PPT de Tarjeta armadas con alguna de estas generaciones (para encontrar la de una campaña)."""
+    quiero = {i for i in ids if i}
+    with db() as c:
+        out = []
+        for p in c.execute("SELECT * FROM plan WHERE cliente='tarjeta' ORDER BY creado_en DESC LIMIT 200"):
+            gens = {g["id"] for g in _meta(p).get("generaciones", [])}
+            if gens & quiero:
+                out.append({"id": p["id"], "nombre": p["nombre"], "creado_en": p["creado_en"], "aprobado": bool((_aprobacion(c, p) or {}).get("vigente")),
+                            "exacto": gens == quiero})
+        return out
 
 
 def _excel_desactualizado(c, p) -> bool:

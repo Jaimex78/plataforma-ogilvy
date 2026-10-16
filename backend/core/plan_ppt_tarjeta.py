@@ -58,6 +58,11 @@ def _txt(s, x, y, w, h, texto, pt=14, negrita=False, color=NEGRO, alinea=PP_ALIG
 
 def _lamina(prs, fondo: str, anio: int | None = None):
     s = prs.slides.add_slide(prs.slide_layouts[6])
+    look = getattr(prs, "_look", None)
+    if look:
+        # el look del Equipo Creativo reemplaza el fondo del equipo, con su propio año y logo: todo lo demás queda adelante
+        s.shapes.add_picture(io.BytesIO(look["portada" if fondo == "fondo-portada.png" else "interior"]), 0, 0, Inches(ANCHO), Inches(ALTO))
+        return s
     s.shapes.add_picture(str(FONDOS / fondo), 0, 0, Inches(ANCHO), Inches(ALTO))
     # el año va como texto (el fondo ya no lo trae pintado), con la misma letra espaciada de la PPT del equipo
     if anio:
@@ -65,6 +70,17 @@ def _lamina(prs, fondo: str, anio: int | None = None):
         for r in caja.text_frame.paragraphs[0].runs:
             r._r.get_or_add_rPr().set("spc", "200")
     return s
+
+
+def _tinta(prs, cual: str):
+    """El color del texto que va directo sobre el fondo: negro sobre un look claro y blanco sobre uno oscuro. Sin look, negro (los fondos del equipo son claros)."""
+    return getattr(prs, "_tintas", {}).get(cual, NEGRO)
+
+
+def _tinta_de(jpeg: bytes):
+    with Image.open(io.BytesIO(jpeg)) as im:
+        px = list(im.convert("L").resize((64, 36)).getdata())
+    return NEGRO if sum(px) / len(px) >= 128 else BLANCO
 
 
 def _png_a(png: bytes, escala: float) -> bytes:
@@ -98,10 +114,10 @@ def _portada(prs, anio, linea1, linea2, campana):
     m = re.match(r"^(OFERTAS(?: FDS)?)\s+(.+)$", linea1)
     lineas = [(m.group(1), {"pt": 40, "negrita": True, "color": NARANJA}), (m.group(2), {"pt": 40, "negrita": True, "color": NARANJA})] if m else [(linea1, {"pt": 40, "negrita": True, "color": NARANJA})]
     if linea2:
-        lineas.append((linea2, {"pt": 20, "negrita": True, "color": NEGRO}))
+        lineas.append((linea2, {"pt": 20, "negrita": True, "color": _tinta(prs, "portada")}))
     _txt(s, 0.44, 2.35, 6.2, 2.8, lineas, alinea=PP_ALIGN.CENTER, ancla=MSO_ANCHOR.MIDDLE)
     if campana:
-        _txt(s, 0.44, 5.3, 6.2, 0.5, campana, pt=14, color=GRIS, alinea=PP_ALIGN.CENTER)
+        _txt(s, 0.44, 5.3, 6.2, 0.5, campana, pt=14, color=GRIS if not getattr(prs, "_look", None) else _tinta(prs, "portada"), alinea=PP_ALIGN.CENTER)
     return s
 
 
@@ -109,7 +125,7 @@ def _legal(prs, anio, cadena, texto):
     s = _lamina(prs, "fondo-interno.jpg", anio)
     _txt(s, 0.5, 0.6, 8, 0.7, f"LEGAL {cadena.capitalize()}", pt=24, negrita=True, color=COLOR_CADENA[cadena])
     pt = _tamano([texto], 12.2, 4.6, 14, 8, 1.3)
-    _txt(s, 0.55, 1.6, 12.2, 4.8, texto, pt=pt, color=NEGRO, interlineado=1.25)
+    _txt(s, 0.55, 1.6, 12.2, 4.8, texto, pt=pt, color=_tinta(prs, "interior"), interlineado=1.25)
 
 
 def _divisor(prs, anio, cadena, n, logo):
@@ -117,7 +133,7 @@ def _divisor(prs, anio, cadena, n, logo):
     if logo:
         s.shapes.add_picture(str(logo), Inches(5.67), Inches(1.5), Inches(2.0), Inches(2.0))
     _txt(s, 0.5, 3.75, ANCHO - 1.0, 0.9, f"OFERTAS {cadena.upper()}", pt=34, negrita=True, color=COLOR_CADENA[cadena], alinea=PP_ALIGN.CENTER)
-    _txt(s, 0.5, 4.7, ANCHO - 1.0, 0.5, f"{n} dinámica{'s' if n != 1 else ''}", pt=16, color=GRIS, alinea=PP_ALIGN.CENTER)
+    _txt(s, 0.5, 4.7, ANCHO - 1.0, 0.5, f"{n} dinámica{'s' if n != 1 else ''}", pt=16, color=GRIS if not getattr(prs, "_look", None) else _tinta(prs, "interior"), alinea=PP_ALIGN.CENTER)
 
 
 def _fila_imagenes(prs, anio, titulo, subtitulo, color, elementos, formato):
@@ -186,6 +202,8 @@ def construir(plan: dict, piezas: list[dict]) -> bytes:
     capturas = Path(plan.get("capturas") or "")
     prs = Presentation()
     prs.slide_width, prs.slide_height = Inches(ANCHO), Inches(ALTO)
+    prs._look = plan.get("look")             # {'portada': jpeg, 'interior': jpeg} si Creativo ya subió el look
+    prs._tintas = {k: _tinta_de(v) for k, v in prs._look.items()} if prs._look else {}
     dinamicas = [p for p in piezas if p["tipo"] == "tarjeta"]
     filas = [p["dinamicas"][0][0] for p in dinamicas]
     comun = PT.vigencia_comun(filas)
@@ -240,9 +258,9 @@ def construir(plan: dict, piezas: list[dict]) -> bytes:
     return buf.getvalue()
 
 
-def nombre_descarga(nombre: str) -> str:
+def nombre_descarga(nombre: str, con_look: bool = False) -> str:
     base = re.sub(r"^\s*tarjeta\s*[·\-]\s*", "", nombre, flags=re.I)      # el plan se llama «Tarjeta · Jumbo y Metro · ...»
     base = re.sub(r"\s*[·|]\s*", " - ", base)
     base = re.sub(r"[^\w\- ]+", "", base, flags=re.U)
     base = re.sub(r"\s+", " ", base).strip() or "ofertas"
-    return f"CENCOSUD - TARJETA - {base[:70]}.pptx"
+    return f"CENCOSUD - TARJETA - {base[:70]}{' - CON LOOK' if con_look else ''}.pptx"

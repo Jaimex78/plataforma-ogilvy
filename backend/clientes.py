@@ -11,11 +11,12 @@ from .db.conexion import db
 
 # Catálogo de módulos que existen en la plataforma. Un cliente sin módulos aparece como "En proceso".
 MODULOS = {
-    "generar":         {"nombre": "Generar matrices",   "grupo": "Generar",     "icono": "mas",       "vista": "#/",            "listo": True},
+    "generar":         {"nombre": "Generar matrices",   "grupo": "Equipo de Cuentas", "icono": "mas", "vista": "#/",            "listo": True},
     "reportes":        {"nombre": "Reportes",           "grupo": "Seguimiento", "icono": "reportes",  "vista": "#/reportes",    "listo": True},
     "historial":       {"nombre": "Historial",          "grupo": "Seguimiento", "icono": "historial", "vista": "#/historial",   "listo": True},
     "biblioteca":      {"nombre": "Matrices aprobadas", "grupo": "Biblioteca",  "icono": "matrices",  "vista": "#/matrices",    "listo": True},
     "plan_medios":     {"nombre": "Plan de medios",     "grupo": "Generar",     "icono": "plan",      "vista": "#/plan",        "listo": True},
+    "creativo":        {"nombre": "PPT con el look",    "grupo": "Equipo Creativo", "icono": "plan",  "vista": "#/creativo",    "listo": True},
 }
 
 # Quien se creó con un rol de las versiones anteriores conserva lo que veía.
@@ -24,7 +25,7 @@ LEGADO = {"tarjeta": {"tarjeta": ["generar", "reportes", "historial"]},
 
 CLIENTES_INICIALES = [
     {"slug": "tarjeta", "nombre": "Tarjeta Cencosud", "logo": "/assets/tc/logo-tarjeta-cencosud.png",
-     "primario": "#EF7D00", "secundario": "#491F7B", "modulos": ["generar", "reportes", "historial", "biblioteca"], "orden": 1},
+     "primario": "#EF7D00", "secundario": "#491F7B", "modulos": ["generar", "creativo", "reportes", "historial", "biblioteca"], "orden": 1},
     {"slug": "jumbo", "nombre": "Jumbo", "logo": "/assets/tc/logo-jumbo.png",
      "primario": "#00A651", "secundario": "#8DC63F", "modulos": ["plan_medios"], "orden": 2},
 ]
@@ -47,6 +48,11 @@ def sembrar(c):
         # Jumbo estaba «En proceso» sin módulos: desde que se definió el plan de medios, lo trae. Si alguien ya le puso
         # otros módulos, no se toca.
         c.execute("UPDATE cliente SET modulos='[\"plan_medios\"]' WHERE slug='jumbo' AND (modulos='[]' OR modulos LIKE '%tableros%')")
+        # El Equipo Creativo (PPT con el look) es un módulo nuevo de Tarjeta Cencosud: se agrega sin tocar lo que ya tenía.
+        r = c.execute("SELECT modulos FROM cliente WHERE slug='tarjeta'").fetchone()
+        if r and "creativo" not in json.loads(r["modulos"] or "[]"):
+            mods = json.loads(r["modulos"] or "[]")
+            c.execute("UPDATE cliente SET modulos=? WHERE slug='tarjeta'", (json.dumps(mods[:1] + ["creativo"] + mods[1:] if mods[:1] == ["generar"] else mods + ["creativo"]),))
         return
     for k in CLIENTES_INICIALES:
         c.execute("INSERT INTO cliente(slug,nombre,logo,primario,secundario,modulos,orden,creado_en) VALUES(?,?,?,?,?,?,?,?)",

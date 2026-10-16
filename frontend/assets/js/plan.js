@@ -203,6 +203,9 @@ function guia() {
 // --- Tarjeta: el Excel de cada generación (el de siempre) se baja también desde aquí, junto a la PPT
 const botonesExcel = () => P.generaciones.map(g => `<button class="btn" type="button" data-excel="${g.id}" data-cadena="${X.esc(cadenaNombre(g.cadena))}">Descargar Excel de ${X.esc(cadenaNombre(g.cadena))}</button>`).join('');
 
+// ¿La persona tiene el módulo del Equipo Creativo? Si lo tiene, el aviso del siguiente paso es un enlace.
+const veCreativo = () => { const y = X.yo(); return !!y && (y.admin || (y.clientes || []).some(c => c.slug === 'tarjeta' && c.modulos.some(m => m.id === 'creativo'))); };
+
 // --- Tarjeta: sin IA. El texto sale de la matriz; solo se revisa, se da el check y se descarga
 function guiaTarjeta() {
   const ap = P.aprobado, avisoCambio = ap && !ap.vigente ? `<div class="aviso warn" style="margin-top:14px">Cambiaste algo después del check que dio ${X.esc(ap.por || 'alguien')} (${X.fecha(ap.en, true)}). Revísalo y vuelve a darlo para que la PPT lleve lo último.</div>` : '';
@@ -212,7 +215,8 @@ function guiaTarjeta() {
       <p>${X.esc(ap.por || 'Alguien')} le dio el check (${X.fecha(ap.en, true)}). La PPT se arma con lo último que ves aquí. Si cambias algo, el check se quita y hay que volver a darlo.</p>
       <div class="guia-bot"><select id="pptFormatos" aria-label="Qué piezas lleva la PPT"><option value="historia,post">Historias y posts</option><option value="historia">Solo historias (1080x1920)</option><option value="post">Solo posts (1080x1080)</option></select>
         <a class="btn p" id="bajarPptT" href="/api/plan/${P.id}/ppt?formatos=historia,post">Descargar PPT</a>${botonesExcel()}<button class="btn ghost" id="quitarCheck">Quitar el check para seguir editando</button></div>
-      <p class="xs muted" style="margin-top:10px">La PPT lleva portada, legales, la portada de la campaña y las dinámicas de cada cadena, con sus textos en las notas de cada lámina. El Excel es el mismo de siempre, uno por cadena.</p>${arch}</div>`;
+      <p class="xs muted" style="margin-top:10px">La PPT lleva portada, legales, la portada de la campaña y las dinámicas de cada cadena, con sus textos en las notas de cada lámina. El Excel es el mismo de siempre, uno por cadena.</p>
+      <p class="sm" style="margin-top:12px"><b>Siguiente paso:</b> el Equipo Creativo le pone el look de fondo en ${veCreativo() ? `<a href="#/creativo/${P.id}" style="font-weight:700;color:var(--primario-ink)">PPT con el look</a>` : '«PPT con el look»'}.</p>${arch}</div>`;
   }
   return `<div class="guia"><h2>Paso 2 de 3 · Revisa los textos y da el check</h2>
     <p>Aquí no se escribe nada con IA: la descripción de cada dinámica es la columna «producto» de la matriz, igual que el texto de la captura. El porcentaje, el «Combínalos» y la vigencia salen de las demás columnas. Abre una pieza para ver su boceto de historia y de post, corrige a mano lo que haga falta y pulsa <b>«Dar el check»</b>.</p>
