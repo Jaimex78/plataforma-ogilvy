@@ -266,3 +266,20 @@ def test_una_sola_cadena_tambien_sirve(admin):
     textos, _ = _textos_pptx(c.get(f"/api/plan/{pid}/ppt").content)
     todo = " ".join(textos)
     assert "OFERTAS METRO" in todo and "OFERTAS JUMBO" not in todo and "LEGAL Jumbo" not in todo and "LEGAL Metro" in todo
+
+
+def test_el_excel_de_cada_generacion_sigue_bajando(admin):
+    """La PPT no reemplaza al Excel de siempre: cada generación sigue exportando el suyo, por cadena, con la misma sesión de Tarjeta."""
+    import openpyxl
+    j, m = _sembrar("jumbo"), _sembrar("metro")
+    c = _usuario(admin, "tar6", {"tarjeta": ["generar"]})
+    pid = c.post("/api/plan/tarjeta", json={"campana_id": j, "otra_id": m}, headers=H).json()["id"]
+    for gen, filas in ((j, 3), (m, 2)):
+        r = c.post(f"/api/trabajos/{gen}/exportar", headers=H)
+        assert r.status_code == 200, r.text
+        d = c.get("/api/descargas/" + r.json()["archivo"])
+        assert d.status_code == 200 and d.content[:4] == b"PK\x03\x04"
+        ws = openpyxl.load_workbook(io.BytesIO(d.content)).worksheets[0]
+        assert sum(1 for f in ws.iter_rows(min_row=2, values_only=True) if any(f)) >= filas
+    assert c.post(f"/api/plan/{pid}/aprobar", headers=H).status_code == 200            # y la PPT sale igual, al mismo tiempo
+    assert c.get(f"/api/plan/{pid}/ppt").status_code == 200
