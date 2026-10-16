@@ -5,19 +5,24 @@ con un Excel por cadena y una sola PPT. Detrás de cada cadena sigue habiendo un
 
 Equipo Creativo: toma la PPT que Cuentas aprobó, sube el look (el fondo diseñado) y baja la PPT con ese fondo detrás de las dinámicas."""
 from __future__ import annotations
+import json
 import time
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, File, HTTPException, Request, Response, UploadFile
 from fastapi.concurrency import run_in_threadpool
 
+from pydantic import BaseModel
+
+from .. import clientes
 from ..auth import seguridad as seg
-from ..core import plan_servicio as S
+from ..core import enlaces, plan_servicio as S
 from ..db.conexion import db
 
 router = APIRouter()
 CUENTAS = seg.requiere_modulo("generar", cliente="tarjeta")
 CREATIVO = seg.requiere_modulo("creativo", cliente="tarjeta")
+AMBOS = seg.requiere_modulo("generar", "creativo", cliente="tarjeta")        # los enlaces los ven y los crean las dos áreas
 CSRF = [Depends(seg.anti_csrf)]
 
 
@@ -72,6 +77,52 @@ def ver(gid: int, u: dict = Depends(CUENTAS)):
     return out
 
 
+# ---------------------------------------------------------------------------- enlace .json para Illustrator
+class Renovar(BaseModel):
+    renovar: bool = False
+
+
+@router.get("/api/trabajos/{tid}/enlace")
+def enlace_ver(tid: int, u: dict = Depends(AMBOS)):
+    try:
+        return enlaces.obtener(tid)
+    except LookupError as e:
+        raise HTTPException(404, str(e))
+
+
+@router.post("/api/trabajos/{tid}/enlace", dependencies=CSRF)
+def enlace_crear(tid: int, d: Renovar | None = None, u: dict = Depends(AMBOS)):
+    """Crea el enlace de la cadena (o devuelve el que ya tiene). Renovarlo, que deja de servir el anterior, es de Cuentas."""
+    renovar = bool(d and d.renovar)
+    if renovar and not (u["admin"] or clientes.puede(u["acceso"], "generar", "tarjeta")):
+        raise HTTPException(403, "Renovar el enlace es de Cuentas: el anterior dejaría de servirle a todo el equipo.")
+    try:
+        out = enlaces.crear(tid, u["id"], renovar)
+    except LookupError as e:
+        raise HTTPException(404, str(e))
+    seg.auditar(u, "enlace_json_renovado" if renovar else "enlace_json_creado", str(tid))
+    return out
+
+
+@router.delete("/api/trabajos/{tid}/enlace", dependencies=CSRF)
+def enlace_quitar(tid: int, u: dict = Depends(CUENTAS)):
+    enlaces.quitar(tid)
+    seg.auditar(u, "enlace_json_quitado", str(tid))
+    return {"ok": True}
+
+
+@router.get("/matriz/{token}/{archivo}")
+def datos_publicos(token: str, archivo: str):
+    """El .json de una cadena. Sin sesión (Illustrator no inicia sesión): el código de la dirección es la llave."""
+    if not archivo.endswith(".json"):
+        raise HTTPException(404)
+    d = enlaces.datos(token)
+    if d is None:
+        raise HTTPException(404)
+    return Response(json.dumps(d, ensure_ascii=False, default=str), media_type="application/json; charset=utf-8",
+                    headers={"Access-Control-Allow-Origin": "*", "Cache-Control": "no-store", "X-Robots-Tag": "noindex"})
+
+
 # ---------------------------------------------------------------------------- Equipo Creativo
 @router.get("/api/creativo")
 def creativo_lista(u: dict = Depends(CREATIVO)):
@@ -107,6 +158,48 @@ def creativo_quitar(pid: int, u: dict = Depends(CREATIVO)):
         _err(e)
     seg.auditar(u, "creativo_look_quitado", str(pid))
     return d
+
+
+@router.post("/api/creativo/{pid}/piezas/{zid}/look", dependencies=CSRF)
+async def creativo_subir_pieza(pid: int, zid: int, archivo: UploadFile = File(...), u: dict = Depends(CREATIVO)):
+    """El fondo propio de una dinámica: manda sobre el general."""
+    contenido = await archivo.read()
+    try:
+        d = await run_in_threadpool(S.guardar_look_pieza, pid, zid, archivo.filename or "fondo", contenido, u["nombre"])
+    except S.ErrorPlan as e:
+        _err(e)
+    seg.auditar(u, "creativo_look", f"{pid}/{zid}", (archivo.filename or "")[:200])
+    return d
+
+
+@router.delete("/api/creativo/{pid}/piezas/{zid}/look", dependencies=CSRF)
+def creativo_quitar_pieza(pid: int, zid: int, u: dict = Depends(CREATIVO)):
+    try:
+        d = S.quitar_look(pid, zid)
+    except S.ErrorPlan as e:
+        _err(e)
+    seg.auditar(u, "creativo_look_quitado", f"{pid}/{zid}")
+    return d
+
+
+@router.get("/api/creativo/{pid}/piezas/{zid}/wireframe.png")
+def creativo_caja(pid: int, zid: int, formato: str = "historia", v: int = 0, ancho: int = 0, u: dict = Depends(CREATIVO)):
+    """La caja de una dinámica con el fondo de Creativo puesto, para ver cómo queda. Con `ancho` sale chica y en JPEG (para la cuadrícula)."""
+    try:
+        S.creativo_detalle(pid)
+        png = S.wireframe(pid, zid, formato, con_look=True)
+    except S.ErrorPlan as e:
+        _err(e)
+    if 60 <= ancho <= 1080:
+        import io
+        from PIL import Image
+        with Image.open(io.BytesIO(png)) as im:
+            im = im.convert("RGB")
+            im = im.resize((ancho, max(1, round(im.height * ancho / im.width))), Image.LANCZOS)
+            b = io.BytesIO()
+            im.save(b, "JPEG", quality=82)
+        return Response(b.getvalue(), media_type="image/jpeg", headers={"Cache-Control": "private, max-age=60"})
+    return Response(png, media_type="image/png", headers={"Cache-Control": "private, max-age=60"})
 
 
 @router.get("/api/creativo/{pid}/look/{cual}")

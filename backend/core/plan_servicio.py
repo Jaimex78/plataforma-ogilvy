@@ -763,7 +763,14 @@ def restaurar(pid: int, zid: int, n: int) -> dict:
 
 
 # ---------------------------------------------------------------------------- wireframe y Excel
-def wireframe(pid: int, zid: int, formato: str = "historia") -> bytes:
+def _fondo_de(fondos: dict | None, zid: int, formato: str) -> bytes | None:
+    """El fondo de una caja: el propio de la dinámica si lo tiene y, si no, el general."""
+    if not fondos:
+        return None
+    return ((fondos["piezas"].get(zid) or fondos["general"]) or {}).get(formato)
+
+
+def wireframe(pid: int, zid: int, formato: str = "historia", con_look: bool = False) -> bytes:
     with db() as c:
         _plan_row(c, pid)
         r = c.execute("SELECT * FROM plan_pieza WHERE id=? AND plan_id=?", (zid, pid)).fetchone()
@@ -775,10 +782,11 @@ def wireframe(pid: int, zid: int, formato: str = "historia") -> bytes:
         formato = formato if formato in WT.FORMATOS else "historia"
         copy = json.loads(r["copy"]) if r["copy"] else IA.vacio(r["tipo"])
         fila = din[0][0]
+        fondo = _fondo_de(_leer_fondos(pid), zid, formato) if con_look else None       # solo Creativo ve las cajas con su fondo
         if r["tipo"] == "tarjeta_portada":
-            return WT.portada_png(formato, copy, fila.get("cadenas", []))
+            return WT.portada_png(formato, copy, fila.get("cadenas", []), fondo)
         ruta = config.UPLOADS / "plan-tarjeta" / str(pid) / fila["captura"] if fila.get("captura") else None
-        return WT.dinamica_png(formato, copy, fila, fila.get("cadena", "jumbo"), ruta)
+        return WT.dinamica_png(formato, copy, fila, fila.get("cadena", "jumbo"), ruta, fondo)
     copy = json.loads(r["copy"]) if r["copy"] else IA.vacio(r["tipo"], len(din) if r["tipo"] == "mail" else 0)
     diag = _diag_de(r, defectos)
     if r["tipo"] == "digital":
@@ -898,9 +906,9 @@ def ppt(pid: int, formatos: list[str] | None = None, con_look: bool = False) -> 
     m = _meta(p)
     opc = {**OPCIONES_DEFECTO, **m.get("opciones", {})}
     if m.get("biblia") == "tarjeta":
-        look = _leer_look(pid) if con_look else None
+        look = _leer_fondos(pid) if con_look else None
         if con_look and not look:
-            raise ErrorPlan("Primero sube el look: la PPT con look lleva de fondo el diseño del Equipo Creativo.", 409)
+            raise ErrorPlan("Primero sube el fondo: la PPT con look lleva de fondo en cada caja el diseño del Equipo Creativo.", 409)
         datos = PPTT.construir({"nombre": p["nombre"], "campana": opc["campana"], "aprobado": a, "referencias": _referencias_para_ppt(pid, m),
                                 "capturas": str(config.UPLOADS / "plan-tarjeta" / str(pid)), "generaciones": m.get("generaciones", []),
                                 "formatos": formatos or ["historia", "post"], "look": look},
@@ -913,14 +921,26 @@ def ppt(pid: int, formatos: list[str] | None = None, con_look: bool = False) -> 
     return datos, PPT.nombre_descarga(p["nombre"], m.get("biblia", "electro"))
 
 
-# ---------------------------------------------------------------------------- Equipo Creativo: el look de la PPT de Tarjeta
+# ---------------------------------------------------------------------------- Equipo Creativo: el fondo de las cajas de la PPT de Tarjeta
 def _carpeta_look(pid: int) -> Path:
     return config.UPLOADS / "plan-tarjeta" / str(pid)
 
 
-def _leer_look(pid: int) -> dict | None:
-    f = {k: _carpeta_look(pid) / f"look-{k}.jpg" for k in ("portada", "interior")}
-    return {k: v.read_bytes() for k, v in f.items()} if all(v.exists() for v in f.values()) else None
+def _archivo_look(pid: int, cual, formato: str) -> Path:
+    """El fondo de una caja: `cual` es None para el general (todas las dinámicas) o el id de la pieza que tiene el suyo."""
+    return _carpeta_look(pid) / (f"look-general-{formato}.jpg" if cual is None else f"look-p{cual}-{formato}.jpg")
+
+
+def _leer_fondos(pid: int) -> dict | None:
+    """{'general': {'historia': bytes, 'post': bytes} | None, 'piezas': {id de pieza: {...}}} con los fondos que subió Creativo."""
+    def par(cual):
+        f = {k: _archivo_look(pid, cual, k) for k in WT.FORMATOS}
+        return {k: v.read_bytes() for k, v in f.items()} if all(v.exists() for v in f.values()) else None
+    with db() as c:
+        ids = [r["id"] for r in c.execute("SELECT id FROM plan_pieza WHERE plan_id=? AND tipo IN ('tarjeta','tarjeta_portada')", (pid,))]
+    propios = {i: p for i in ids if (p := par(i))}
+    general = par(None)
+    return {"general": general, "piezas": propios} if general or propios else None
 
 
 def _plan_tarjeta(c, pid: int):
@@ -933,18 +953,33 @@ def _plan_tarjeta(c, pid: int):
 def _creativo_json(c, p) -> dict:
     m = _meta(p)
     a = _aprobacion(c, p)
-    look = m.get("look")
-    n = c.execute("SELECT COUNT(*) FROM plan_pieza WHERE plan_id=? AND tipo='tarjeta'", (p["id"],)).fetchone()[0]
+    look = m.get("look") or {}
+    hay_general = bool(look.get("general")) and _archivo_look(p["id"], None, "historia").exists()
+    piezas = []
+    for r in c.execute("SELECT id, tipo, filas, hoja FROM plan_pieza WHERE plan_id=? AND tipo IN ('tarjeta','tarjeta_portada') ORDER BY orden", (p["id"],)):
+        din = json.loads(r["filas"])
+        propio = (look.get("piezas") or {}).get(str(r["id"]))
+        piezas.append({"id": r["id"], "tipo": r["tipo"], "cadena": (din[0][0].get("cadena") or "") if r["tipo"] == "tarjeta" else "",
+                       "titulo": _titulo(din, r["tipo"], r["hoja"]), "propio": {"nombre": propio["nombre"], "por": propio["por"], "ts": propio["ts"]}
+                       if propio and _archivo_look(p["id"], r["id"], "historia").exists() else None})
+    n = sum(1 for z in piezas if z["tipo"] == "tarjeta")
     return {"id": p["id"], "nombre": p["nombre"], "autor": p["autor"], "creado_en": p["creado_en"], "dinamicas": n,
-            "generaciones": [{"cadena": g["cadena"], "dinamicas": g["dinamicas"]} for g in m.get("generaciones", [])],
-            "aprobado": a, "look": {"nombres": look["nombres"], "por": look["por"], "ts": look["ts"]} if look and _leer_look(p["id"]) else None}
+            "generaciones": [{"id": g["id"], "cadena": g["cadena"], "dinamicas": g["dinamicas"]} for g in m.get("generaciones", [])],
+            "aprobado": a, "piezas": piezas,
+            "look": {"nombres": look["general"]["nombres"], "por": look["general"]["por"], "ts": look["general"]["ts"]} if hay_general else None}
 
 
 def creativo_lista() -> list[dict]:
     """Las PPT que Cuentas ya aprobó (con el check): las que Creativo puede vestir con su look."""
     with db() as c:
         ps = c.execute("SELECT p.*, u.nombre AS autor FROM plan p LEFT JOIN usuario u ON u.id=p.creado_por WHERE p.cliente='tarjeta' ORDER BY p.creado_en DESC LIMIT 100").fetchall()
-        return [j for j in (_creativo_json(c, p) for p in ps) if j["aprobado"]]
+        out = []
+        for p in ps:
+            j = _creativo_json(c, p)
+            if j["aprobado"]:
+                j["con_fondos"] = bool(j["look"]) or any(z["propio"] for z in j["piezas"])
+                out.append(j)
+        return out
 
 
 def creativo_detalle(pid: int) -> dict:
@@ -952,48 +987,79 @@ def creativo_detalle(pid: int) -> dict:
         return _creativo_json(c, _plan_tarjeta(c, pid))
 
 
+def _guardar_fondos(pid: int, cual, imagenes: dict[str, bytes]):
+    carpeta = _carpeta_look(pid)
+    carpeta.mkdir(parents=True, exist_ok=True)
+    for k, b in imagenes.items():
+        _archivo_look(pid, cual, k).write_bytes(b)
+
+
 def guardar_look(pid: int, archivos: list[tuple[str, bytes]], nombre: str) -> dict:
+    """El fondo general: sirve para todas las dinámicas que no tengan el suyo."""
     with db() as c:
         _plan_tarjeta(c, pid)
     try:
         imagenes = LK.procesar(archivos)
     except LK.ErrorLook as e:
         raise ErrorPlan(str(e), 422)
-    carpeta = _carpeta_look(pid)
-    carpeta.mkdir(parents=True, exist_ok=True)
-    for k, b in imagenes.items():
-        (carpeta / f"look-{k}.jpg").write_bytes(b)
+    _guardar_fondos(pid, None, imagenes)
     with db() as c:
         p = _plan_tarjeta(c, pid)
         m = _meta(p)
-        m["look"] = {"nombres": [Path(n or "look").name[:120] for n, _ in archivos], "por": nombre, "ts": time.time()}
+        look = m.setdefault("look", {})
+        look["general"] = {"nombres": [Path(n or "fondo").name[:120] for n, _ in archivos], "por": nombre, "ts": time.time()}
         c.execute("UPDATE plan SET meta=? WHERE id=?", (json.dumps(m, ensure_ascii=False, default=str), pid))
         return _creativo_json(c, _plan_tarjeta(c, pid))
 
 
-def quitar_look(pid: int) -> dict:
+def guardar_look_pieza(pid: int, zid: int, archivo: str, contenido: bytes, nombre: str) -> dict:
+    """El fondo propio de una dinámica (o de la portada): manda sobre el general."""
+    with db() as c:
+        _plan_tarjeta(c, pid)
+        if not c.execute("SELECT 1 FROM plan_pieza WHERE id=? AND plan_id=? AND tipo IN ('tarjeta','tarjeta_portada')", (zid, pid)).fetchone():
+            raise ErrorPlan("No encuentro esa dinámica.", 404)
+    try:
+        imagenes = LK.procesar([(archivo, contenido)])
+    except LK.ErrorLook as e:
+        raise ErrorPlan(str(e), 422)
+    _guardar_fondos(pid, zid, imagenes)
     with db() as c:
         p = _plan_tarjeta(c, pid)
         m = _meta(p)
-        m.pop("look", None)
+        m.setdefault("look", {}).setdefault("piezas", {})[str(zid)] = {"nombre": Path(archivo or "fondo").name[:120], "por": nombre, "ts": time.time()}
         c.execute("UPDATE plan SET meta=? WHERE id=?", (json.dumps(m, ensure_ascii=False, default=str), pid))
-    for k in ("portada", "interior"):
-        (_carpeta_look(pid) / f"look-{k}.jpg").unlink(missing_ok=True)
+        return _creativo_json(c, _plan_tarjeta(c, pid))
+
+
+def quitar_look(pid: int, zid: int | None = None) -> dict:
+    """Quita el fondo general (zid None) o el propio de una dinámica."""
+    with db() as c:
+        p = _plan_tarjeta(c, pid)
+        m = _meta(p)
+        look = m.get("look") or {}
+        if zid is None:
+            look.pop("general", None)
+        else:
+            (look.get("piezas") or {}).pop(str(zid), None)
+        m["look"] = look
+        c.execute("UPDATE plan SET meta=? WHERE id=?", (json.dumps(m, ensure_ascii=False, default=str), pid))
+    for k in WT.FORMATOS:
+        _archivo_look(pid, zid, k).unlink(missing_ok=True)
     return creativo_detalle(pid)
 
 
 def look_miniatura(pid: int, cual: str) -> bytes:
-    """El fondo de la portada o del interior, en chico, para que Creativo vea qué quedó puesto."""
-    if cual not in ("portada", "interior"):
+    """El fondo general de la historia o del post, en chico, para que Creativo vea qué quedó puesto."""
+    if cual not in WT.FORMATOS:
         raise ErrorPlan("Ese fondo no existe.", 404)
     with db() as c:
         _plan_tarjeta(c, pid)
-    f = _carpeta_look(pid) / f"look-{cual}.jpg"
+    f = _archivo_look(pid, None, cual)
     if not f.exists():
-        raise ErrorPlan("Todavía no hay look.", 404)
+        raise ErrorPlan("Todavía no hay fondo.", 404)
     from PIL import Image
     with Image.open(f) as im:
-        im.thumbnail((720, 405))
+        im.thumbnail((360, 640))
         b = io.BytesIO()
         im.save(b, "JPEG", quality=82)
         return b.getvalue()

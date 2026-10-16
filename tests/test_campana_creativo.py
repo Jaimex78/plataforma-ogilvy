@@ -77,7 +77,29 @@ def test_la_campana_encuentra_su_ppt(admin):
     assert cuentas.get("/api/plan?cliente=tarjeta").json()[0]["generaciones"] == [j, m]
 
 
-def test_creativo_ve_solo_lo_aprobado_y_pone_el_look(admin):
+def _pixel(datos: bytes, x: int, y: int):
+    with Image.open(io.BytesIO(datos)) as im:
+        return im.convert("RGB").getpixel((x, y))
+
+
+def _domina(px, canal: int) -> bool:
+    """¿El color es sobre todo de ese canal (0 rojo, 1 verde, 2 azul)? El degradado oscuro de la caja cambia el brillo, no el tono."""
+    otros = max(v for i, v in enumerate(px) if i != canal)
+    return px[canal] > 40 and px[canal] > 1.8 * otros
+
+
+def _cajas_de_la_ppt(datos: bytes):
+    """Las imágenes de historia (9:16) de la PPT, en orden."""
+    from pptx import Presentation
+    out = []
+    for sl in Presentation(io.BytesIO(datos)).slides:
+        for sh in sl.shapes:
+            if sh.shape_type == 13 and abs(sh.width / sh.height - 9 / 16) < 0.02:
+                out.append(sh.image.blob)
+    return out
+
+
+def test_creativo_ve_solo_lo_aprobado_y_pone_el_fondo_de_las_cajas(admin):
     cuentas, pid, j, m = _plan_aprobado(admin, "cue1")
     sin_check = cuentas.post("/api/plan/tarjeta", json={"campana_id": T._sembrar("metro")}, headers=H).json()["id"]
     cre = T._usuario(admin, "cre1", {"tarjeta": ["creativo"]})
@@ -88,57 +110,67 @@ def test_creativo_ve_solo_lo_aprobado_y_pone_el_look(admin):
     assert pid in [p["id"] for p in lista] and sin_check not in [p["id"] for p in lista]       # solo las que Cuentas ya aprobó
     d = cre.get(f"/api/creativo/{pid}").json()
     assert d["dinamicas"] == 5 and d["look"] is None and d["aprobado"]["vigente"] is True
-    # sin look no hay PPT con look; la de Cuentas sí se puede bajar tal cual
+    assert [z["tipo"] for z in d["piezas"]] == ["tarjeta_portada"] + ["tarjeta"] * 5 and all(z["propio"] is None for z in d["piezas"])
+    assert [(g["cadena"], g["dinamicas"]) for g in d["generaciones"]] == [("jumbo", 3), ("metro", 2)] and all(g["id"] for g in d["generaciones"])
+    dins = [z for z in d["piezas"] if z["tipo"] == "tarjeta"]
+    # sin fondo no hay PPT con look; la de Cuentas sí se puede bajar tal cual
     assert cre.get(f"/api/creativo/{pid}/ppt").status_code == 409
     base = cre.get(f"/api/creativo/{pid}/ppt?con_look=0")
     assert base.status_code == 200 and "CON%20LOOK" not in base.headers["content-disposition"]
-    # el look: dos imágenes, la primera es la portada y la segunda el interior
-    portada, interior = _foto((10, 30, 120)), _foto((200, 60, 20))
-    r = cre.post(f"/api/creativo/{pid}/look", files=[("archivos", ("portada.png", portada, "image/png")), ("archivos", ("interior.jpg", interior, "image/jpeg"))], headers=H)
-    assert r.status_code == 200 and r.json()["look"]["nombres"] == ["portada.png", "interior.jpg"] and r.json()["look"]["por"]
-    for cual in ("portada", "interior"):
+    # el fondo de las cajas: una vertical para la historia y una cuadrada para el post
+    azul, naranja = (10, 30, 120), (220, 90, 20)
+    historia, post = _foto(azul, (900, 1600)), _foto(naranja, (1200, 1200))
+    r = cre.post(f"/api/creativo/{pid}/look", files=[("archivos", ("historia.png", historia, "image/png")), ("archivos", ("post.jpg", post, "image/jpeg"))], headers=H)
+    assert r.status_code == 200 and r.json()["look"]["nombres"] == ["historia.png", "post.jpg"] and r.json()["look"]["por"]
+    for cual, esperado in (("historia", azul), ("post", naranja)):
         im = cre.get(f"/api/creativo/{pid}/look/{cual}")
-        assert im.status_code == 200 and Image.open(io.BytesIO(im.content)).size[0] <= 720
+        assert im.status_code == 200 and Image.open(io.BytesIO(im.content)).size[0] <= 360
+        assert all(abs(a - b) < 14 for a, b in zip(_pixel(im.content, 20, 20), esperado))
     assert cre.get(f"/api/creativo/{pid}/look/otro").status_code == 404
-    # la PPT con look: el fondo de cada lámina es el de Creativo y lo demás queda adelante
-    from pptx import Presentation
+    # la caja de cada dinámica con el fondo puesto (Creativo) y sin él (Cuentas, en grises)
+    z = dins[0]["id"]
+    con = cre.get(f"/api/creativo/{pid}/piezas/{z}/wireframe.png?formato=historia")
+    assert con.status_code == 200 and Image.open(io.BytesIO(con.content)).size == (1080, 1920)
+    assert _domina(_pixel(con.content, 1050, 300), 2)                                          # el fondo se ve donde no hay elementos
+    sin = cuentas.get(f"/api/plan/{pid}/piezas/{z}/wireframe.png?formato=historia")
+    assert _pixel(sin.content, 1050, 300) == (228, 231, 235)                                   # Cuentas sigue viendo el boceto en grises
+    chica = cre.get(f"/api/creativo/{pid}/piezas/{z}/wireframe.png?formato=historia&ancho=320")
+    assert chica.status_code == 200 and chica.headers["content-type"] == "image/jpeg" and Image.open(io.BytesIO(chica.content)).size == (320, 569)
+    cp = cre.get(f"/api/creativo/{pid}/piezas/{z}/wireframe.png?formato=post")
+    assert Image.open(io.BytesIO(cp.content)).size == (1080, 1080) and _domina(_pixel(cp.content, 1000, 400), 0)
+    # la PPT con look: cada caja lleva el fondo y la PPT en sí conserva sus láminas
     r = cre.get(f"/api/creativo/{pid}/ppt")
     assert r.status_code == 200 and "CON%20LOOK" in r.headers["content-disposition"]
-    prs = Presentation(io.BytesIO(r.content))
-    colores = []
-    for sl in prs.slides:
-        fondo = sl.shapes[0]
-        assert fondo.shape_type == 13 and fondo.left == 0 and fondo.top == 0 and fondo.width == prs.slide_width      # el fondo va primero: todo lo demás queda adelante
-        with Image.open(io.BytesIO(fondo.image.blob)) as im:
-            colores.append(im.convert("RGB").getpixel((100, 100)))
-    assert colores[0][2] > 100 and colores[0][0] < 60                                       # la portada lleva el primer fondo
-    assert all(c[0] > 150 and c[2] < 80 for c in colores[1:-1])                              # las del medio, el segundo
-    assert colores[-1] == colores[0]                                                         # y el cierre vuelve a la portada, como en la PPT del equipo
-    assert len(prs.slides) >= 8 and any(sh.has_text_frame and "OFERTAS FDS" in sh.text_frame.text for sh in prs.slides[0].shapes)
-    # el texto que va directo sobre el fondo se lee: blanco sobre la portada oscura
-    mes = next(r for sh in prs.slides[0].shapes if sh.has_text_frame for p in sh.text_frame.paragraphs for r in p.runs if r.text == "SEPTIEMBRE")
-    assert str(mes.font.color.rgb) == "FFFFFF"
-    # un solo archivo sirve para todas las láminas; un PDF aporta una página por fondo
-    r = cre.post(f"/api/creativo/{pid}/look", files=[("archivos", ("unico.png", portada, "image/png"))], headers=H)
-    assert r.status_code == 200
-    r = cre.post(f"/api/creativo/{pid}/look", files=[("archivos", ("look.pdf", _pdf([(0.1, 0.5, 0.2), (0.9, 0.9, 0.1)]), "application/pdf"))], headers=H)
-    assert r.status_code == 200 and r.json()["look"]["nombres"] == ["look.pdf"]
-    a, b = (Image.open(io.BytesIO(cre.get(f"/api/creativo/{pid}/look/{k}").content)).convert("RGB").getpixel((50, 50)) for k in ("portada", "interior"))
-    assert a[1] > 100 and a[0] < 80 and b[0] > 200 and b[1] > 200 and b[2] < 80
-    # una PPT también sirve: se toma la imagen de fondo de sus dos primeras láminas
-    pptx = cre.get(f"/api/creativo/{pid}/ppt").content
-    r = cre.post(f"/api/creativo/{pid}/look", files=[("archivos", ("look.pptx", pptx, "application/octet-stream"))], headers=H)
-    assert r.status_code == 200
+    cajas = _cajas_de_la_ppt(r.content)
+    assert len(cajas) >= 6 and all(_domina(_pixel(c, int(Image.open(io.BytesIO(c)).width * 0.95), 60), 2) for c in cajas)
+    sin_look = _cajas_de_la_ppt(base.content)
+    assert all(_pixel(c, int(Image.open(io.BytesIO(c)).width * 0.95), 60)[2] > 200 for c in sin_look)       # grises sin look
+    from pptx import Presentation
+    assert len(Presentation(io.BytesIO(r.content)).slides) == len(Presentation(io.BytesIO(base.content)).slides)
+    # una dinámica con otro fondo: el suyo manda sobre el general
+    r = cre.post(f"/api/creativo/{pid}/piezas/{z}/look", files={"archivo": ("cocina.png", _foto((20, 120, 40), (1500, 900)), "image/png")}, headers=H)
+    assert r.status_code == 200 and next(x for x in r.json()["piezas"] if x["id"] == z)["propio"]["nombre"] == "cocina.png"
+    assert sum(1 for x in r.json()["piezas"] if x["propio"]) == 1
+    propia = cre.get(f"/api/creativo/{pid}/piezas/{z}/wireframe.png?formato=historia").content
+    otra = cre.get(f"/api/creativo/{pid}/piezas/{dins[1]['id']}/wireframe.png?formato=historia").content
+    assert _domina(_pixel(propia, 1050, 300), 1) and _domina(_pixel(otra, 1050, 300), 2)
+    verdes = [c for c in _cajas_de_la_ppt(cre.get(f"/api/creativo/{pid}/ppt").content) if _domina(_pixel(c, int(Image.open(io.BytesIO(c)).width * 0.95), 60), 1)]
+    assert len(verdes) == 1
+    assert cre.post(f"/api/creativo/{pid}/piezas/999999/look", files={"archivo": ("x.png", azul and historia, "image/png")}, headers=H).status_code == 404
     # lo que no es un fondo se rechaza con una explicación
-    for nombre, cont in (("notas.txt", b"hola"), ("roto.png", b"no soy una imagen"), ("roto.pdf", b"%PDF-no")):
+    for nombre, cont in (("notas.txt", b"hola"), ("roto.png", b"no soy una imagen"), ("look.pdf", b"%PDF-1.4")):
         r = cre.post(f"/api/creativo/{pid}/look", files=[("archivos", (nombre, cont, "application/octet-stream"))], headers=H)
         assert r.status_code == 422 and r.json()["detail"], nombre
-    assert cre.post(f"/api/creativo/{pid}/look", files=[("archivos", (f"{i}.png", portada, "image/png")) for i in range(5)], headers=H).status_code == 422
-    assert cre.post(f"/api/creativo/{pid}/look", files=[("archivos", ("x.png", portada, "image/png"))]).status_code == 403          # sin la cabecera anti-CSRF
-    # quitar el look
+    assert cre.post(f"/api/creativo/{pid}/look", files=[("archivos", (f"{i}.png", post, "image/png")) for i in range(3)], headers=H).status_code == 422
+    assert cre.post(f"/api/creativo/{pid}/look", files=[("archivos", ("x.png", post, "image/png"))]).status_code == 403          # sin la cabecera anti-CSRF
+    # un solo archivo sirve para las dos cajas
+    assert cre.post(f"/api/creativo/{pid}/look", files=[("archivos", ("unico.png", historia, "image/png"))], headers=H).status_code == 200
+    assert _pixel(cre.get(f"/api/creativo/{pid}/look/post").content, 20, 20)[2] > 90
+    # quitar: primero el de la dinámica y luego el general
+    assert cre.delete(f"/api/creativo/{pid}/piezas/{z}/look", headers=H).json()["piezas"][1]["propio"] is None
     r = cre.delete(f"/api/creativo/{pid}/look", headers=H)
     assert r.status_code == 200 and r.json()["look"] is None
-    assert cre.get(f"/api/creativo/{pid}/ppt").status_code == 409 and cre.get(f"/api/creativo/{pid}/look/portada").status_code == 404
+    assert cre.get(f"/api/creativo/{pid}/ppt").status_code == 409 and cre.get(f"/api/creativo/{pid}/look/historia").status_code == 404
 
 
 def test_si_cuentas_cambia_algo_creativo_espera_el_check(admin):
@@ -168,3 +200,48 @@ def test_el_look_solo_es_de_tarjeta(admin):
     assert pid not in [p["id"] for p in cre.get("/api/creativo").json()]
     assert cre.post(f"/api/creativo/{pid}/look", files=[("archivos", ("a.png", _foto((1, 1, 1)), "image/png"))], headers=H).status_code == 404
     assert cre.get("/api/creativo/999999").status_code == 404
+
+
+def test_enlace_json_para_illustrator(admin):
+    """Cada cadena tiene un enlace .json con los datos del Excel: público (Illustrator no inicia sesión) pero imposible de adivinar."""
+    from fastapi.testclient import TestClient
+    from backend.main import app
+    j, m = T._sembrar("jumbo"), T._sembrar("metro")
+    cuentas = T._usuario(admin, "enl1", {"tarjeta": ["generar"]})
+    cre = T._usuario(admin, "enl2", {"tarjeta": ["creativo"]})
+    assert cuentas.get(f"/api/trabajos/{j}/enlace").json() == {"existe": False, "ruta": None, "creado_en": None, "cadena": "jumbo"}
+    r = cuentas.post(f"/api/trabajos/{j}/enlace", headers=H)
+    assert r.status_code == 200 and r.json()["existe"] and r.json()["ruta"].startswith("/matriz/") and r.json()["ruta"].endswith("/jumbo.json")
+    ruta = r.json()["ruta"]
+    assert len(ruta.split("/")[2]) >= 30                                                        # el código no se adivina
+    assert cuentas.post(f"/api/trabajos/{j}/enlace", headers=H).json()["ruta"] == ruta          # pedirlo otra vez devuelve el mismo
+    # lo lee quien no tiene sesión, como Illustrator
+    anonimo = TestClient(app)
+    d = anonimo.get(ruta)
+    assert d.status_code == 200 and d.headers["access-control-allow-origin"] == "*" and "no-store" in d.headers["cache-control"]
+    datos = d.json()
+    assert datos["cadena"] == "jumbo" and datos["total"] == 3 and len(datos["dinamicas"]) == 3
+    primera = next(x for x in datos["dinamicas"] if "pollo" in x["producto"].lower())
+    assert primera["nomenclatura"].startswith("FAJ-MIJ-260831") and float(primera["tmc_dto"]) == 40 and primera["captura"]
+    assert primera["pieza"] == {"porcentaje": "40%", "descripcion": "En pollo fresco y congelado", "combinalos": "", "vigencia": "Válido del 18 al 20 de septiembre 2026"}
+    assert "captura" in primera and "descripcion_folleto" in primera                          # las columnas del Excel, con los mismos nombres
+    # Metro tiene el suyo; el de una cadena no abre el de la otra
+    rm = cuentas.post(f"/api/trabajos/{m}/enlace", headers=H).json()["ruta"]
+    assert rm != ruta and anonimo.get(rm).json()["cadena"] == "metro" and anonimo.get(rm).json()["total"] == 2
+    # direcciones que no sirven
+    assert anonimo.get("/matriz/no-existe/jumbo.json").status_code == 404
+    assert anonimo.get(ruta.replace(".json", ".txt")).status_code == 404
+    assert anonimo.get(ruta.rsplit("/", 1)[0] + "/otro.json").status_code == 200              # el nombre es solo de adorno: manda el código
+    # Creativo lo ve y lo crea, pero renovarlo es de Cuentas
+    assert cre.get(f"/api/trabajos/{j}/enlace").json()["ruta"] == ruta
+    assert cre.post(f"/api/trabajos/{j}/enlace", json={"renovar": True}, headers=H).status_code == 403
+    assert T._usuario(admin, "enl3", {"jumbo": ["plan_medios"]}).get(f"/api/trabajos/{j}/enlace").status_code == 403
+    assert cuentas.post(f"/api/trabajos/{j}/enlace").status_code == 403                         # sin la cabecera anti-CSRF
+    # renovar: el anterior deja de servir
+    nueva = cuentas.post(f"/api/trabajos/{j}/enlace", json={"renovar": True}, headers=H).json()["ruta"]
+    assert nueva != ruta and anonimo.get(ruta).status_code == 404 and anonimo.get(nueva).status_code == 200
+    # quitar
+    assert cre.delete(f"/api/trabajos/{j}/enlace", headers=H).status_code == 403
+    assert cuentas.delete(f"/api/trabajos/{j}/enlace", headers=H).status_code == 200
+    assert anonimo.get(nueva).status_code == 404 and cuentas.get(f"/api/trabajos/{j}/enlace").json()["existe"] is False
+    assert cuentas.post("/api/trabajos/999999/enlace", headers=H).status_code == 404
