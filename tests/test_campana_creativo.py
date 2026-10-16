@@ -245,3 +245,66 @@ def test_enlace_json_para_illustrator(admin):
     assert cuentas.delete(f"/api/trabajos/{j}/enlace", headers=H).status_code == 200
     assert anonimo.get(nueva).status_code == 404 and cuentas.get(f"/api/trabajos/{j}/enlace").json()["existe"] is False
     assert cuentas.post("/api/trabajos/999999/enlace", headers=H).status_code == 404
+
+
+def test_las_cajas_se_dibujan_una_vez_y_de_a_una(admin, monkeypatch):
+    """El servidor tiene un solo núcleo: cada caja se dibuja una vez, de a una, y se guarda. Las vistas y la PPT salen de ahí."""
+    import threading
+    from backend.core import plan_servicio as PS, plan_wire_tarjeta as WT
+    cuentas, pid, j, m = _plan_aprobado(admin, "cue5")
+    cre = T._usuario(admin, "cre5", {"tarjeta": ["creativo"]})
+    llamadas = {"n": 0, "ahora": 0, "max": 0}
+    lock = threading.Lock()
+    orig_d, orig_p = WT.dinamica_img, WT.portada_img
+
+    def vigilado(orig):
+        def f(*a, **k):
+            with lock:
+                llamadas["n"] += 1
+                llamadas["ahora"] += 1
+                llamadas["max"] = max(llamadas["max"], llamadas["ahora"])
+            time.sleep(0.03)
+            try:
+                return orig(*a, **k)
+            finally:
+                with lock:
+                    llamadas["ahora"] -= 1
+        return f
+    monkeypatch.setattr(WT, "dinamica_img", vigilado(orig_d))
+    monkeypatch.setattr(WT, "portada_img", vigilado(orig_p))
+    # la PPT de Cuentas dibuja las cajas una vez (6 piezas x 2 formatos) y la segunda vez sale de la caché
+    assert cuentas.get(f"/api/plan/{pid}/ppt").status_code == 200
+    assert llamadas["n"] == 12
+    assert cuentas.get(f"/api/plan/{pid}/ppt").status_code == 200 and llamadas["n"] == 12
+    assert len(list((T.Path(T.TMP) / "uploads" / "plan-tarjeta" / str(pid) / "cache").glob("*.jpg"))) == 12
+    # subir el fondo deja las cajas con look dibujándose en segundo plano, de a una, y dice cómo van
+    r = cre.post(f"/api/creativo/{pid}/look", files=[("archivos", ("a.png", _foto((10, 30, 120)), "image/png"))], headers=H)
+    assert r.status_code == 200 and r.json()["cajas"]["total"] == 12
+    t0 = time.time()
+    while time.time() - t0 < 20:
+        c = cre.get(f"/api/creativo/{pid}").json()["cajas"]
+        if c["listo"]:
+            break
+        time.sleep(0.1)
+    assert c["listo"] and c["hechas"] == 12
+    n = llamadas["n"]
+    assert n == 24 and llamadas["max"] == 1                       # 12 nuevas con el fondo; nunca dos dibujos a la vez
+    # con todo preparado, ni la vista previa ni la PPT con look vuelven a dibujar
+    z = next(p for p in cre.get(f"/api/creativo/{pid}").json()["piezas"] if p["tipo"] == "tarjeta")["id"]
+    chica = cre.get(f"/api/creativo/{pid}/piezas/{z}/wireframe.png?formato=historia&ancho=300")
+    assert chica.status_code == 200 and chica.headers["content-type"] == "image/jpeg" and Image.open(io.BytesIO(chica.content)).width == 300
+    assert cre.get(f"/api/creativo/{pid}/ppt").status_code == 200 and llamadas["n"] == n
+    # varias peticiones a la vez no se pisan: una sola caja nueva se dibuja una vez
+    pz = next(p for p in cuentas.get(f"/api/plan/{pid}").json()["piezas"] if p["tipo"] == "tarjeta")
+    time.sleep(0.05)
+    cuentas.put(f"/api/plan/{pid}/piezas/{pz['id']}", json={"campos": {"descripcion": "Texto nuevo."}}, headers=H)
+    hilos = [threading.Thread(target=lambda: cre.get(f"/api/creativo/{pid}/piezas/{pz['id']}/wireframe.png?formato=historia&ancho=200")) for _ in range(6)]
+    [h.start() for h in hilos]
+    [h.join() for h in hilos]
+    assert llamadas["n"] == n + 1 and llamadas["max"] == 1
+    # la caché no crece sin límite: lo que ya no corresponde a ningún texto ni fondo se borra al preparar
+    cre.delete(f"/api/creativo/{pid}/look", headers=H)
+    t0 = time.time()
+    while time.time() - t0 < 20 and PS._calentando.get(pid):
+        time.sleep(0.1)
+    assert len(list((T.Path(T.TMP) / "uploads" / "plan-tarjeta" / str(pid) / "cache").glob("*.jpg"))) <= 12 + 12 + 2

@@ -763,14 +763,9 @@ def restaurar(pid: int, zid: int, n: int) -> dict:
 
 
 # ---------------------------------------------------------------------------- wireframe y Excel
-def _fondo_de(fondos: dict | None, zid: int, formato: str) -> bytes | None:
-    """El fondo de una caja: el propio de la dinámica si lo tiene y, si no, el general."""
-    if not fondos:
-        return None
-    return ((fondos["piezas"].get(zid) or fondos["general"]) or {}).get(formato)
-
-
-def wireframe(pid: int, zid: int, formato: str = "historia", con_look: bool = False) -> bytes:
+def wireframe(pid: int, zid: int, formato: str = "historia", con_look: bool = False, ancho: int = 0) -> bytes:
+    """El boceto de una pieza. Las cajas de Tarjeta (historia y post) salen de la caché; con `ancho` van chicas y en JPEG (para las cuadrículas),
+    y sin él, a tamaño completo y en PNG (para verlas grandes)."""
     with db() as c:
         _plan_row(c, pid)
         r = c.execute("SELECT * FROM plan_pieza WHERE id=? AND plan_id=?", (zid, pid)).fetchone()
@@ -780,13 +775,12 @@ def wireframe(pid: int, zid: int, formato: str = "historia", con_look: bool = Fa
     din = json.loads(r["filas"])
     if r["tipo"] in ("tarjeta", "tarjeta_portada"):
         formato = formato if formato in WT.FORMATOS else "historia"
-        copy = json.loads(r["copy"]) if r["copy"] else IA.vacio(r["tipo"])
-        fila = din[0][0]
-        fondo = _fondo_de(_leer_fondos(pid), zid, formato) if con_look else None       # solo Creativo ve las cajas con su fondo
-        if r["tipo"] == "tarjeta_portada":
-            return WT.portada_png(formato, copy, fila.get("cadenas", []), fondo)
-        ruta = config.UPLOADS / "plan-tarjeta" / str(pid) / fila["captura"] if fila.get("captura") else None
-        return WT.dinamica_png(formato, copy, fila, fila.get("cadena", "jumbo"), ruta, fondo)
+        pieza = _pieza_de_caja(r)
+        if ancho:
+            jpeg = _caja(pid, pieza, formato, con_look)
+            return _reducir(jpeg, max(60, min(int(ancho), 640)))
+        with _DIBUJO:                                                    # a tamaño completo: de a una, para no llenar la memoria del servidor
+            return WT._png(_dibujar_caja(pid, pieza, formato, con_look))
     copy = json.loads(r["copy"]) if r["copy"] else IA.vacio(r["tipo"], len(din) if r["tipo"] == "mail" else 0)
     diag = _diag_de(r, defectos)
     if r["tipo"] == "digital":
@@ -794,6 +788,138 @@ def wireframe(pid: int, zid: int, formato: str = "historia", con_look: bool = Fa
     if r["tipo"] == "whatsapp":
         return W.whatsapp_png(copy, din[0], _titulo(din, "whatsapp", r["hoja"]))
     return W.mail_png(copy, din, f"Mail · {r['hoja']}", diag)
+
+
+# ---- las cajas de Tarjeta: una sola cola de dibujo, caché en disco y preparación en segundo plano
+# El servidor tiene un solo núcleo y poca memoria: dibujar 40 cajas a la vez lo saturaba. Cada caja se dibuja una vez, de a una, y queda en JPEG
+# (la caché guarda la caja a la escala que usa la PPT); las vistas previas y la PPT salen de ahí.
+VERSION_DIBUJO = 1          # sube cuando cambia cómo se dibuja una caja: invalida las guardadas
+ESCALA_CAJA = 0.6           # la de la PPT: 648x1152 la historia y 648x648 el post
+_DIBUJO = threading.Semaphore(1)
+_calentando: dict[int, threading.Thread] = {}
+
+
+def _pieza_de_caja(r) -> dict:
+    return {"id": r["id"], "tipo": r["tipo"], "dinamicas": json.loads(r["filas"]), "copy": json.loads(r["copy"]) if r["copy"] else IA.vacio(r["tipo"])}
+
+
+def _archivo_fondo(pid: int, zid: int, formato: str) -> Path | None:
+    """El archivo del fondo de esa caja: el propio de la dinámica si lo tiene y, si no, el general."""
+    for cual in (zid, None):
+        f = _archivo_look(pid, cual, formato)
+        if f.exists():
+            return f
+    return None
+
+
+def _firma(f: Path | None) -> str:
+    if not f or not f.exists():
+        return ""
+    st = f.stat()
+    return f"{st.st_mtime_ns}:{st.st_size}"
+
+
+def _clave_caja(pid: int, p: dict, formato: str, con_look: bool) -> str:
+    import hashlib
+    fila = p["dinamicas"][0][0]
+    captura = _carpeta_look(pid) / fila["captura"] if fila.get("captura") else None
+    datos = json.dumps([VERSION_DIBUJO, p["tipo"], p["copy"], fila, formato, _firma(captura), _firma(_archivo_fondo(pid, p["id"], formato)) if con_look else ""],
+                       sort_keys=True, ensure_ascii=False, default=str)
+    return hashlib.sha1(datos.encode()).hexdigest()[:24]
+
+
+def _dibujar_caja(pid: int, p: dict, formato: str, con_look: bool):
+    fila = p["dinamicas"][0][0]
+    f = _archivo_fondo(pid, p["id"], formato) if con_look else None
+    fondo = f.read_bytes() if f else None
+    if p["tipo"] == "tarjeta_portada":
+        return WT.portada_img(formato, p["copy"], fila.get("cadenas", []), fondo)
+    ruta = _carpeta_look(pid) / fila["captura"] if fila.get("captura") else None
+    return WT.dinamica_img(formato, p["copy"], fila, fila.get("cadena", "jumbo"), ruta, fondo)
+
+
+def _caja(pid: int, p: dict, formato: str, con_look: bool) -> bytes:
+    """La caja en JPEG a la escala de la PPT. Si ya se dibujó (misma pieza, mismo texto, mismo fondo) sale del disco."""
+    carpeta = _carpeta_look(pid) / "cache"
+    arch = carpeta / f"{_clave_caja(pid, p, formato, con_look)}.jpg"
+    if arch.exists():
+        return arch.read_bytes()
+    with _DIBUJO:
+        if arch.exists():                                                # otra petición la dibujó mientras esperábamos
+            return arch.read_bytes()
+        jpeg = WT.a_jpeg(_dibujar_caja(pid, p, formato, con_look), ESCALA_CAJA)
+        carpeta.mkdir(parents=True, exist_ok=True)
+        tmp = arch.with_suffix(".tmp")
+        tmp.write_bytes(jpeg)
+        tmp.replace(arch)
+        return jpeg
+
+
+def _reducir(jpeg: bytes, ancho: int) -> bytes:
+    from PIL import Image
+    with Image.open(io.BytesIO(jpeg)) as im:
+        im = im.convert("RGB")
+        im = im.resize((ancho, max(1, round(im.height * ancho / im.width))), Image.LANCZOS)
+        b = io.BytesIO()
+        im.save(b, "JPEG", quality=82)
+        return b.getvalue()
+
+
+def _hay_fondos(pid: int) -> bool:
+    return any(_carpeta_look(pid).glob("look-*.jpg")) if _carpeta_look(pid).exists() else False
+
+
+def _cajas_pendientes(pid: int) -> tuple[int, int, list]:
+    """(hechas, total, faltan) de las cajas con el look puesto (o en grises, si Creativo todavía no subió fondo)."""
+    con = _hay_fondos(pid)
+    with db() as c:
+        rs = c.execute("SELECT * FROM plan_pieza WHERE plan_id=? AND tipo IN ('tarjeta','tarjeta_portada') ORDER BY orden", (pid,)).fetchall()
+    faltan, total = [], 0
+    for r in rs:
+        p = _pieza_de_caja(r)
+        for fm in WT.FORMATOS:
+            total += 1
+            if not (_carpeta_look(pid) / "cache" / f"{_clave_caja(pid, p, fm, con)}.jpg").exists():
+                faltan.append((p, fm, con))
+    return total - len(faltan), total, faltan
+
+
+def progreso_cajas(pid: int) -> dict:
+    hechas, total, _ = _cajas_pendientes(pid)
+    return {"hechas": hechas, "total": total, "listo": hechas >= total, "trabajando": pid in _calentando and _calentando[pid].is_alive()}
+
+
+def calentar(pid: int):
+    """Deja dibujadas, en segundo plano y de a una, las cajas que faltan. Se llama al subir o quitar un fondo y al abrir la pantalla de Creativo."""
+    if pid in _calentando and _calentando[pid].is_alive():
+        return
+
+    def correr():
+        try:
+            _, _, faltan = _cajas_pendientes(pid)
+            for p, fm, con in faltan:
+                _caja(pid, p, fm, con)
+            _limpiar_cajas(pid)
+        except Exception:
+            pass
+        finally:
+            _calentando.pop(pid, None)
+    t = threading.Thread(target=correr, daemon=True)
+    _calentando[pid] = t
+    t.start()
+
+
+def _limpiar_cajas(pid: int):
+    """Borra las cajas guardadas que ya no corresponden a ningún texto ni fondo (queda lo vigente, en grises y con look)."""
+    carpeta = _carpeta_look(pid) / "cache"
+    if not carpeta.exists():
+        return
+    with db() as c:
+        rs = c.execute("SELECT * FROM plan_pieza WHERE plan_id=? AND tipo IN ('tarjeta','tarjeta_portada')", (pid,)).fetchall()
+    vigentes = {f"{_clave_caja(pid, _pieza_de_caja(r), fm, con)}.jpg" for r in rs for fm in WT.FORMATOS for con in (False, True)}
+    for f in carpeta.glob("*.jpg"):
+        if f.name not in vigentes:
+            f.unlink(missing_ok=True)
 
 
 def _piezas_de_salida(filas, defectos: dict) -> list[dict]:
@@ -906,14 +1032,14 @@ def ppt(pid: int, formatos: list[str] | None = None, con_look: bool = False) -> 
     m = _meta(p)
     opc = {**OPCIONES_DEFECTO, **m.get("opciones", {})}
     if m.get("biblia") == "tarjeta":
-        look = _leer_fondos(pid) if con_look else None
-        if con_look and not look:
+        if con_look and not _hay_fondos(pid):
             raise ErrorPlan("Primero sube el fondo: la PPT con look lleva de fondo en cada caja el diseño del Equipo Creativo.", 409)
         datos = PPTT.construir({"nombre": p["nombre"], "campana": opc["campana"], "aprobado": a, "referencias": _referencias_para_ppt(pid, m),
                                 "capturas": str(config.UPLOADS / "plan-tarjeta" / str(pid)), "generaciones": m.get("generaciones", []),
-                                "formatos": formatos or ["historia", "post"], "look": look},
+                                "formatos": formatos or ["historia", "post"],
+                                "cajas": lambda pz, fm: _caja(pid, pz, fm, con_look)},         # las cajas salen de la caché; las que faltan se dibujan de a una
                                _piezas_de_salida(filas, defectos))
-        return datos, PPTT.nombre_descarga(p["nombre"], bool(look))
+        return datos, PPTT.nombre_descarga(p["nombre"], con_look)
     if con_look:
         raise ErrorPlan("El look solo aplica a la PPT de ofertas de Tarjeta.", 404)
     datos = PPT.construir({"nombre": p["nombre"], "biblia": m.get("biblia", "electro"), "campana": opc["campana"], "duracion_spot": opc["duracion_spot"],
@@ -929,18 +1055,6 @@ def _carpeta_look(pid: int) -> Path:
 def _archivo_look(pid: int, cual, formato: str) -> Path:
     """El fondo de una caja: `cual` es None para el general (todas las dinámicas) o el id de la pieza que tiene el suyo."""
     return _carpeta_look(pid) / (f"look-general-{formato}.jpg" if cual is None else f"look-p{cual}-{formato}.jpg")
-
-
-def _leer_fondos(pid: int) -> dict | None:
-    """{'general': {'historia': bytes, 'post': bytes} | None, 'piezas': {id de pieza: {...}}} con los fondos que subió Creativo."""
-    def par(cual):
-        f = {k: _archivo_look(pid, cual, k) for k in WT.FORMATOS}
-        return {k: v.read_bytes() for k, v in f.items()} if all(v.exists() for v in f.values()) else None
-    with db() as c:
-        ids = [r["id"] for r in c.execute("SELECT id FROM plan_pieza WHERE plan_id=? AND tipo IN ('tarjeta','tarjeta_portada')", (pid,))]
-    propios = {i: p for i in ids if (p := par(i))}
-    general = par(None)
-    return {"general": general, "piezas": propios} if general or propios else None
 
 
 def _plan_tarjeta(c, pid: int):
@@ -982,9 +1096,17 @@ def creativo_lista() -> list[dict]:
         return out
 
 
-def creativo_detalle(pid: int) -> dict:
+def creativo_detalle(pid: int, calentando: bool = False) -> dict:
+    """El detalle de una PPT para Creativo. Con `calentando`, además deja en marcha el dibujo de las cajas que falten y dice cómo van."""
     with db() as c:
-        return _creativo_json(c, _plan_tarjeta(c, pid))
+        d = _creativo_json(c, _plan_tarjeta(c, pid))
+    if calentando:
+        pr = progreso_cajas(pid)
+        if not pr["listo"]:
+            calentar(pid)
+            pr["trabajando"] = True
+        d["cajas"] = pr
+    return d
 
 
 def _guardar_fondos(pid: int, cual, imagenes: dict[str, bytes]):
@@ -1003,13 +1125,14 @@ def guardar_look(pid: int, archivos: list[tuple[str, bytes]], nombre: str) -> di
     except LK.ErrorLook as e:
         raise ErrorPlan(str(e), 422)
     _guardar_fondos(pid, None, imagenes)
+    calentar(pid)
     with db() as c:
         p = _plan_tarjeta(c, pid)
         m = _meta(p)
         look = m.setdefault("look", {})
         look["general"] = {"nombres": [Path(n or "fondo").name[:120] for n, _ in archivos], "por": nombre, "ts": time.time()}
         c.execute("UPDATE plan SET meta=? WHERE id=?", (json.dumps(m, ensure_ascii=False, default=str), pid))
-        return _creativo_json(c, _plan_tarjeta(c, pid))
+    return creativo_detalle(pid, calentando=True)
 
 
 def guardar_look_pieza(pid: int, zid: int, archivo: str, contenido: bytes, nombre: str) -> dict:
@@ -1023,12 +1146,13 @@ def guardar_look_pieza(pid: int, zid: int, archivo: str, contenido: bytes, nombr
     except LK.ErrorLook as e:
         raise ErrorPlan(str(e), 422)
     _guardar_fondos(pid, zid, imagenes)
+    calentar(pid)
     with db() as c:
         p = _plan_tarjeta(c, pid)
         m = _meta(p)
         m.setdefault("look", {}).setdefault("piezas", {})[str(zid)] = {"nombre": Path(archivo or "fondo").name[:120], "por": nombre, "ts": time.time()}
         c.execute("UPDATE plan SET meta=? WHERE id=?", (json.dumps(m, ensure_ascii=False, default=str), pid))
-        return _creativo_json(c, _plan_tarjeta(c, pid))
+    return creativo_detalle(pid, calentando=True)
 
 
 def quitar_look(pid: int, zid: int | None = None) -> dict:
@@ -1045,7 +1169,8 @@ def quitar_look(pid: int, zid: int | None = None) -> dict:
         c.execute("UPDATE plan SET meta=? WHERE id=?", (json.dumps(m, ensure_ascii=False, default=str), pid))
     for k in WT.FORMATOS:
         _archivo_look(pid, zid, k).unlink(missing_ok=True)
-    return creativo_detalle(pid)
+    calentar(pid)
+    return creativo_detalle(pid, calentando=True)
 
 
 def look_miniatura(pid: int, cual: str) -> bytes:

@@ -45,6 +45,7 @@ function pintar() {
   const a = D.aprobado, vigente = a && a.vigente, look = D.look;
   const v = look ? Math.round(look.ts * 1000) : 0;
   const hayFondos = !!look || D.piezas.some(z => z.propio);
+  const preparando = D.cajas && !D.cajas.listo;
   X.shell(`<a class="sm volver" href="#/creativo">← Todas las PPT</a>
     <div style="margin-top:12px">${X.tit('Equipo Creativo · PPT con el look', X.esc(D.nombre))}</div>
     <div class="guia"><h2>1 · La PPT de Cuentas</h2>
@@ -63,14 +64,29 @@ function pintar() {
         <p class="xs muted" style="margin-top:10px">Subido por ${X.esc(look.por || '')} el ${X.fecha(look.ts, true)} · ${X.esc((look.nombres || []).join(', '))}</p>
         <div class="guia-bot"><button class="btn ghost" id="quitarLook">Quitar el fondo general</button></div>` : ''}</div>
     <div class="guia" style="margin-top:18px"><h2>4 · Cómo queda cada caja</h2>
+      ${preparando ? `<div class="aviso" id="prepara" style="margin-bottom:12px"><span class="spin"></span>&nbsp; Preparando las cajas: <b id="preparaN">${D.cajas.hechas} de ${D.cajas.total}</b>. En un momento quedan listas para ver y descargar.</div>` : ''}
       <p>Así se ve la historia de cada dinámica con su fondo. Para ver el post, descarga la PPT. Cada caja puede tener su propio fondo.</p>
       <div class="cajas">${D.piezas.map(tarjetaPieza).join('')}</div></div>
     <div class="guia" style="margin-top:18px"><h2>5 · Descarga la PPT con el look</h2>
       <p>La PPT es la de Cuentas, sin cambios; solo las cajas llevan tu fondo. Los textos y los elementos quedan adelante, como objetos editables en PowerPoint.</p>
       <div class="guia-bot"><select id="lookFormatos" aria-label="Qué piezas lleva la PPT"><option value="historia,post">Historias y posts</option><option value="historia">Solo historias (1080x1920)</option><option value="post">Solo posts (1080x1080)</option></select>
-        ${hayFondos && vigente ? `<a class="btn p" id="bajarLook" href="/api/creativo/${D.id}/ppt?formatos=historia,post">Descargar PPT con el look</a>` : '<button class="btn p" disabled>Descargar PPT con el look</button>'}</div>
-      ${hayFondos ? '' : '<p class="xs muted" style="margin-top:10px">Primero sube un fondo en el paso 3.</p>'}</div>`, ACTIVO);
+        ${hayFondos && vigente && !preparando ? `<a class="btn p" id="bajarLook" href="/api/creativo/${D.id}/ppt?formatos=historia,post">Descargar PPT con el look</a>` : '<button class="btn p" disabled>Descargar PPT con el look</button>'}</div>
+      ${hayFondos ? (preparando ? '<p class="xs muted" style="margin-top:10px">Se habilita cuando terminen de prepararse las cajas.</p>' : '') : '<p class="xs muted" style="margin-top:10px">Primero sube un fondo en el paso 3.</p>'}</div>`, ACTIVO);
   enlazar();
+  if (preparando) vigilar();
+}
+
+// Mientras se dibujan las cajas en el servidor (una vez, de a una) se mira cada par de segundos cómo van; al terminar se repinta la pantalla.
+function vigilar() {
+  X.poll(async () => {
+    try {
+      const nuevo = await X.api('/creativo/' + D.id);
+      D = nuevo;
+      const n = X.$('preparaN');
+      if (n && D.cajas) n.textContent = `${D.cajas.hechas} de ${D.cajas.total}`;
+      if (!D.cajas || D.cajas.listo) { X.parar(); pintar(); }
+    } catch (e) { X.parar(); X.toast(e.message, true); }
+  }, 2000);
 }
 
 function enlazar() {
