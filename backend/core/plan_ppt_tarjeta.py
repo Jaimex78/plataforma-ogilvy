@@ -270,5 +270,8 @@ def construir(plan: dict, piezas: list[dict]) -> bytes:
 
 
 def nombre_descarga(nombre: str) -> str:
-    base = re.sub(r"[^\w\- ]+", "", nombre, flags=re.U).strip() or "ofertas"
+    base = re.sub(r"^\s*tarjeta\s*[·\-]\s*", "", nombre, flags=re.I)      # el plan se llama «Tarjeta · Jumbo y Metro · ...»
+    base = re.sub(r"\s*[·|]\s*", " - ", base)
+    base = re.sub(r"[^\w\- ]+", "", base, flags=re.U)
+    base = re.sub(r"\s+", " ", base).strip() or "ofertas"
     return f"CENCOSUD - TARJETA - {base[:70]}.pptx"
