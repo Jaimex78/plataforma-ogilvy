@@ -32,7 +32,7 @@ def ubicar(captura_gris: np.ndarray, paginas: list[dict], top: int = 3) -> list[
                 mejor = (float(mv), (loc[0], loc[1], loc[0] + tt.shape[1], loc[1] + tt.shape[0], float(s)))
         if mejor[1]:
             x0, y0, x1, y1, s = mejor[1]
-            res.append({"cadena": p["cadena"], "pagina": p["pagina"], "puntaje": round(mejor[0], 3),
+            res.append({"cadena": p["cadena"], "pagina": p["pagina"], "archivo": p.get("archivo"), "puntaje": round(mejor[0], 3),
                         "bbox_pts": (x0, y0, x1, y1), "escala": round(s, 2)})
     res.sort(key=lambda r: -r["puntaje"])
     return res[:top]

@@ -506,7 +506,7 @@ def trabajo(tid: int, u: dict = Depends(TARJETA)):
             m = c.execute("SELECT nombre,anio,mes FROM biblioteca WHERE id=?", (r["matriz_id"],)).fetchone()
             mat = dict(m) if m else None
     reales = [x for x in caps if not x["duplicada_de"]]
-    r.update({"paginas_pdf": pdf, "matriz": mat, "capturas": caps,
+    r.update({"paginas_pdf": pdf, "matriz": mat, "capturas": caps, "sugerida": servicio.sugerir_matriz(tid, r["cadena"]) if pdf else None,
               "pendientes": sum(1 for x in reales if x["estado"] == "pendiente")})
     return r
 

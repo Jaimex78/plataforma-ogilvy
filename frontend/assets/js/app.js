@@ -437,6 +437,10 @@ async function subirA(tid, ruta, files) {
   } catch (x) { toast(x.message, true); return false; }
 }
 
+// Por el nombre de los PDF (y su fecha) la plataforma sabe qué matriz corresponde; si no es la elegida, lo dice y deja cambiarla con un clic.
+const bannerSugerida = t => t.sugerida && t.matriz_id !== t.sugerida.id
+  ? `<div class="aviso" style="margin:0 0 12px"><b>Por tus PDF (${esc(t.sugerida.motivo)}) parece que la matriz es:</b><br>${esc(t.sugerida.nombre)}
+      <div style="margin-top:8px"><button type="button" class="btn sm p" data-m="${t.sugerida.id}" data-c="${esc(t.cadena)}">Usar esta matriz</button></div></div>` : '';
 function selectorMatriz(t = J, bib = biblio, q = qBib, pref = '') {
   const k = q.trim().toLowerCase();
   const lista = bib.filter(m => !k || (m.nombre + ' ' + (m.hoja || '') + ' ' + m.vigencias.join(' ')).toLowerCase().includes(k));
@@ -444,7 +448,7 @@ function selectorMatriz(t = J, bib = biblio, q = qBib, pref = '') {
   const porAnio = {};
   lista.forEach(m => { ((porAnio[m.anio] ||= {})[m.mes] ||= []).push(m); });
   const anios = Object.keys(porAnio).sort((a, b) => b - a);
-  return `<input type="search" id="${pref}qb" placeholder="Buscar matriz" value="${esc(q)}" style="margin-bottom:10px">
+  return `${bannerSugerida(t)}<input type="search" id="${pref}qb" placeholder="Buscar matriz" value="${esc(q)}" style="margin-bottom:10px">
     <div class="acc">${anios.map((a, ia) => Object.keys(porAnio[a]).sort((x, y) => y - x).map((mes, im) => {
       const it = porAnio[a][mes];
       return `<details ${(ia === 0 && im === 0) || k ? 'open' : ''}><summary><span>${MESES[mes - 1]} ${a}</span><span class="muted xs">${it.length} ${it.length > 1 ? 'matrices' : 'matriz'}</span></summary>
@@ -466,7 +470,7 @@ function bloquesPrep(t, pref, bib, q, cambiandoMatriz) {
       ${zona(pref + 'z-zip', 'Arrastra el .zip de ' + esc(t.cadena === 'jumbo' ? 'Jumbo' : 'Metro'), 'el que viene anclado al correo', '')}</div>
     <div class="bloque rise"><div class="top"><span class="n">03</span><h2>Matriz</h2>${okMat ? `<span class="tag ok listo">${I.check}elegida</span>` : ''}</div>
       ${okMat && !pickMatriz ? `<div class="sel-matriz"><div><div class="cap">${MESES[t.matriz.mes - 1]} ${t.matriz.anio}</div><b>${esc(t.matriz.nombre)}</b></div>
-        <button class="btn sm ghost" id="${pref}cambiar" style="margin-left:auto">Cambiar</button></div>` : selectorMatriz(t, bib, q, pref)}</div>`;
+        <button class="btn sm ghost" id="${pref}cambiar" style="margin-left:auto">Cambiar</button></div>${bannerSugerida(t)}` : selectorMatriz(t, bib, q, pref)}</div>`;
 }
 
 function pantallaPreparar() {
@@ -628,8 +632,8 @@ function pantallaListo() {
 // Una campaña junta dos generaciones de siempre (una por cadena) en un solo flujo: se cargan las dos, se generan a la vez, se verifica lo
 // dudoso de cada una y al final salen un Excel por cadena y la primera PPT con las dos juntas, para el Equipo Creativo.
 const CAD = ['jumbo', 'metro'];
-let CP = { jumbo: null, metro: null, bib: { jumbo: [], metro: [] }, q: { jumbo: '', metro: '' }, cambiando: { jumbo: false, metro: false } };
-const hechaCad = c => !!CP[c] && ['revision', 'exportada'].includes(CP[c].estado);
+let CP = { jumbo: null, metro: null, bib: { jumbo: [], metro: [] }, q: { jumbo: '', metro: '' }, cambiando: { jumbo: false, metro: false }, reabierta: { jumbo: false, metro: false } };
+const hechaCad = c => !!CP[c] && !CP.reabierta[c] && ['revision', 'exportada'].includes(CP[c].estado);
 const llenaCad = c => !!CP[c] && (CP[c].capturas.length > 0 || CP[c].paginas_pdf > 0 || !!CP[c].matriz);
 const completaCad = c => !!CP[c] && CP[c].capturas.some(x => !x.duplicada_de) && CP[c].paginas_pdf > 0 && !!CP[c].matriz;
 async function cargarCampana() {
@@ -638,7 +642,7 @@ async function cargarCampana() {
 async function vistaCampana(gid) {
   clearInterval(timer);
   GRUPO = await api('/campanas/' + gid);
-  CP.cambiando = { jumbo: false, metro: false };
+  CP.cambiando = { jumbo: false, metro: false }; CP.reabierta = { jumbo: false, metro: false };
   await cargarCampana();
   if (CAD.some(c => CP[c] && CP[c].estado === 'cruzando')) return progresoCampana();
   const sinGenerar = CAD.filter(c => CP[c] && CP[c].estado === 'borrador' && llenaCad(c));
@@ -747,12 +751,17 @@ async function listoCampana() {
     const d = datos[c];
     if (!d) return `<section class="cad-res vacia"><div class="cad-cab"><img class="logo-cadena" src="/assets/tc/logo-${c}.png" alt=""><h2>${NOMC[c]}</h2></div>
       <p class="sm muted">No se cargó esta vez.</p><button class="btn sm" type="button" data-cargar="${c}">Cargar ${NOMC[c]}</button></section>`;
+    const sug = CP[c].sugerida && CP[c].matriz_id !== CP[c].sugerida.id ? CP[c].sugerida : null;
+    const nada = d.ok === 0 && d.cs.length > 0;
+    const aviso = nada ? `<div class="aviso warn" style="margin-bottom:10px"><b>Ninguna captura coincidió con la matriz elegida.</b> ${sug ? `Por tus PDF (${esc(sug.motivo)}) parece que corresponde <b>${esc(sug.nombre)}</b>.` : 'Revisa que sea la matriz de esta semana y del mismo tipo de pieza (volante, octavilla, folleto…).'}</div>`
+      : sug ? `<div class="aviso" style="margin-bottom:10px"><b>Ojo:</b> por tus PDF (${esc(sug.motivo)}) parece que la matriz es <b>${esc(sug.nombre)}</b>, y elegiste otra.</div>` : '';
     return `<section class="cad-res"><div class="cad-cab"><img class="logo-cadena" src="/assets/tc/logo-${c}.png" alt=""><h2>${NOMC[c]}</h2></div>
-      <div class="num-g">${d.ok} dinámica${d.ok === 1 ? '' : 's'}</div>
+      ${aviso}<div class="num-g">${d.ok} dinámica${d.ok === 1 ? '' : 's'}</div>
       <p class="sm muted">${d.auto} las reconoció la plataforma sola${d.ok - d.auto ? ` · ${d.ok - d.auto} las verificaste tú` : ''}${d.sin ? ` · <b>${d.sin}</b> sin cruce` : ''}${d.pend ? ` · <b>${d.pend}</b> sin revisar` : ''}.</p>
       ${d.pend ? `<div class="aviso">Quedan ${d.pend} sin verificar: irán a la hoja «Sin cruce» del Excel.<br><button class="btn sm" data-pend="${c}" style="margin-top:8px">Verificarlas ahora</button></div>` : ''}
       <div class="botones" style="margin-top:10px"><button class="btn p" data-excel-c="${c}" ${d.ok ? '' : 'disabled'}>Descargar Excel de ${NOMC[c]}</button></div>
       ${enlaceJsonHtml(CP[c].id, NOMC[c])}
+      <div class="botones" style="margin-top:10px">${sug ? `<button class="btn p sm" type="button" data-regenerar="${c}:${sug.id}">Usar esa matriz y volver a generar</button>` : ''}<button class="btn ghost sm" type="button" data-cambiar-matriz="${c}">Cambiar la matriz y volver a generar</button></div>
       <details style="margin-top:14px"><summary class="sm" style="cursor:pointer"><b>Revisar una dinámica</b></summary>
         <div class="thumbs" style="margin-top:12px">${d.cs.map(x => `<span data-rev="${c}:${x.id}" style="cursor:pointer;position:relative"><img data-api-src="/api/trabajos/${CP[c].id}/capturas/${x.id}/imagen" title="${esc(x.nombre)}" style="${x.estado !== 'confirmada' ? 'outline:2px solid var(--red)' : ''}"></span>`).join('')}</div></details></section>`;
   };
@@ -780,6 +789,20 @@ async function listoCampana() {
   document.querySelectorAll('[data-rev]').forEach(d => d.onclick = async () => {
     const [c, id] = d.dataset.rev.split(':'); J = CP[c]; caps = await api(`/trabajos/${J.id}/capturas`);
     cola = [+id]; qi = 0; soloUna = true; pantallaVerificar();
+  });
+  // volver a leer una cadena con otra matriz: se conservan las capturas y los PDF; lo verificado a mano se pierde, y se avisa antes
+  const seguroRehacer = c => !(datos[c] && datos[c].cs.some(x => x.estado === 'confirmada' && !(x.decision && x.decision.auto))) || confirm('Se volverá a leer esta cadena y se pierden las verificaciones que hiciste a mano. ¿Seguir?');
+  document.querySelectorAll('[data-regenerar]').forEach(b => b.onclick = async () => {
+    const [c, mid] = b.dataset.regenerar.split(':');
+    if (!seguroRehacer(c)) return;
+    b.disabled = true;
+    try { await api(`/trabajos/${CP[c].id}/matriz`, { method: 'PUT', body: { matriz_id: +mid } }); await api(`/trabajos/${CP[c].id}/generar`, { method: 'POST' }); await cargarCampana(); progresoCampana(); }
+    catch (x) { toast(x.message, true); b.disabled = false; }
+  });
+  document.querySelectorAll('[data-cambiar-matriz]').forEach(b => b.onclick = async () => {
+    const c = b.dataset.cambiarMatriz;
+    if (!seguroRehacer(c)) return;
+    CP.reabierta[c] = true; CP.cambiando[c] = true; CP.bib[c] = await api('/biblioteca?cadena=' + c); prepararCampana();
   });
   document.querySelectorAll('[data-cargar]').forEach(b => b.onclick = async () => {
     const c = b.dataset.cargar; CP.bib[c] = await api('/biblioteca?cadena=' + c); prepararCampana();
