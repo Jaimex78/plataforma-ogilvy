@@ -222,6 +222,33 @@ def _recorte(pag: dict, bbox, destino: Path):
     pix.save(str(destino))
 
 
+_sugeridas: dict = {}
+
+
+def sugerir_matriz(campana_id: int, cadena: str) -> dict | None:
+    """La matriz de la biblioteca que corresponde a los PDF de esta generación, o None si no hay una clara. Nunca rompe la pantalla."""
+    try:
+        import pymupdf
+        from . import biblioteca as bib, sugerir
+        d = config.UPLOADS / str(campana_id) / "pdf" / cadena
+        archivos = sorted(d.glob("*.pdf")) if d.exists() else []
+        if not archivos:
+            return None
+        clave = (campana_id, tuple((a.name, a.stat().st_mtime_ns) for a in archivos))
+        if clave not in _sugeridas:
+            texto = ""
+            try:
+                with pymupdf.open(archivos[0]) as doc:
+                    texto = doc[0].get_text()[:600] if len(doc) else ""
+            except Exception:
+                pass
+            _sugeridas.clear() if len(_sugeridas) > 100 else None
+            _sugeridas[clave] = sugerir.sugerir([a.name for a in archivos], texto, [{"id": m["id"], "nombre": m["nombre"], "vigencias": m["vigencias"]} for m in bib.listar(cadena)])
+        return _sugeridas[clave]
+    except Exception:
+        return None
+
+
 def _estado(campana_id, progreso=None, mensaje=None, estado=None):
     with db() as c:
         if progreso is not None:
@@ -259,7 +286,7 @@ def ejecutar_cruce(campana_id: int):
             ubic = ubicar.ubicar(img, paginas) if paginas else []
             lineas = ocr.leer(ruta)
             mejor = ubic[0] if ubic else None
-            pag = next((p for p in paginas if mejor and p["pagina"] == mejor["pagina"]), None)
+            pag = next((p for p in paginas if mejor and p["pagina"] == mejor["pagina"] and p["archivo"] == mejor.get("archivo")), None)       # por archivo: dos PDF no son la misma página
             fiable = bool(pag and mejor["puntaje"] >= 0.5)
             zona = pdfs.texto_en_zona(pag, mejor["bbox_pts"]) if fiable else ""
             lect = cruce.lectura_de(" ".join(lineas), zona)

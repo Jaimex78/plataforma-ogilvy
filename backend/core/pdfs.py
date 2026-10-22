@@ -21,7 +21,15 @@ def cadena_de_nombre(nombre: str) -> str:
 
 def numero_de_pagina(nombre: str) -> int | None:
     m = re.search(r"(?:^|[_\s/])P0*(\d{1,2})(?=[_\s.])", nombre, re.I)
-    return int(m.group(1)) if m else None
+    if m:
+        return int(m.group(1))
+    # Metro entrega a veces la hoja en dos PDF, «Tiro» (el frente, página 1) y «Retiro» (el reverso, página 2): sin número en el nombre
+    n = nombre.lower()
+    if re.search(r"\bretiro\b", n):
+        return 2
+    if re.search(r"\btiro\b", n):
+        return 1
+    return None
 
 
 def descomprimir(zip_path: Path, destino: Path) -> list[Path]:
@@ -46,9 +54,23 @@ def descomprimir(zip_path: Path, destino: Path) -> list[Path]:
 def cargar_paginas(pdfs: list[Path], cadena: str) -> list[dict]:
     """Por cada PDF: número de página, texto, palabras con posición e imagen en escala de grises."""
     paginas = []
-    for pdf in pdfs:
-        n = numero_de_pagina(pdf.name)
-        doc = pymupdf.open(pdf)
+    docs = [(pdf, pymupdf.open(pdf)) for pdf in pdfs]
+    # Cada PDF de una sola página lleva su número (del nombre) y dos PDF nunca comparten número: sin él, la captura se buscaba y se leía
+    # en el PDF equivocado. Los que no traen número o lo repiten reciben el primero libre, por orden de nombre.
+    numeros: dict = {}
+    usados = set()
+    for pdf, doc in docs:
+        n = numero_de_pagina(pdf.name) if len(doc) == 1 else None
+        if n is not None and n not in usados:
+            numeros[pdf] = n
+            usados.add(n)
+    for pdf, doc in docs:
+        if len(doc) == 1 and pdf not in numeros:
+            n = next(i for i in range(1, 100) if i not in usados)
+            numeros[pdf] = n
+            usados.add(n)
+    for pdf, doc in docs:
+        n = numeros.get(pdf)
         for k, page in enumerate(doc):
             num = n if n is not None and len(doc) == 1 else (k + 1)
             pix = page.get_pixmap(dpi=DPI_BUSQUEDA)
