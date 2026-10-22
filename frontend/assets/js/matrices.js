@@ -158,11 +158,20 @@ function enlazarSubida() {
         <p class="xs muted" style="margin-bottom:8px">Están marcadas las que se van a publicar. Desmarca las que no deban usarse.</p>
         ${a.sin_cadena.length ? `<div class="aviso warn">No pude saber si es de Jumbo o de Metro: ${X.esc(a.sin_cadena.join(', '))}. Esas hojas se omiten.</div>` : ''}
         ${sinEst ? `<div class="aviso warn">${sinEst} hoja${sinEst > 1 ? 's' : ''} sin la columna «estatus» (matrices que todavía no pasaron por aprobación). Desmárcalas si no deben usarse.</div>` : ''}
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:10px 0 0"><button type="button" class="btn sm ghost" id="marcarTodas">Marcar todas</button><button type="button" class="btn sm ghost" id="desmarcarTodas">Desmarcar todas</button><span class="xs muted" id="contMarcadas" aria-live="polite"></span></div>
         <div style="max-height:340px;overflow:auto;border:1px solid var(--g150);border-radius:12px;margin:10px 0">${a.hojas.map((h, i) => `
           <label class="fila-ok" style="cursor:pointer;padding:9px 14px;gap:12px;border-top:${i ? '' : '0'}"><span style="display:flex;gap:10px;align-items:center;min-width:0"><input type="checkbox" data-h="${X.esc(h.hoja)}" ${h.accion === 'igual' || !h.cadena ? '' : 'checked'} ${h.cadena ? '' : 'disabled'} style="accent-color:var(--primario)">
             <span style="min-width:0"><b class="sm">${X.esc(h.nombre)}</b> <span class="tag ${h.cadena === 'jumbo' ? 'ok' : 'gris'}">${X.esc(h.cadena || '?')}</span>${h.antes ? ` <span class="xs muted">(antes: «${X.esc(h.antes)}»)</span>` : ''}<br><span class="xs muted">${h.filas} filas · vigencia ${X.esc(h.vigencias.slice(0, 1).join('') || 'sin vigencia')} · queda en ${mesNombre(h.mes)} ${h.anio}${h.tiene_estatus ? '' : ' · sin estatus'}</span></span></span>${tag(h)}</label>`).join('')}</div>
         <label class="sm" style="display:flex;gap:10px;margin:12px 0;cursor:pointer"><input type="checkbox" id="lok" style="accent-color:var(--primario)"><span>Confirmo que son las matrices <b>aprobadas</b> que el equipo debe usar.</span></label>
         <button class="btn p" id="publ">Publicar las hojas marcadas</button>`;
+      // «Marcar todas» y «Desmarcar todas» solo cambian las casillas de la lista (las hojas sin cadena siguen bloqueadas); publicar sigue igual.
+      const casillas = () => [...document.querySelectorAll('#form-l [data-h]:not(:disabled)')];
+      const contar = () => { const t = casillas(); X.$('contMarcadas').textContent = `${t.filter(c => c.checked).length} de ${t.length} marcadas`; };
+      const marcar = v => { casillas().forEach(c => { c.checked = v; }); contar(); };
+      X.$('marcarTodas').onclick = () => marcar(true);
+      X.$('desmarcarTodas').onclick = () => marcar(false);
+      X.$('form-l').onchange = e => { if (e.target.matches && e.target.matches('[data-h]')) contar(); };
+      contar();
       X.$('publ').onclick = async () => {
         const marcadas = [...document.querySelectorAll('#form-l [data-h]:checked')].map(c => c.dataset.h);
         if (!marcadas.length) return X.toast('Marca al menos una hoja.', true);
