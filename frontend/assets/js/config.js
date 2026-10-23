@@ -115,9 +115,9 @@ async function secRetencion() {
     } };
 }
 
-// Los dos apartados de Jumbo viven en plan.js (junto al módulo al que pertenecen).
-const secIA = async () => ({ html: '<div id="cfgIA"></div>', bind: raiz => import('./plan.js' + V).then(m => m.panelIA(X, raiz.querySelector('#cfgIA'))) });
-const secAprendizaje = async () => ({ html: '<div id="cfgAp"></div>', bind: raiz => import('./plan.js' + V).then(m => m.panelAprendizaje(X, raiz.querySelector('#cfgAp'))) });
+// Los apartados del plan de medios (Jumbo y Metro) viven en plan.js (junto al módulo al que pertenecen).
+const secIA = cli => async () => ({ html: '<div id="cfgIA"></div>', bind: raiz => import('./plan.js' + V).then(m => m.panelIA(X, raiz.querySelector('#cfgIA'), cli)) });
+const secAprendizaje = cli => async () => ({ html: '<div id="cfgAp"></div>', bind: raiz => import('./plan.js' + V).then(m => m.panelAprendizaje(X, raiz.querySelector('#cfgAp'), cli)) });
 const secBackupPlan = async () => ({ html: '<div id="cfgBk"></div>', bind: raiz => import('./plan.js' + V).then(m => m.panelBackup(X, raiz.querySelector('#cfgBk'))) });
 
 // ---------------------------------------------------------------- registro: qué apartados tiene cada configuración
@@ -137,15 +137,20 @@ const DE_CLIENTE = {
     { id: 'columnas', titulo: 'Columnas del Excel', desc: 'Lo que recibe el equipo en Jumbo y en Metro, y en qué orden.', icono: 'columnas', render: secColumnas },
     { id: 'retencion', titulo: 'Retención de archivos', desc: 'Cuánto se conservan las capturas, los PDF y los Excel.', icono: 'retencion', render: secRetencion },
   ],
-  jumbo: [
-    { id: 'ia', titulo: 'IA para los copys', desc: 'Llave de OpenAI, modelo y guía de voz de Jumbo.', icono: 'ia', render: secIA,
-      estado: async () => { const d = await X.api('/ia'); return d.configurada ? ['ok', 'Llave guardada'] : ['rev', 'Sin llave: copys de muestra']; } },
-    { id: 'aprendizaje', titulo: 'Lo que ha aprendido el plan', desc: 'Diagramaciones y copys que el cliente ha dejado; se puede borrar.', icono: 'aprendizaje', render: secAprendizaje,
-      estado: async () => { const d = await X.api('/plan-aprendizaje'); const n = d.diagramaciones.length + Object.values(d.copys_aprobados).reduce((a, b) => a + b, 0); return ['', n ? 'Aprendiendo' : 'Sin datos todavía']; } },
+  jumbo: dePlanDeMedios('jumbo', 'Jumbo'),
+  metro: dePlanDeMedios('metro', 'Metro'),
+};
+
+function dePlanDeMedios(cli, nombre) {
+  return [
+    { id: 'ia', titulo: 'IA para los copys', desc: `Llave de OpenAI, modelo y guía de voz de ${nombre}.`, icono: 'ia', render: secIA(cli),
+      estado: async () => { const d = await X.api('/ia?consultar=false&cliente=' + cli); return d.configurada ? ['ok', 'Llave guardada'] : ['rev', 'Sin llave: copys de muestra']; } },
+    { id: 'aprendizaje', titulo: 'Lo que ha aprendido el plan', desc: 'Diagramaciones y copys que el cliente ha dejado; se puede borrar.', icono: 'aprendizaje', render: secAprendizaje(cli),
+      estado: async () => { const d = await X.api('/plan-aprendizaje?cliente=' + cli); const n = d.diagramaciones.length + Object.values(d.copys_aprobados).reduce((a, b) => a + b, 0); return ['', n ? 'Aprendiendo' : 'Sin datos todavía']; } },
     { id: 'backup', titulo: 'Backup de los Excel del plan', desc: 'A los cuántos días pasan a la carpeta de backup, sin borrarse.', icono: 'backup', render: secBackupPlan,
       estado: async () => { const d = await X.api('/plan-backup'); return ['', d.dias ? `A los ${d.dias} días` : 'Apagado']; } },
-  ],
-};
+  ];
+}
 
 // ---------------------------------------------------------------- pantallas
 function entrada(cfg) {

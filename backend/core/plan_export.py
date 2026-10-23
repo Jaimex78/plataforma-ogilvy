@@ -1,6 +1,6 @@
-"""Excel de entrega del plan de medios de Jumbo.
+"""Excel de entrega del plan de medios (Jumbo o Metro: el nombre y el color son los de la marca del plan).
 
-Hoja «Plan Jumbo»: todas las hojas del cliente, solo Jumbo, una debajo de otra, con la columna Hoja al inicio y al final
+Hoja «Plan <marca>»: todas las hojas del cliente, solo la marca, una debajo de otra, con la columna Hoja al inicio y al final
 Propuesta copy, Origen del copy y Wireframe (la imagen va dentro del Excel).
 Hoja «Textos del mail»: asunto, preheader, portada y botón.
 Hoja «Limpieza»: qué se quitó y qué se corrigió, para que nadie dude de lo que no está."""
@@ -16,12 +16,10 @@ from openpyxl.drawing.image import Image as XLImage
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
-from . import plan_excel as X, plan_ia as IA, plan_wire as W
+from . import plan_excel as X, plan_ia as IA, plan_marca as PM, plan_wire as W
 
-VERDE = "00A651"
 FONDO_COPY, FONDO_AVISO = "F1FAF4", "FFF1D6"
 FINO = Side(style="thin", color="D5D8DD")
-GRUESO = Side(style="medium", color="00A651")
 ANCHOS = {"legales": 50, "no": 5, "agrupado": 15, "seccion": 9, "codigo": 17, "desc_sistema": 36, "desc_folleto": 30, "marca": 14, "dimensiones": 26,
           "caracteristicas": 40, "obs_agencia": 30, "foto": 10, "unidades": 9, "vigencia": 17, "pvp_regular": 14, "pvp_oferta": 14,
           "pvp_tmc": 14, "garantia": 10}
@@ -55,9 +53,12 @@ def _titulo_pieza(p: dict) -> str:
 
 def construir(plan: dict, piezas: list[dict], destino: Path) -> Path:
     """piezas: [{hoja, tipo, dinamicas, copy, origen, avisos, diag, alternativas}] en el orden del archivo."""
+    M = PM.de(plan.get("marca"))
+    VERDE = M["color"]       # el color de la marca (se llama así desde que solo había Jumbo)
+    GRUESO = Side(style="medium", color=VERDE)
     wb = Workbook()
     ws = wb.active
-    ws.title = "Plan Jumbo"
+    ws.title = f"Plan {M['nombre']}"
     extras = list(dict.fromkeys(k for p in piezas for g in p["dinamicas"] for f in g for k in f.get("extras", {})))
     CAMPOS = list(X.CAMPOS)
     if plan.get("meta", {}).get("biblia") == "food":
@@ -225,7 +226,7 @@ def construir(plan: dict, piezas: list[dict], destino: Path) -> Path:
     r = 1
     _poner(w3, r, 1, "Resumen por hoja", font=Font(bold=True, size=13))
     r += 1
-    for j, t in enumerate(("Hoja", "Tipo", "Filas en el archivo", "Filas de Jumbo", "Quitadas"), 1):
+    for j, t in enumerate(("Hoja", "Tipo", "Filas en el archivo", f"Filas de {M['nombre']}", "Quitadas"), 1):
         _poner(w3, r, j, t, font=Font(bold=True, color="FFFFFF"), fill=PatternFill("solid", fgColor=VERDE))
     for h in meta.get("hojas", []):
         r += 1
@@ -242,7 +243,7 @@ def construir(plan: dict, piezas: list[dict], destino: Path) -> Path:
             _poner(w3, r, 1, a)
     if meta.get("descartadas"):
         r += 2
-        _poner(w3, r, 1, "Filas que no son de Jumbo (no están en la hoja Plan Jumbo)", font=Font(bold=True, size=13))
+        _poner(w3, r, 1, f"Filas que no son de {M['nombre']} (no están en la hoja Plan {M['nombre']})", font=Font(bold=True, size=13))
         r += 1
         for j, t in enumerate(("Hoja", "Agrupado", "Detalle"), 1):
             _poner(w3, r, j, t, font=Font(bold=True, color="FFFFFF"), fill=PatternFill("solid", fgColor=VERDE))
@@ -258,7 +259,7 @@ def construir(plan: dict, piezas: list[dict], destino: Path) -> Path:
     return destino
 
 
-def nombre_descarga(nombre_origen: str) -> str:
+def nombre_descarga(nombre_origen: str, marca: str = PM.DEFECTO) -> str:
     base = re.sub(r"\.xlsx?m?$", "", nombre_origen, flags=re.I)
     base = re.sub(r"[^\w\- ]+", "", base, flags=re.U).strip() or "plan"
-    return f"Plan Jumbo - {base[:60]}.xlsx"
+    return f"Plan {PM.de(marca)['nombre']} - {base[:60]}.xlsx"

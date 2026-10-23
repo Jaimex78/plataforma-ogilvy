@@ -1,8 +1,9 @@
-"""Prueba de humo del plan de medios de Jumbo, para verificar un despliegue.
+"""Prueba de humo del plan de medios de Jumbo y de Metro, para verificar un despliegue.
 
 Levanta una instancia TEMPORAL de la plataforma con una base vacía en una carpeta aparte (no toca datos reales ni cuentas reales),
 entra con el administrador que ella misma crea, sube un Excel armado aquí (sin datos del cliente) y recorre el flujo completo:
-limpieza, copys de muestra, wireframes, Word, Excel de salida, configuración de la IA y backup. Al terminar la apaga y borra todo.
+limpieza, copys de muestra, wireframes, Word, Excel de salida, configuración de la IA y backup. Después hace lo mismo con Metro
+(el mismo Excel trae filas de las dos marcas) y revisa que cada marca vea solo lo suyo. Al terminar la apaga y borra todo.
 
     python -m tools.prueba_humo_plan            # desde la carpeta de la plataforma, con su entorno virtual
 
@@ -43,9 +44,11 @@ def libro() -> bytes:
                 ws.cell(row=i, column=j, value=v)
     hoja("Comercial", [[1, "Spot Jumbo", 42, "7700000000001", "Smart TV 43 MARCA + BARRA", "Smart TV 43", "MARCA", '43"', "Ref: X1", None, "ADJUNTA", 300, "08 AL 14 DE OCTUBRE", "$ 2.099.900", 849.9, 779.9, "2 AÑOS"],
                        [1, "Tv Metro", 40, "7700000000002", "Nevera de Metro", "Nevera", "OTRA", None, None, None, "ADJUNTA", 10, "08 AL 14 DE OCTUBRE", 1000000, 900000, 800000, "1 AÑO"]])
-    hoja("Digital", [[1, "Digital Jumbo", 40, "7700000000003", "Lavadora 23kg", "Lavadora carga superior", "LG", "65 x 106 cm", "Capacidad:23kg", "PRECIO SOLO VALIDO EN TIENDAS", "ADJUNTA", 90, "08 AL 14 DE OCTUBRE", 4459900, 2199899.9999999995, 1979900, "1 AÑO"]])
+    hoja("Digital", [[1, "Digital Jumbo", 40, "7700000000003", "Lavadora 23kg", "Lavadora carga superior", "LG", "65 x 106 cm", "Capacidad:23kg", "PRECIO SOLO VALIDO EN TIENDAS", "ADJUNTA", 90, "08 AL 14 DE OCTUBRE", 4459900, 2199899.9999999995, 1979900, "1 AÑO"],
+                     [2, "Digital Metro", 40, "7700000000005", "Freidora de aire 5 lt", "Freidora de aire", "OSTER", "30 x 35 cm", "Capacidad:5 lt", None, "ADJUNTA", 120, "08 AL 14 DE OCTUBRE", 499900, 329900, 299900, "1 AÑO"]])
     hoja("Mail FDS", [[1, "Mail Jumbo", 40, "7700000000004", "Nevecon 480 lt", "Nevecon Side by Side", "MABE", "91 x 177 cm", "Capacidad:480 lt", None, "ADJUNTA", 90, "08 AL 14 DE OCTUBRE", 4402900, 2469900, 2199900, "1 AÑO"],
-                      [2, "Mail Jumbo", 41, "LLAMADO", "¡RENUEVA TU HOGAR! Hasta 50% con TMC.", None, None, None, None, None, "ADJUNTA", 250, "08 AL 14 DE OCTUBRE", None, None, None, "1 AÑO"]])
+                      [2, "Mail Jumbo", 41, "LLAMADO", "¡RENUEVA TU HOGAR! Hasta 50% con TMC.", None, None, None, None, None, "ADJUNTA", 250, "08 AL 14 DE OCTUBRE", None, None, None, "1 AÑO"],
+                      [3, "Mail Metro", 41, "LLAMADO", "Hasta 40% en pequeños electrodomésticos con TMC.", None, None, None, None, None, "ADJUNTA", 200, "08 AL 14 DE OCTUBRE", None, None, None, "1 AÑO"]])
     b = io.BytesIO()
     wb.save(b)
     return b.getvalue()
@@ -85,7 +88,107 @@ def paso(nombre, ok, detalle=""):
         raise SystemExit(f"Falló: {nombre} {detalle}")
 
 
+def migracion():
+    """Una base de antes de Metro (plan_pref sin la columna cliente) queda con lo aprendido como de Jumbo."""
+    import sqlite3
+    tmp = Path(tempfile.mkdtemp(prefix="humo-migra-"))
+    try:
+        con = sqlite3.connect(tmp / "tarjeta.sqlite")
+        con.executescript("""CREATE TABLE plan_pref(tipo TEXT NOT NULL, campana TEXT NOT NULL, diag INTEGER NOT NULL, n INTEGER NOT NULL DEFAULT 0,
+                             actualizado REAL, PRIMARY KEY(tipo, campana, diag));
+                             INSERT INTO plan_pref VALUES('digital', 'aniversario', 1, 4, 0), ('mail', '', 2, 3, 0);""")
+        con.close()
+        env = {**os.environ, "TARJETA_DATA": str(tmp)}
+        r = subprocess.run([sys.executable, "-c", "from backend.db import conexion; conexion.iniciar(); conexion.iniciar()"], cwd=RAIZ, env=env, capture_output=True, text=True)
+        paso("Migración de lo aprendido (dos arranques seguidos)", r.returncode == 0, r.stderr[-300:])
+        con = sqlite3.connect(tmp / "tarjeta.sqlite")
+        filas = con.execute("SELECT cliente, tipo, campana, diag, n FROM plan_pref ORDER BY tipo").fetchall()
+        metro_ = con.execute("SELECT modulos FROM cliente WHERE slug='metro'").fetchone()
+        con.close()
+        paso("Lo aprendido antes queda como de Jumbo", filas == [("jumbo", "digital", "aniversario", 1, 4), ("jumbo", "mail", "", 2, 3)], str(filas))
+        paso("Metro queda creado con el plan de medios", metro_ == ('["plan_medios"]',), str(metro_))
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def metro(c, pid_jumbo: int):
+    print("Metro")
+    yo = c.pedir("GET", "/api/yo")[1]
+    m = next((k for k in yo["clientes"] if k["slug"] == "metro"), None)
+    paso("Metro tiene el módulo plan_medios", bool(m) and [x["id"] for x in m["modulos"]] == ["plan_medios"])
+    st, r = c.pedir("POST", "/api/plan?cliente=metro", archivo=("humo.xlsx", libro()))
+    paso("Sube el mismo Excel para Metro y deja solo lo de Metro", st == 200 and r["cliente"] == "metro" and r["marca"] == "Metro"
+         and [p["tipo"] for p in r["piezas"]] == ["spot", "digital", "mail"] and r["descartadas"] == 4, f"{st} {r.get('descartadas')}")
+    pid = r["id"]
+    paso("En Metro, el spot es la fila de Metro", "Nevera" in json.dumps(r["piezas"][0], ensure_ascii=False))
+    paso("El tono por defecto dice Metro", r["tonos"][0]["nombre"] == "La voz de siempre de Metro", r["tonos"][0]["nombre"])
+    lj, lm = c.pedir("GET", "/api/plan?cliente=jumbo")[1], c.pedir("GET", "/api/plan?cliente=metro")[1]
+    paso("Cada marca lista solo sus planes", [p["id"] for p in lj] == [pid_jumbo] and [p["id"] for p in lm] == [pid])
+    paso("Un cliente que no tiene plan de medios: 422", c.pedir("POST", "/api/plan?cliente=easy", archivo=("humo.xlsx", libro()))[0] == 422)
+    c.pedir("POST", f"/api/plan/{pid}/generar", {})
+    for _ in range(60):
+        e = c.pedir("GET", f"/api/plan/{pid}/estado")[1]
+        if e["estado"] in ("listo", "error"):
+            break
+        time.sleep(0.5)
+    paso("La redacción de Metro termina bien", e["estado"] == "listo", e["estado"])
+    d = c.pedir("GET", f"/api/plan/{pid}")[1]
+    texto = json.dumps([p["copy"] for p in d["piezas"]], ensure_ascii=False)
+    dig = next(p for p in d["piezas"] if p["tipo"] == "digital")
+    paso("Los textos de muestra dicen Metro y no Jumbo", "Metro" in texto and "Jumbo" not in texto and "jumbocolombia" not in texto)
+    paso("El cierre digital lleva a tiendasmetro.co", dig["copy"]["ci_url"] == "www.tiendasmetro.co", dig["copy"].get("ci_url"))
+    for p in d["piezas"]:
+        if p["wireframe"]:
+            st, png = c.pedir("GET", f"/api/plan/{pid}/piezas/{p['id']}/wireframe.png", crudo=True)
+            paso(f"Wireframe {p['tipo']} de Metro", st == 200 and png[:8] == b"\x89PNG\r\n\x1a\n")
+    paso("Arma el Excel de Metro", c.pedir("POST", f"/api/plan/{pid}/exportar", {})[0] == 200)
+    st, x = c.pedir("GET", f"/api/plan/{pid}/excel", crudo=True)
+    wb = openpyxl.load_workbook(io.BytesIO(x))
+    paso("Excel de Metro: hoja «Plan Metro» con el rojo de Metro", st == 200 and wb.sheetnames[0] == "Plan Metro"
+         and str(wb["Plan Metro"]["A1"].fill.fgColor.rgb).endswith("EE3124"), ", ".join(wb.sheetnames))
+    paso("Da el check en Metro", c.pedir("POST", f"/api/plan/{pid}/aprobar", {})[0] == 200)
+    st, datos = c.pedir("GET", f"/api/plan/{pid}/ppt", crudo=True)
+    from pptx import Presentation
+    prs = Presentation(io.BytesIO(datos))
+    portada = prs.slides[0]
+    textos = " ".join(sh.text_frame.text for sh in portada.shapes if sh.has_text_frame)
+    rojos = [sh for sh in portada.shapes if sh.fill.type == 1 and str(sh.fill.fore_color.rgb) == "EE3124"]
+    paso("PPT de Metro: portada con METRO y el rojo de Metro", "METRO" in textos and "JUMBO" not in textos and bool(rojos), textos[:60])
+    # cada marca aprende lo suyo
+    aj, am = c.pedir("GET", "/api/plan-aprendizaje?cliente=jumbo")[1], c.pedir("GET", "/api/plan-aprendizaje?cliente=metro")[1]
+    paso("Lo aprendido se separa por marca", len(aj["diagramaciones"]) == 2 and len(am["diagramaciones"]) == 2)
+    paso("Borrar lo aprendido de Metro no toca lo de Jumbo",
+         c.pedir("DELETE", "/api/plan-aprendizaje?cliente=metro")[1]["diagramaciones"] == [] and len(c.pedir("GET", "/api/plan-aprendizaje?cliente=jumbo")[1]["diagramaciones"]) == 2)
+    # guía de voz propia
+    ia = c.pedir("GET", "/api/ia?consultar=false&cliente=metro")[1]
+    paso("La guía de voz de Metro es la suya", ia["marca"] == "Metro" and "En Metro SÍ te alcanza para más" in ia["guia_defecto"] and ia["guia"] == "")
+    c.pedir("PUT", "/api/ia", {"guia": "Guía de prueba de Metro", "cliente": "metro"})
+    paso("Guardar la guía de Metro no cambia la de Jumbo", c.pedir("GET", "/api/ia?consultar=false&cliente=metro")[1]["guia"] == "Guía de prueba de Metro"
+         and c.pedir("GET", "/api/ia?consultar=false&cliente=jumbo")[1]["guia"] == "")
+    paso("Guía de un cliente sin plan de medios: 422", c.pedir("PUT", "/api/ia", {"guia": "x", "cliente": "tarjeta"})[0] == 422)
+    # permisos: quien solo tiene Jumbo no entra a Metro
+    clave = secrets.token_urlsafe(12) + "Aa1"
+    st, r = c.pedir("POST", "/api/usuarios", {"usuario": "solo.jumbo", "nombre": "Solo Jumbo", "correo": "solo.jumbo@example.com", "clave": clave,
+                                              "rol": "usuario", "acceso": {"jumbo": ["plan_medios"]}})
+    paso("Crea una persona con acceso solo a Jumbo", st == 200, str(r))
+    u = Cliente(c.base)
+    u.token = u.pedir("POST", "/api/login", {"usuario": "solo.jumbo", "clave": clave})[1]["token"]
+    nueva = secrets.token_urlsafe(12) + "Bb2"
+    u.token = u.pedir("POST", "/api/cambiar-clave", {"actual": clave, "nueva": nueva})[1]["token"]
+    paso("Ve los planes de Jumbo", u.pedir("GET", "/api/plan?cliente=jumbo")[0] == 200)
+    paso("No ve la lista de Metro", u.pedir("GET", "/api/plan?cliente=metro")[0] == 403)
+    paso("No abre un plan de Metro", u.pedir("GET", f"/api/plan/{pid}")[0] == 403)
+    paso("No sube un Excel a Metro", u.pedir("POST", "/api/plan?cliente=metro", archivo=("humo.xlsx", libro()))[0] == 403)
+    paso("No baja la PPT de Metro", u.pedir("GET", f"/api/plan/{pid}/ppt", crudo=True)[0] == 403)
+    paso("Quien no administra no oculta planes", u.pedir("POST", f"/api/plan/{pid}/ocultar", {"oculto": True})[0] == 403)
+    c.pedir("POST", f"/api/plan/{pid}/ocultar", {"oculto": True})
+    paso("Un plan oculto sale de la lista pero se sigue abriendo", c.pedir("GET", "/api/plan?cliente=metro")[1] == [] and c.pedir("GET", f"/api/plan/{pid}")[0] == 200)
+    c.pedir("POST", f"/api/plan/{pid}/ocultar", {"oculto": False})
+    paso("Y vuelve a la lista al mostrarlo", [p["id"] for p in c.pedir("GET", "/api/plan?cliente=metro")[1]] == [pid])
+
+
 def main():
+    migracion()
     tmp = Path(tempfile.mkdtemp(prefix="humo-plan-"))
     s = socket.socket()
     s.bind(("127.0.0.1", 0))
@@ -116,7 +219,7 @@ def main():
         paso("La configuración de la IA responde y no hay llave", c.pedir("GET", "/api/ia")[1].get("configurada") is False)
         paso("El backup está en 30 días", c.pedir("GET", "/api/plan-backup")[1]["dias"] == 30)
         st, r = c.pedir("POST", "/api/plan", archivo=("humo.xlsx", libro()))
-        paso("Sube el Excel y lo limpia", st == 200 and [p["tipo"] for p in r["piezas"]] == ["spot", "digital", "mail"] and r["descartadas"] == 1, f"{st}")
+        paso("Sube el Excel y lo limpia", st == 200 and [p["tipo"] for p in r["piezas"]] == ["spot", "digital", "mail"] and r["descartadas"] == 3, f"{st}")
         pid = r["id"]
         paso("El archivo no es un Excel: se rechaza", c.pedir("POST", "/api/plan", archivo=("falso.xlsx", b"hola"))[0] == 422)
         paso("Genera los copys (de muestra, sin llave)", c.pedir("POST", f"/api/plan/{pid}/generar", {})[0] == 200)
@@ -149,6 +252,7 @@ def main():
         paso("La lista de PPT de Tarjeta responde y no mezcla los planes de Jumbo", st == 200 and lista == [], f"{st}")
         paso("Armar una PPT de Tarjeta con una generación que no existe: 404", c.pedir("POST", "/api/plan/tarjeta", {"campana_id": 99999})[0] == 404)
         paso("Backup: nada que mover en un plan nuevo", c.pedir("POST", "/api/plan-backup/ejecutar", {})[1].get("planes") == 0)
+        metro(c, pid)
         print("\nTodo bien.")
     finally:
         proc.terminate()

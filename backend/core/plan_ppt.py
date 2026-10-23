@@ -1,4 +1,4 @@
-"""PPT del plan de medios de Jumbo, para mostrar al cliente después del «check».
+"""PPT del plan de medios (Jumbo o Metro, con los colores de la marca), para mostrar al cliente después del «check».
 
 Se arma siempre con lo último que hay en la plataforma: el copy elegido de cada pieza (con los ajustes y las ediciones),
 su boceto con la diagramación elegida y los datos de la dinámica. Cada pieza es una lámina; antes de cada medio va una lámina
@@ -10,6 +10,7 @@ import io
 import math
 import re
 from collections import Counter
+from contextvars import ContextVar
 from datetime import datetime, timedelta, timezone
 
 from PIL import Image
@@ -19,11 +20,17 @@ from pptx.enum.shapes import MSO_SHAPE
 from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
 from pptx.util import Emu, Inches, Pt
 
-from . import plan_excel as X, plan_ia as IA, plan_wire as W
+from . import plan_excel as X, plan_ia as IA, plan_marca as PM, plan_wire as W
 
-VERDE = RGBColor(0x00, 0xA6, 0x51)
-VERDE_OSC = RGBColor(0x00, 0x7A, 0x3C)
-VERDE_SUAVE = RGBColor(0xE6, 0xF6, 0xEC)
+# Los colores de la marca del plan (ver plan_marca). Se fijan al empezar `construir`; en una variable de contexto y no en una global
+# para que dos PPT de marcas distintas que se arman al mismo tiempo (cada una en su hilo) no se mezclen los colores.
+_TEMA: ContextVar[str] = ContextVar("tema_ppt", default=PM.DEFECTO)
+
+
+def _C(clave: str) -> RGBColor:
+    return RGBColor.from_string(PM.de(_TEMA.get())[clave])
+
+
 OSCURO = RGBColor(0x1B, 0x1F, 0x23)
 GRIS = RGBColor(0x6B, 0x72, 0x80)
 GRIS_CLARO = RGBColor(0xF3, 0xF5, 0xF4)
@@ -125,12 +132,13 @@ def _lamina(prs, fondo=BLANCO):
 
 def _marco(s, prs_n: int, etiqueta: str):
     """Barra verde arriba y pie con el nombre del plan y el número de lámina."""
-    _forma(s, 0, 0, ANCHO, 0.14, VERDE)
+    _forma(s, 0, 0, ANCHO, 0.14, _C("color"))
     _texto(s, MARGEN, ALTO - 0.45, 9, 0.3, etiqueta, pt=10, color=GRIS)
     _texto(s, ANCHO - MARGEN - 1.0, ALTO - 0.45, 1.0, 0.3, str(prs_n), pt=10, color=GRIS, alinea=PP_ALIGN.RIGHT)
 
 
-def _etiqueta(s, x, y, texto, relleno=VERDE, color=BLANCO):
+def _etiqueta(s, x, y, texto, relleno=None, color=BLANCO):
+    relleno = relleno or _C("color")
     ancho = max(1.0, 0.115 * len(texto) + 0.4)
     _forma(s, x, y, ancho, 0.32, relleno, redondeo=0.5)
     _texto(s, x, y, ancho, 0.32, texto, pt=10.5, color=color, negrita=True, alinea=PP_ALIGN.CENTER, ancla=MSO_ANCHOR.MIDDLE)
@@ -214,15 +222,15 @@ def _otras_opciones(p: dict) -> str:
 
 # ---------------------------------------------------------------------------- láminas
 def _portada(prs, plan: dict, piezas: list[dict]):
-    s = _lamina(prs, VERDE)
-    _forma(s, 0, ALTO - 1.35, ANCHO, 1.35, VERDE_OSC)
-    _texto(s, 0.9, 0.85, 8, 0.4, "JUMBO  ·  BIBLIA " + plan["biblia"].upper(), pt=14, color=BLANCO, negrita=True)
+    s = _lamina(prs, _C("color"))
+    _forma(s, 0, ALTO - 1.35, ANCHO, 1.35, _C("color_osc"))
+    _texto(s, 0.9, 0.85, 8, 0.4, PM.de(plan.get("marca"))["nombre"].upper() + "  ·  BIBLIA " + plan["biblia"].upper(), pt=14, color=BLANCO, negrita=True)
     _texto(s, 0.9, 2.1, 11.2, 2.0, "Propuesta de textos\ny bocetos de las dinámicas", pt=48, color=BLANCO, negrita=True, interlineado=0.95)
     sub = _ventana(piezas)
     if sub:
         _texto(s, 0.9, 4.45, 11, 0.5, "BIBLIA " + sub, pt=22, color=BLANCO)
     if plan.get("campana"):
-        _texto(s, 0.9, 5.0, 11, 0.4, f"Campaña: {plan['campana']}", pt=16, color=VERDE_SUAVE)
+        _texto(s, 0.9, 5.0, 11, 0.4, f"Campaña: {plan['campana']}", pt=16, color=_C("color_suave"))
     ap = plan.get("aprobado") or {}
     pie = "Aprobada en la plataforma" + (f" por {ap['por']}" if ap.get("por") else "") + (f" el {_fecha_larga(ap.get('en'))}" if ap.get("en") else "")
     _texto(s, 0.9, ALTO - 0.95, 11, 0.4, pie, pt=13, color=BLANCO)
@@ -249,7 +257,7 @@ def _indice(prs, plan: dict, filas: list[tuple], n0: int, etiqueta: str):
             for j, v in enumerate(fila):
                 c = tabla.cell(i, j)
                 c.fill.solid()
-                c.fill.fore_color.rgb = VERDE if i == 0 else (GRIS_CLARO if i % 2 == 0 else BLANCO)
+                c.fill.fore_color.rgb = _C("color") if i == 0 else (GRIS_CLARO if i % 2 == 0 else BLANCO)
                 c.vertical_anchor = MSO_ANCHOR.MIDDLE
                 c.margin_left = c.margin_right = Inches(0.08)
                 c.margin_top = c.margin_bottom = Inches(0.02)
@@ -265,9 +273,9 @@ def _indice(prs, plan: dict, filas: list[tuple], n0: int, etiqueta: str):
 
 def _separador(prs, n: int, etiqueta: str, titulo: str, cuantas: int):
     s = _lamina(prs, OSCURO)
-    _forma(s, 0, 0, 0.35, ALTO, VERDE)
+    _forma(s, 0, 0, 0.35, ALTO, _C("color"))
     _texto(s, 1.2, 2.55, 11, 1.6, titulo, pt=72, color=BLANCO, negrita=True)
-    _texto(s, 1.2, 4.2, 11, 0.5, f"{cuantas} pieza{'s' if cuantas != 1 else ''}", pt=22, color=VERDE)
+    _texto(s, 1.2, 4.2, 11, 0.5, f"{cuantas} pieza{'s' if cuantas != 1 else ''}", pt=22, color=_C("color"))
     _texto(s, ANCHO - MARGEN - 1.0, ALTO - 0.45, 1.0, 0.3, str(n), pt=10, color=GRIS, alinea=PP_ALIGN.RIGHT)
 
 
@@ -276,7 +284,7 @@ def _cabecera_pieza(s, p: dict, n: int, etiqueta: str, extra: str = "", alto_tit
     ancho = _etiqueta(s, MARGEN, 0.45, ETIQUETA_MEDIO.get(p["tipo"], p["tipo"].upper()) + (f" · {extra}" if extra else ""))
     alts = p.get("alternativas") or []
     if len(alts) > 1:
-        _etiqueta(s, MARGEN + ancho + 0.12, 0.45, f"OPCIÓN {p.get('slot', 0) + 1} DE {len(alts)}", relleno=VERDE_SUAVE, color=VERDE_OSC)
+        _etiqueta(s, MARGEN + ancho + 0.12, 0.45, f"OPCIÓN {p.get('slot', 0) + 1} DE {len(alts)}", relleno=_C("color_suave"), color=_C("color_osc"))
     titulo = _titulo(p)
     pt = _tamano([titulo], ANCHO - 2 * MARGEN, alto_titulo - 0.02, 26, 15, 1.15)
     _texto(s, MARGEN, 0.88, ANCHO - 2 * MARGEN, alto_titulo, titulo, pt=pt, negrita=True, interlineado=1.0)
@@ -299,8 +307,8 @@ def _locucion(prs, p: dict, n: int, plan: dict, etiqueta: str):
     loc = (p.get("copy") or {}).get("locucion", "").strip()
     x, y, w, h = MARGEN, 2.05, 7.9, 4.55
     _forma(s, x, y, w, h, GRIS_CLARO, redondeo=0.03)
-    _forma(s, x, y + 0.35, 0.09, h - 0.7, VERDE)
-    _texto(s, x + 0.45, y + 0.3, w - 0.9, 0.3, "LOCUCIÓN", pt=10.5, color=VERDE_OSC, negrita=True)
+    _forma(s, x, y + 0.35, 0.09, h - 0.7, _C("color"))
+    _texto(s, x + 0.45, y + 0.3, w - 0.9, 0.3, "LOCUCIÓN", pt=10.5, color=_C("color_osc"), negrita=True)
     texto = f"“{loc}”" if loc else "Sin texto todavía."
     pt = _tamano([texto], w - 0.9, h - 1.8, 28, 14, 1.3)
     _texto(s, x + 0.45, y + 0.75, w - 0.9, h - 1.5, texto, pt=pt, ancla=MSO_ANCHOR.MIDDLE, interlineado=1.2)
@@ -329,7 +337,7 @@ def _panel_copy(s, x, y, w, h, secciones: list[tuple[str, list[tuple[str, str]]]
         cs = [(c, t) for c, t in cs if t]
         if not cs:
             continue
-        cuerpo.append((titulo.upper(), {"pt": 9.5, "color": VERDE_OSC, "negrita": True, "despues": 3}))
+        cuerpo.append((titulo.upper(), {"pt": 9.5, "color": _C("color_osc"), "negrita": True, "despues": 3}))
         for c, t in cs:
             cuerpo.append((c, {"pt": max(pt - 3, 8), "color": GRIS, "despues": 0}))
             cuerpo.append((t, {"pt": pt, "despues": 6}))
@@ -496,8 +504,10 @@ def construir(plan: dict, piezas: list[dict]) -> bytes:
     piezas: [{id, hoja, tipo, dinamicas, copy, alternativas, slot, diag, avisos}] en el orden del plan."""
     prs = Presentation()
     prs.slide_width, prs.slide_height = Inches(ANCHO), Inches(ALTO)
+    _TEMA.set(PM.de(plan.get("marca"))["slug"])
+    nom = PM.de(plan.get("marca"))["nombre"]
     plan = {**plan, "biblia": X.BIBLIAS.get(plan.get("biblia", "electro"), "Electro")}
-    etiqueta = f"Jumbo · Biblia {plan['biblia']}" + (f" · {plan['campana']}" if plan.get("campana") else "")
+    etiqueta = f"{nom} · Biblia {plan['biblia']}" + (f" · {plan['campana']}" if plan.get("campana") else "")
     por_tipo: dict[str, list[dict]] = {}
     for p in piezas:
         por_tipo.setdefault(p["tipo"] if p["tipo"] in dict((g[0], 1) for g in GRUPOS) else "otro", []).append(p)
@@ -541,14 +551,14 @@ def construir(plan: dict, piezas: list[dict]) -> bytes:
     if plan.get("referencias"):
         n += 1
         _referencias(prs, plan["referencias"], n, etiqueta)
-    prs.core_properties.title = f"Jumbo · Biblia {plan['biblia']} · {plan['nombre']}"
+    prs.core_properties.title = f"{nom} · Biblia {plan['biblia']} · {plan['nombre']}"
     prs.core_properties.author = "Ogilvy · Plataforma de plan de medios"
     buf = io.BytesIO()
     prs.save(buf)
     return buf.getvalue()
 
 
-def nombre_descarga(nombre_origen: str, biblia: str) -> str:
+def nombre_descarga(nombre_origen: str, biblia: str, marca: str = PM.DEFECTO) -> str:
     base = re.sub(r"\.xlsx?m?$", "", nombre_origen, flags=re.I)
     base = re.sub(r"[^\w\- ]+", "", base, flags=re.U).strip() or "plan"
-    return f"Jumbo {X.BIBLIAS.get(biblia, 'Electro')} - {base[:60]}.pptx"
+    return f"{PM.de(marca)['nombre']} {X.BIBLIAS.get(biblia, 'Electro')} - {base[:60]}.pptx"

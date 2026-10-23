@@ -111,10 +111,12 @@ def iniciar():
         c.executescript(clientes.ESQUEMA)
         c.executescript(plan_servicio.ESQUEMA)
         _columna(c, "plan", "archivado_en", "REAL")
+        _columna(c, "plan", "oculto_en", "REAL")                                  # planes de prueba que no salen en las listas (no se borran)
         _columna(c, "plan_pieza", "versiones", "TEXT NOT NULL DEFAULT '[]'")
         _columna(c, "plan_pieza", "alternativas", "TEXT NOT NULL DEFAULT '[]'")   # las N opciones de copy de la pieza; `copy` es la elegida
         _columna(c, "plan_pieza", "slot", "INTEGER NOT NULL DEFAULT 0")
         _columna(c, "plan_pieza", "diag", "INTEGER")                              # NULL = la disposición que sugiere el plan
+        plan_aprendizaje.migrar(c)                 # antes del esquema: plan_pref de antes no tenía la columna cliente
         c.executescript(plan_aprendizaje.ESQUEMA)
         plan_servicio.al_arrancar(c)
         clientes.sembrar(c)

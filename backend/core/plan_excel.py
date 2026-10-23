@@ -1,9 +1,9 @@
-"""Lectura y limpieza del Excel de plan de medios que manda el cliente (Jumbo).
+"""Lectura y limpieza del Excel de plan de medios que manda el cliente (Jumbo o Metro).
 
 El archivo trae una hoja por canal (Comercial, Cuña, Digital, Mail FDS, SMS...) con la misma estructura de
 columnas y mezcla filas de Jumbo, Metro y otras marcas. Aquí se hace lo primero del proceso:
   1. detectar la fila de encabezados de cada hoja y sus columnas por el texto (no por la letra);
-  2. quedarse solo con las filas de Jumbo;
+  2. quedarse solo con las filas de la marca del plan (Jumbo o Metro, ver plan_marca);
   3. pegar las filas de apoyo (la barra de sonido de un TV, los colores de un celular) a su dinámica;
   4. normalizar precios y fechas;
   5. agrupar en piezas: lo que se redacta y se dibuja (un spot, una cuña, una dinámica digital, un mail).
@@ -14,9 +14,8 @@ from pathlib import Path
 
 import openpyxl
 
+from . import plan_marca as PM
 from .texto import norm
-
-MARCA = "jumbo"
 
 # Campos de una fila, en el orden en que salen en el Excel de entrega: (clave, encabezado de salida).
 CAMPOS = [
@@ -247,8 +246,13 @@ def agrupar_dinamicas(filas: list[dict]) -> list[list[dict]]:
     return grupos
 
 
-def limpiar(ruta: Path) -> dict:
-    """Lee el libro y devuelve las hojas ya filtradas a Jumbo:
+def _es_de(marca: str, etiqueta: str) -> bool:
+    return re.search(rf"\b{marca}\b", norm(etiqueta)) is not None
+
+
+def limpiar(ruta: Path, marca: str = PM.DEFECTO) -> dict:
+    """Lee el libro y devuelve las hojas ya filtradas a la marca (la clave «jumbo» de cada hoja es cuántas filas son de la marca,
+    se llama así desde que solo había Jumbo y así quedó guardada en los planes):
     {hojas: [{nombre, tipo, tipo_detectado, total, jumbo, dinamicas: [[fila, ...], ...]}],
      descartadas: [{hoja, agrupado, detalle}], avisos: [...], ignoradas: [nombres de hojas sin tabla]}"""
     try:
@@ -278,14 +282,14 @@ def limpiar(ruta: Path) -> dict:
         sin_marca = not etiquetas
         if sin_marca and filas:
             avisos.append(f"{ws.title}: las filas no dicen de qué marca son; las conservé todas.")
-        jumbo = [d for d in filas if sin_marca or MARCA in norm(d["agrupado"])]
+        propias = [d for d in filas if sin_marca or _es_de(marca, d["agrupado"])]
         for d in filas:
-            if d not in jumbo:
+            if d not in propias:
                 descartadas.append({"hoja": ws.title, "agrupado": d["agrupado"],
                                     "detalle": (d["desc_sistema"] or d["desc_folleto"])[:90]})
         tipo = detectar_tipo(ws.title, etiquetas)
-        hojas.append({"nombre": ws.title, "tipo": tipo, "tipo_detectado": tipo, "total": len(filas), "jumbo": len(jumbo),
-                      "dinamicas": agrupar_dinamicas(jumbo)})
+        hojas.append({"nombre": ws.title, "tipo": tipo, "tipo_detectado": tipo, "total": len(filas), "jumbo": len(propias),
+                      "dinamicas": agrupar_dinamicas(propias)})
     if not hojas:
         raise ValueError("No encontré ninguna hoja con la tabla del plan (columnas Código, Vigencia, PVP...). ¿Es el archivo correcto?")
     return {"hojas": hojas, "descartadas": descartadas, "avisos": avisos, "ignoradas": ignoradas}
@@ -331,17 +335,18 @@ def _canal_de(token: str) -> str | None:
     return None
 
 
-def _canales_de_fila(textos: list[str]) -> tuple[set, set]:
-    """(canales de Jumbo, canales solo de otra bandera) según lo que dicen las columnas de medios."""
-    jumbo, otros = set(), set()
+def _canales_de_fila(textos: list[str], marca: str = PM.DEFECTO) -> tuple[set, set]:
+    """(canales de la marca, canales solo de la otra bandera) según lo que dicen las columnas de medios."""
+    otra = PM.de(marca)["otra"]
+    propias, otros = set(), set()
     for t in textos:
         for tok in re.split(r"//|\n|;", _t(t)):
             c = _canal_de(tok)
             if not c:
                 continue
             n = norm(tok)
-            (otros if ("metro" in n and "jumbo" not in n) else jumbo).add(c)
-    return jumbo, otros
+            (otros if (otra in n and marca not in n) else propias).add(c)
+    return propias, otros
 
 
 def _buscar_encabezado_food(ws):
@@ -358,13 +363,14 @@ def _buscar_encabezado_food(ws):
     return None
 
 
-def limpiar_food(ruta: Path) -> dict:
-    """Misma salida que `limpiar`, para la biblia de Food. Una «hoja» por medio de Jumbo (TV, cuña, digital...), con una
+def limpiar_food(ruta: Path, marca: str = PM.DEFECTO) -> dict:
+    """Misma salida que `limpiar`, para la biblia de Food. Una «hoja» por medio de la marca (TV, cuña, digital...), con una
     dinámica por fila. Cada dinámica se guarda como un llamado: su texto es la descripción del descuento."""
     try:
         wb = openpyxl.load_workbook(ruta, data_only=True)
     except Exception as e:
         raise ValueError("No pude abrir el Excel. Guárdalo como .xlsx (Libro de Excel) y vuelve a subirlo.") from e
+    nom, nom_otra = PM.de(marca)["nombre"], PM.MARCAS[PM.de(marca)["otra"]]["nombre"]
     por_canal: dict[str, list[list[dict]]] = {c: [] for c in _CANALES_FOOD}
     totales = {c: 0 for c in _CANALES_FOOD}
     descartadas, avisos, ignoradas, sin_medio = [], [], [], []
@@ -386,16 +392,16 @@ def limpiar_food(ruta: Path) -> dict:
                 continue
             bandera = get("bandera")
             medios = [get(k) for k in ("masivos", "digital", "dirigidas", "propuesta")]
-            jumbo, otros = _canales_de_fila(medios)
-            for c in otros | jumbo:
+            propias, otros = _canales_de_fila(medios, marca)
+            for c in otros | propias:
                 totales[c] += 1
-            if MARCA not in norm(bandera):
+            if not _es_de(marca, bandera):
                 descartadas.append({"hoja": ws.title, "agrupado": bandera, "detalle": desc[:90]})
                 continue
-            if not jumbo:
-                sin_medio.append(f"fila {r_idx}" if not otros else f"fila {r_idx} (solo Metro)")
+            if not propias:
+                sin_medio.append(f"fila {r_idx}" if not otros else f"fila {r_idx} (solo {nom_otra})")
                 if otros:
-                    descartadas.append({"hoja": ws.title, "agrupado": "Medios de Metro", "detalle": desc[:90]})
+                    descartadas.append({"hoja": ws.title, "agrupado": f"Medios de {nom_otra}", "detalle": desc[:90]})
                 continue
             extras = {"Sector": get("sector"), "Tipo": get("tipo"), "Propuesta Planificación": get("propuesta"),
                       "Legales": get("legales"), "Ubicación de foto": get("foto_ubic")}
@@ -404,7 +410,7 @@ def limpiar_food(ruta: Path) -> dict:
             base.update({"agrupado": bandera, "seccion": get("seccion"), "desc_sistema": desc, "vigencia": _mes_largo(get("vigencia")),
                          "llamado": True, "texto_llamado": desc, "eans": [], "fila_origen": r_idx, "biblia": "food",
                          "extras": {k: v for k, v in extras.items() if v}})
-            for c in jumbo:
+            for c in propias:
                 d = dict(base)
                 d["extras"] = dict(base["extras"])
                 d["no"] = str(len(por_canal[c]) + 1)
@@ -412,27 +418,27 @@ def limpiar_food(ruta: Path) -> dict:
     if not leidas:
         raise ValueError("No encontré la tabla de la biblia de Food (columnas Bandera, Descripción, Fecha vigencia y Propuesta Planificación). ¿Es el archivo correcto?")
     if sin_medio:
-        avisos.append(f"{len(sin_medio)} dinámica(s) no dicen en qué medio de Jumbo van (columnas de medios vacías o solo de Metro): no generé piezas para ellas ({', '.join(sin_medio[:6])}{'…' if len(sin_medio) > 6 else ''}).")
+        avisos.append(f"{len(sin_medio)} dinámica(s) no dicen en qué medio de {nom} van (columnas de medios vacías o solo de {nom_otra}): no generé piezas para ellas ({', '.join(sin_medio[:6])}{'…' if len(sin_medio) > 6 else ''}).")
     nombres = {"spot": "Food · TV", "cuna": "Food · Cuña", "digital": "Food · Digital", "mail": "Food · Mail", "whatsapp": "Food · WhatsApp",
                "sms": "Food · SMS", "radio_digital": "Food · Radio digital"}
     hojas = [{"nombre": nombres[c], "tipo": c, "tipo_detectado": c, "total": totales[c], "jumbo": len(por_canal[c]), "dinamicas": por_canal[c]}
              for c in _CANALES_FOOD if por_canal[c]]
     if not hojas:
-        raise ValueError("En esta biblia de Food no hay dinámicas de Jumbo con medio asignado (TV, cuña, digital...). Revisa las columnas de medios.")
+        raise ValueError(f"En esta biblia de Food no hay dinámicas de {nom} con medio asignado (TV, cuña, digital...). Revisa las columnas de medios.")
     return {"hojas": hojas, "descartadas": descartadas, "avisos": avisos, "ignoradas": ignoradas}
 
 
-def limpiar_biblia(ruta: Path, biblia: str = "electro") -> dict:
+def limpiar_biblia(ruta: Path, biblia: str = "electro", marca: str = PM.DEFECTO) -> dict:
     """Lee la biblia que eligió la persona. Si el archivo es de la otra, lo dice en vez de leerlo mal."""
     if biblia not in BIBLIAS:
         raise ValueError("Elige si la biblia es de Electro o de Food.")
     lector = {"electro": limpiar, "food": limpiar_food}
     try:
-        return lector[biblia](ruta)
+        return lector[biblia](ruta, marca)
     except ValueError as e:
         otra = "food" if biblia == "electro" else "electro"
         try:
-            lector[otra](ruta)
+            lector[otra](ruta, marca)
         except Exception:
             raise e
         raise ValueError(f"Este Excel parece la biblia de {BIBLIAS[otra]}, y elegiste {BIBLIAS[biblia]}. Elige la otra opción y vuelve a subirlo.") from e

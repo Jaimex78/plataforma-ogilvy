@@ -28,6 +28,10 @@ CLIENTES_INICIALES = [
      "primario": "#EF7D00", "secundario": "#491F7B", "modulos": ["generar", "creativo", "reportes", "historial", "biblioteca"], "orden": 1},
     {"slug": "jumbo", "nombre": "Jumbo", "logo": "/assets/tc/logo-jumbo.png",
      "primario": "#00A651", "secundario": "#8DC63F", "modulos": ["plan_medios"], "orden": 2},
+    # Rojo EE3124 de la guía de identidad de Metro. El secundario es el rojo oscuro del «SÍ» de la firma y no el amarillo:
+    # la interfaz pone texto blanco sobre el secundario (botones) y en amarillo no se leería.
+    {"slug": "metro", "nombre": "Metro", "logo": "/assets/tc/logo-metro.png",
+     "primario": "#EE3124", "secundario": "#CA202B", "modulos": ["plan_medios"], "orden": 3},
 ]
 
 ESQUEMA = """
@@ -53,10 +57,17 @@ def sembrar(c):
         if r and "creativo" not in json.loads(r["modulos"] or "[]"):
             mods = json.loads(r["modulos"] or "[]")
             c.execute("UPDATE cliente SET modulos=? WHERE slug='tarjeta'", (json.dumps(mods[:1] + ["creativo"] + mods[1:] if mods[:1] == ["generar"] else mods + ["creativo"]),))
+        # Metro llegó después con su plan de medios: se crea una sola vez. Si ya existe, sus módulos son los que dejó administración.
+        if not c.execute("SELECT 1 FROM cliente WHERE slug='metro'").fetchone():
+            _insertar(c, next(k for k in CLIENTES_INICIALES if k["slug"] == "metro"))
         return
     for k in CLIENTES_INICIALES:
-        c.execute("INSERT INTO cliente(slug,nombre,logo,primario,secundario,modulos,orden,creado_en) VALUES(?,?,?,?,?,?,?,?)",
-                  (k["slug"], k["nombre"], k["logo"], k["primario"], k["secundario"], json.dumps(k["modulos"]), k["orden"], time.time()))
+        _insertar(c, k)
+
+
+def _insertar(c, k: dict):
+    c.execute("INSERT INTO cliente(slug,nombre,logo,primario,secundario,modulos,orden,creado_en) VALUES(?,?,?,?,?,?,?,?)",
+              (k["slug"], k["nombre"], k["logo"], k["primario"], k["secundario"], json.dumps(k["modulos"]), k["orden"], time.time()))
 
 
 def _cli(r) -> dict:

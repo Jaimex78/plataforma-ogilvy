@@ -1,4 +1,4 @@
-"""Rutas del plan de medios de Jumbo y de la configuración de la IA."""
+"""Rutas del plan de medios (Jumbo y Metro) y de la configuración de la IA."""
 from __future__ import annotations
 from urllib.parse import quote
 
@@ -10,12 +10,12 @@ from pydantic import BaseModel
 from .. import ajustes, clientes
 from ..auth import seguridad as seg
 from ..db.conexion import db
-from ..core import plan_ia as IA, plan_servicio as S
+from ..core import plan_ia as IA, plan_marca as PM, plan_servicio as S
 
 router = APIRouter()
-# Cada plan es de un cliente: el plan de medios es de Jumbo y la PPT de ofertas es de Tarjeta Cencosud. Quien entra a un plan necesita
-# el módulo de ese cliente (plan de medios en Jumbo, generar en Tarjeta). Administración siempre pasa.
-MODULO_DE_CLIENTE = {"jumbo": "plan_medios", "tarjeta": "generar"}
+# Cada plan es de un cliente: el plan de medios es de Jumbo o de Metro y la PPT de ofertas es de Tarjeta Cencosud. Quien entra a un plan necesita
+# el módulo de ese cliente (plan de medios en Jumbo o en Metro, generar en Tarjeta). Administración siempre pasa.
+MODULO_DE_CLIENTE = {**{m: "plan_medios" for m in PM.MARCAS}, "tarjeta": "generar"}
 
 
 def PLAN(request: Request, u: dict = Depends(seg.operador)) -> dict:
@@ -89,13 +89,14 @@ def crear_tarjeta(d: PlanTarjeta, u: dict = Depends(TARJETA)):
 
 
 @router.post("/api/plan", dependencies=CSRF)
-async def subir(archivo: UploadFile = File(...), biblia: str = Form("electro"), u: dict = Depends(PLAN)):
+async def subir(archivo: UploadFile = File(...), biblia: str = Form("electro"), cliente: str = "jumbo", u: dict = Depends(PLAN)):
+    # `cliente` va en la URL (?cliente=metro): es el mismo valor con el que PLAN revisó el permiso
     datos = await archivo.read()
     try:
-        pid = await run_in_threadpool(S.crear, archivo.filename or "plan.xlsx", datos, u["id"], biblia)
+        pid = await run_in_threadpool(S.crear, archivo.filename or "plan.xlsx", datos, u["id"], biblia, cliente)
     except S.ErrorPlan as e:
         _err(e)
-    seg.auditar(u, "plan_subir", str(pid), biblia + ": " + (archivo.filename or ""))
+    seg.auditar(u, "plan_subir", str(pid), f"{cliente} {biblia}: " + (archivo.filename or ""))
     return S.detalle(pid)
 
 
@@ -358,28 +359,51 @@ def excel(pid: int, u: dict = Depends(PLAN)):
     return FileResponse(ruta, filename=nombre, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
 
+class Ocultar(BaseModel):
+    oculto: bool = True
+
+
+@router.post("/api/plan/{pid}/ocultar", dependencies=CSRF)
+def ocultar(pid: int, d: Ocultar, u: dict = Depends(ADMIN)):
+    """Solo administración: saca de la lista un plan de prueba (no se borra; con oculto=false vuelve)."""
+    try:
+        S.ocultar(pid, d.oculto)
+    except S.ErrorPlan as e:
+        _err(e)
+    seg.auditar(u, "plan_ocultar" if d.oculto else "plan_mostrar", str(pid), "")
+    return {"ok": True}
+
+
 # ---------------------------------------------------------------- configuración de la IA (solo administración)
 class ConfigIA(BaseModel):
     clave: str | None = None       # None = no tocar; "" = borrar
     modelo: str | None = None
     guia: str | None = None
+    cliente: str = "jumbo"         # de qué marca es la guía: la llave y el modelo son uno solo para todas
+
+
+def _marca(cliente: str) -> dict:
+    if cliente not in PM.MARCAS:
+        raise HTTPException(422, "Ese cliente no tiene plan de medios.")
+    return PM.de(cliente)
 
 
 @router.get("/api/ia")
-def ia_estado(u: dict = Depends(ADMIN), consultar: bool = True):
-    a = ajustes.todo()
-    return {**ajustes.estado_clave_openai(), "modelo": a["openai_modelo"], "guia": a["plan_guia"], "guia_defecto": IA.GUIA_DEFECTO,
-            "modelos": IA.modelos_disponibles(consultar)}
+def ia_estado(u: dict = Depends(ADMIN), consultar: bool = True, cliente: str = "jumbo"):
+    a, M = ajustes.todo(), _marca(cliente)
+    return {**ajustes.estado_clave_openai(), "modelo": a["openai_modelo"], "guia": a[M["ajuste_guia"]], "guia_defecto": IA.GUIAS[M["slug"]],
+            "marca": M["nombre"], "modelos": IA.modelos_disponibles(consultar)}
 
 
 @router.put("/api/ia", dependencies=CSRF)
 def ia_guardar(d: ConfigIA, u: dict = Depends(ADMIN)):
+    M = _marca(d.cliente)
     try:
         cambios = {}
         if d.modelo is not None:
             cambios["openai_modelo"] = d.modelo
         if d.guia is not None:
-            cambios["plan_guia"] = d.guia
+            cambios[M["ajuste_guia"]] = d.guia
         if cambios:
             ajustes.guardar(cambios)
         if d.clave is not None:
@@ -388,8 +412,8 @@ def ia_guardar(d: ConfigIA, u: dict = Depends(ADMIN)):
     except ValueError as e:
         raise HTTPException(422, str(e))
     # En la auditoría queda qué se cambió, nunca la llave.
-    seg.auditar(u, "configuracion", "", "ia: " + ", ".join(k for k, v in (("llave", d.clave), ("modelo", d.modelo), ("guia", d.guia)) if v is not None))
-    return ia_estado(u, consultar=False)
+    seg.auditar(u, "configuracion", "", "ia: " + ", ".join(k for k, v in (("llave", d.clave), ("modelo", d.modelo), ("guia " + M["slug"], d.guia)) if v is not None))
+    return ia_estado(u, consultar=False, cliente=M["slug"])
 
 
 @router.post("/api/ia/probar", dependencies=CSRF)
@@ -402,15 +426,16 @@ def ia_probar(u: dict = Depends(ADMIN)):
 
 # ---------------------------------------------------------------- lo que el plan ha aprendido (solo administración)
 @router.get("/api/plan-aprendizaje")
-def aprendizaje(u: dict = Depends(ADMIN)):
-    return S.resumen_aprendizaje()
+def aprendizaje(u: dict = Depends(ADMIN), cliente: str = "jumbo"):
+    return S.resumen_aprendizaje(_marca(cliente)["slug"])
 
 
 @router.delete("/api/plan-aprendizaje", dependencies=CSRF)
-def aprendizaje_olvidar(u: dict = Depends(ADMIN)):
-    S.olvidar_aprendizaje()
-    seg.auditar(u, "configuracion", "", "plan: se borró lo aprendido")
-    return S.resumen_aprendizaje()
+def aprendizaje_olvidar(u: dict = Depends(ADMIN), cliente: str = "jumbo"):
+    slug = _marca(cliente)["slug"]
+    S.olvidar_aprendizaje(slug)
+    seg.auditar(u, "configuracion", "", f"plan {slug}: se borró lo aprendido")
+    return S.resumen_aprendizaje(slug)
 
 
 # ---------------------------------------------------------------- backup de los Excel del plan (solo administración)
