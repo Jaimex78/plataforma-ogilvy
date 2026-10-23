@@ -137,7 +137,7 @@ function lucesInteractivas(panel, paleta = PALETA_AZUL) {
 }
 
 // Lo que app.js le presta a los módulos que se cargan aparte (plan.js): así no dependen del orden de carga ni repiten código.
-const ctxModulo = () => ({ api, toast, esc, shell, tit, $, go, fecha, I, MESES, yo: () => yo, pedirBlob, campoClave, enlazarOjos, enlaceJsonHtml, pintarEnlaces, poll: (fn, ms) => { clearInterval(timer); timer = setInterval(fn, ms); }, parar: () => clearInterval(timer) });
+const ctxModulo = () => ({ api, toast, esc, shell, tit, $, go, fecha, I, MESES, acc: ACC, yo: () => yo, cliente: () => clienteActual(), elegirCliente, pedirBlob, campoClave, enlazarOjos, enlaceJsonHtml, pintarEnlaces, poll: (fn, ms) => { clearInterval(timer); timer = setInterval(fn, ms); }, parar: () => clearInterval(timer) });
 
 // ----------------------------------------------------------------- tema y cliente
 let clienteSlug = '';
@@ -146,7 +146,7 @@ const ADMIN = '__admin';
 const enAdmin = () => !!yo && yo.admin && clienteSlug === ADMIN;
 const clienteActual = () => clienteSlug === ADMIN ? null : (yo.clientes || []).find(c => c.slug === clienteSlug) || (yo.clientes || [])[0] || null;
 // Clientes que tienen ajustes propios (el detalle de cada apartado vive en config.js).
-const CLIENTES_CON_AJUSTES = ['tarjeta', 'jumbo'];
+const CLIENTES_CON_AJUSTES = ['tarjeta', 'jumbo', 'metro'];
 function elegirCliente(slug) {
   clienteSlug = slug; try { sessionStorage.setItem('pp_cliente', slug); } catch {}
 }
@@ -174,6 +174,7 @@ const IC = {
   reportes: '<path d="M4 20V11M10 20V4M16 20v-7M22 20H2"/>',
   historial: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
   plan: '<path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/><path d="M9 12h6M9 16h4"/>',
+  dashboard: '<rect x="3" y="3" width="8" height="10" rx="2"/><rect x="13" y="3" width="8" height="6" rx="2"/><rect x="13" y="11" width="8" height="10" rx="2"/><rect x="3" y="15" width="8" height="6" rx="2"/>',
   clientes: '<path d="M4 21V8l8-5 8 5v13"/><path d="M9 21v-6h6v6M8 11h.01M12 11h.01M16 11h.01"/>',
 };
 const ico = k => `<svg class="ic" viewBox="0 0 24 24">${IC[k] || IC.inicio}</svg>`;
@@ -187,7 +188,7 @@ function shell(contenido, activo = '') {
   // módulos del cliente, agrupados
   let nav = '';
   if (admin) {
-    nav += `<div class="grupo">Administración</div>${it('#/', 'Inicio', 'inicio')}${it('#/usuarios', 'Usuarios', 'usuarios')}${it('#/clientes', 'Clientes', 'clientes')}${it('#/actividad', 'Actividad', 'actividad')}`
+    nav += `<div class="grupo">Administración</div>${it('#/', 'Dashboard', 'dashboard')}${it('#/usuarios', 'Usuarios', 'usuarios')}${it('#/clientes', 'Clientes', 'clientes')}${it('#/actividad', 'Actividad', 'actividad')}`
       + `<div class="grupo">Ajustes</div>${it('#/configuracion', 'Configuración general', 'config')}`;
   } else if (cli) {
     nav += `<div class="grupo">${esc(cli.nombre)}</div>${it('#/', 'Inicio', 'inicio')}`;
@@ -367,15 +368,15 @@ async function vistaInicio() {
   GRUPO = null;
   const gs = await api('/campanas');
   shell(`
-    ${tit('Equipo de Cuentas', 'Tu <em>campaña</em> de Jumbo y Metro', 'hola')}
-    <div class="hola"><div><b>Hola, ${esc((yo.nombre || '').split(/[ (]/)[0])}</b><span>Sube en un solo lugar las capturas, el .zip y la matriz de Jumbo y de Metro. La plataforma te da un Excel por cadena y la primera PPT, con las dos juntas, para pasársela al Equipo Creativo.</span></div></div>
+    ${tit('Equipo de Cuentas', 'Hola, <em>' + esc((yo.nombre || '').split(/[ (]/)[0]) + '</em>')}
     <button class="cadena camp-nueva rise" id="nuevaCampana" type="button" aria-label="Empezar una campaña nueva">
       <div class="logos-dos"><img class="logo-cadena" src="/assets/tc/logo-jumbo.png" alt="Jumbo Cencosud"><img class="logo-cadena" src="/assets/tc/logo-metro.png" alt="Metro Cencosud"></div>
-      <div class="sub">Capturas y .zip de cada cadena, la matriz de Jumbo y la de Metro. Si esta semana solo hay una cadena, la otra puede quedar vacía.</div><div class="go">Empezar una campaña →</div></button>
+      <div class="go">Nueva campaña →</div></button>
+    <ol class="pasos"><li>Sube capturas y PDF</li><li>Elige la matriz</li><li>Baja el Excel y la PPT</li></ol>
     <div style="display:flex;justify-content:space-between;align-items:baseline;margin:46px 0 12px"><h2 class="s" style="margin:0">Últimas campañas</h2><a href="#/historial" class="sm" style="font-weight:700;color:var(--red-ink)">Ver todo el historial →</a></div>
-    ${gs.length ? `<table class="t"><tr><th>Cuándo</th><th>Jumbo</th><th>Metro</th><th>Quién</th><th></th></tr>
-      ${gs.slice(0, 6).map(g => `<tr><td class="xs">${fecha(g.creada_en, true)}</td><td>${esc(estadoCadena(g.jumbo))}</td><td>${esc(estadoCadena(g.metro))}</td><td>${esc(g.autor || '')}</td>
-        <td style="white-space:nowrap"><a class="btn sm ghost" href="#/campana/${g.id}">Abrir</a></td></tr>`).join('')}</table>` : '<p class="muted">Todavía no hay campañas.</p>'}`, 'inicio');
+    ${gs.length ? `<div class="t-scroll"><table class="t apila"><tr><th>Cuándo</th><th>Jumbo</th><th>Metro</th><th>Quién</th><th></th></tr>
+      ${gs.slice(0, 6).map(g => `<tr><td class="xs"><b>${fecha(g.creada_en, true)}</b></td><td data-l="Jumbo">${esc(estadoCadena(g.jumbo))}</td><td data-l="Metro">${esc(estadoCadena(g.metro))}</td><td data-l="Quién">${esc(g.autor || '')}</td>
+        <td class="der" style="white-space:nowrap"><a class="btn sm ghost" href="#/campana/${g.id}">Abrir</a></td></tr>`).join('')}</table></div>` : '<p class="muted">Todavía no hay campañas.</p>'}`, 'inicio');
   $('nuevaCampana').onclick = nuevaCampana;
 }
 async function nuevaCampana() {
@@ -463,11 +464,11 @@ function bloquesPrep(t, pref, bib, q, cambiandoMatriz) {
   const okCap = nCap > 0, okZip = t.paginas_pdf > 0, okMat = !!t.matriz;
   const pickMatriz = !okMat || cambiandoMatriz;
   return `<div class="bloque rise"><div class="top"><span class="n">01</span><h2>Capturas</h2>${okCap ? `<span class="tag ok listo">${I.check}${nCap}</span>` : ''}</div>
-      ${zona(pref + 'z-cap', 'Arrastra las capturas del correo', 'imágenes sueltas (cualquier formato) o un .zip de imágenes', '')}
+      ${zona(pref + 'z-cap', 'Arrastra las capturas', 'imágenes o un .zip', '')}
       ${okCap ? `<div class="thumbs">${t.capturas.slice(0, 30).map(c => `<span class="${c.duplicada_de ? 'dup' : ''}"><img data-api-src="/api/trabajos/${t.id}/capturas/${c.id}/imagen" title="${esc(c.nombre)}" alt=""></span>`).join('')}</div>
         ${dups ? `<p class="xs" style="margin-top:8px;color:var(--red-ink)">${dups} duplicada${dups > 1 ? 's' : ''}: se cuentan una sola vez.</p>` : ''}` : ''}</div>
     <div class="bloque rise"><div class="top"><span class="n">02</span><h2>Páginas en PDF (.zip)</h2>${okZip ? `<span class="tag ok listo">${I.check}${t.paginas_pdf} páginas</span>` : ''}</div>
-      ${zona(pref + 'z-zip', 'Arrastra el .zip de ' + esc(t.cadena === 'jumbo' ? 'Jumbo' : 'Metro'), 'el que viene anclado al correo', '')}</div>
+      ${zona(pref + 'z-zip', 'Arrastra el .zip de ' + esc(t.cadena === 'jumbo' ? 'Jumbo' : 'Metro'), 'el del correo', '')}</div>
     <div class="bloque rise"><div class="top"><span class="n">03</span><h2>Matriz</h2>${okMat ? `<span class="tag ok listo">${I.check}elegida</span>` : ''}</div>
       ${okMat && !pickMatriz ? `<div class="sel-matriz"><div><div class="cap">${MESES[t.matriz.mes - 1]} ${t.matriz.anio}</div><b>${esc(t.matriz.nombre)}</b></div>
         <button class="btn sm ghost" id="${pref}cambiar" style="margin-left:auto">Cambiar</button></div>${bannerSugerida(t)}` : selectorMatriz(t, bib, q, pref)}</div>`;
@@ -664,7 +665,7 @@ function columnaCad(c) {
   }
   const ok = completaCad(c), vacia = !llenaCad(c);
   return `<section class="cad-col" data-cad="${c}">${cab}
-    <p class="xs muted" style="margin:-4px 0 12px">${vacia ? 'Esta cadena puede quedar vacía si esta semana no aplica.' : ok ? 'Lista para generar.' : 'Faltan pasos de esta cadena.'}</p>
+    <p class="xs muted" style="margin:-4px 0 12px">${vacia ? 'Puedes dejarla vacía.' : ok ? 'Lista para generar.' : 'Faltan pasos.'}</p>
     ${bloquesPrep(t, c + '-', CP.bib[c], CP.q[c], CP.cambiando[c])}</section>`;
 }
 function prepararCampana() {
@@ -675,7 +676,7 @@ function prepararCampana() {
   const nada = !listas.length && !parciales.length;
   const msg = parciales.length ? parciales.map(c => `${NOMC[c]}: falta ${falta(c).join(', ')}`).join(' · ') + '.' : nada ? 'Carga al menos una cadena.' : 'Todo listo.';
   shell(`${tit('Equipo de Cuentas · campaña', 'Sube <b>Jumbo y Metro</b>', 'subir')}
-    <p class="muted" style="margin:10px 0 24px">Capturas, .zip y matriz de cada cadena, en la misma pantalla. Después la plataforma te da un Excel por cadena y la PPT con las dos juntas.</p>
+    <p class="muted" style="margin:10px 0 24px">Cada cadena con sus capturas, su .zip y su matriz.</p>
     <div class="dos-cadenas">${CAD.map(columnaCad).join('')}</div>
     <div class="gen"><button class="btn p" id="genCampana" ${parciales.length || nada ? 'disabled' : ''}>Generar ${listas.length > 1 ? 'Jumbo y Metro' : listas.length ? NOMC[listas[0]] : 'campaña'}</button>
       <span class="sm muted">${esc(msg)}</span></div>`, 'inicio');
@@ -826,15 +827,15 @@ async function vistaHistorial() {
   const qs = () => `q=${encodeURIComponent(H.q)}&cadena=${H.cadena}&estado=${H.estado}&usuario=${encodeURIComponent(H.usuario)}&rango=${H.rango}&limite=${H.n}`;
   const d = await api('/historial?' + qs());
   const fila = t => `<tr><td class="xs" style="white-space:nowrap">${fecha(t.creada_en, true)}</td>
-    <td><span class="tag ${t.cadena === 'jumbo' ? 'ok' : 'gris'}">${esc(t.cadena)}</span></td>
-    <td>${t.matriz_id ? esc((t.nombre || '').replace(/^[^·]+· /, '')) : '<span class="muted">sin elegir</span>'}</td>
-    <td>${esc(t.autor)}</td>
-    <td><b>${t.capturas}</b>${t.capturas ? `<div class="xs muted">${t.auto} solas · ${t.verificadas} verif. · ${t.sin_cruce} sin cruce</div>` : ''}</td>
-    <td class="xs">${dur(t.duracion)}</td><td>${esc(ESTADO[t.estado] || t.estado)}</td>
-    <td style="white-space:nowrap">${t.archivo_export ? `<a class="btn sm ghost" href="/api/descargas/${encodeURIComponent(t.archivo_export)}">Descargar</a> ` : ''}<a class="btn sm ghost" href="#/generar/${t.id}">Abrir</a></td></tr>`;
+    <td data-l="Cadena"><span class="tag ${t.cadena === 'jumbo' ? 'ok' : 'gris'}">${esc(t.cadena)}</span></td>
+    <td data-l="Matriz">${t.matriz_id ? esc((t.nombre || '').replace(/^[^·]+· /, '')) : '<span class="muted">sin elegir</span>'}</td>
+    <td data-l="Quién">${esc(t.autor)}</td>
+    <td data-l="Dinámicas"><b>${t.capturas}</b>${t.capturas ? `<div class="xs muted">${t.auto} solas · ${t.verificadas} verif. · ${t.sin_cruce} sin cruce</div>` : ''}</td>
+    <td class="xs" data-l="Cruce">${dur(t.duracion)}</td><td data-l="Estado">${esc(ESTADO[t.estado] || t.estado)}</td>
+    <td class="der" style="white-space:nowrap">${t.archivo_export ? `<a class="btn sm ghost" href="/api/descargas/${encodeURIComponent(t.archivo_export)}">Descargar</a> ` : ''}<a class="btn sm ghost" href="#/generar/${t.id}">Abrir</a></td></tr>`;
   const opt = (v, t, sel) => `<option value="${v}" ${sel === v ? 'selected' : ''}>${t}</option>`;
   shell(`${tit('Seguimiento', '<b>Historial</b> de generaciones', 'reloj')}
-    <p class="muted" style="margin:12px 0 20px;max-width:46em">Todas las matrices que se han generado, quién las hizo y su descarga.</p>
+    <p class="muted" style="margin:12px 0 20px;max-width:46em">Lo que se ha generado y quién lo hizo.</p>
     <div class="filtros">
       <div style="min-width:240px"><label class="cap">Buscar por matriz</label><input type="search" id="hq" value="${esc(H.q)}" placeholder="Ej. Octavilla"></div>
       <div><label class="cap">Cadena</label><select id="hc">${opt('', 'Todas', H.cadena)}${opt('jumbo', 'Jumbo', H.cadena)}${opt('metro', 'Metro', H.cadena)}</select></div>
@@ -842,7 +843,7 @@ async function vistaHistorial() {
       <div><label class="cap">Usuario</label><select id="hu">${opt('', 'Todos', H.usuario)}${d.usuarios.map(x => opt(x, x, H.usuario)).join('')}</select></div>
       <div><label class="cap">Período</label><select id="hr">${opt('todo', 'Todo', H.rango)}${opt('mes', 'Este mes', H.rango)}${opt('90', 'Últimos 90 días', H.rango)}${opt('anio', 'Este año', H.rango)}</select></div></div>
     <p class="sm muted" style="margin-bottom:10px"><b>${d.total}</b> ${d.total === 1 ? 'generación' : 'generaciones'}${d.total > d.items.length ? ` · mostrando ${d.items.length}` : ''}</p>
-    ${d.items.length ? `<table class="t"><tr><th>Cuándo</th><th>Cadena</th><th>Matriz</th><th>Quién</th><th>Dinámicas</th><th>Cruce</th><th>Estado</th><th></th></tr>${d.items.map(fila).join('')}</table>
+    ${d.items.length ? `<div class="t-scroll"><table class="t apila"><tr><th>Cuándo</th><th>Cadena</th><th>Matriz</th><th>Quién</th><th>Dinámicas</th><th>Cruce</th><th>Estado</th><th></th></tr>${d.items.map(fila).join('')}</table></div>
       ${d.total > d.items.length ? '<div style="margin-top:16px"><button class="btn" id="mas">Mostrar más</button></div>' : ''}` : '<p class="muted" style="padding:30px 0">No hay generaciones con esos filtros.</p>'}`, 'historial');
   const on = (id, k) => { $(id).onchange = e => { H[k] = e.target.value; H.n = 50; vistaHistorial(); }; };
   on('hc', 'cadena'); on('he', 'estado'); on('hu', 'usuario'); on('hr', 'rango');
@@ -864,7 +865,7 @@ async function vistaReportes() {
   const seg = (b, n) => `<tr><td><b>${esc(b)}</b></td><td>${n.generaciones}</td><td>${n.dinamicas}</td><td>${n.dinamicas ? Math.round(100 * n.auto / n.dinamicas) + '%' : '—'}</td></tr>`;
   const vacio = !k.generaciones;
   shell(`${tit('Seguimiento', '<b>Reportes</b> de uso', 'grafica')}
-    <p class="muted" style="margin:12px 0 20px;max-width:46em">Cómo se está usando la plataforma y cuánto trabajo se está evitando.</p>
+    <p class="muted" style="margin:12px 0 20px;max-width:46em">Cómo se usa la plataforma y cuánto trabajo se evita.</p>
     <div class="filtros" style="align-items:center">
       <div class="tabs">${[['mes', 'Este mes'], ['90', '90 días'], ['anio', 'Este año'], ['todo', 'Todo']].map(([v, t]) => `<button data-r="${v}" class="${R.rango === v ? 'on' : ''}">${t}</button>`).join('')}</div>
       <div class="tabs">${[['', 'Todas'], ['jumbo', 'Jumbo'], ['metro', 'Metro']].map(([v, t]) => `<button data-c="${v}" class="${R.cadena === v ? 'on' : ''}">${t}</button>`).join('')}</div></div>
@@ -1081,6 +1082,7 @@ const ACC = { respaldo_manual: 'Hizo un respaldo', respaldo_descargado: 'Descarg
   biblioteca_quitar: 'Quitó una matriz', crear_usuario: 'Creó un usuario', invitacion_creada: 'Creó un enlace para crear una contraseña', invitacion_aceptada: 'Creó su contraseña con un enlace', restablecer_clave: 'Restableció una contraseña', activar_usuario: 'Activó un usuario', desactivar_usuario: 'Desactivó un usuario',
   configuracion: 'Cambió la configuración', retencion_manual: 'Borró archivos antiguos', retencion_automatica: 'Borrado automático de archivos', exportar_actividad: 'Exportó la actividad',
   plan_subir: 'Subió un plan de medios', plan_tipo_hoja: 'Cambió el tipo de una hoja del plan', plan_generar: 'Generó los copys del plan', plan_editar: 'Editó un copy del plan', plan_regenerar: 'Pidió otra propuesta de un copy', plan_restaurar: 'Volvió a una versión anterior de un copy', plan_excel: 'Armó el Excel del plan', plan_opciones_copy: 'Definió cuántas opciones de copy por categoría', plan_opcion: 'Eligió una opción de copy', plan_ajustar: 'Ajustó un texto con IA', plan_diagramacion: 'Cambió la diagramación de un boceto', plan_aprobar: 'Dio el check a un plan', plan_tarjeta_crear: 'Armó una PPT de ofertas de Tarjeta', iniciar_campana: 'Inició una campaña de Jumbo y Metro', creativo_look: 'Subió el look de una PPT', creativo_look_quitado: 'Quitó el look de una PPT', creativo_arte: 'Subió PNG finales de una PPT', creativo_arte_quitado: 'Quitó un PNG final', creativo_armado: 'Ajustó cómo se arma la PPT del cliente', enlace_json_creado: 'Creó un enlace .json para Illustrator', enlace_json_renovado: 'Renovó un enlace .json', enlace_json_quitado: 'Quitó un enlace .json', plan_aprobar_quitado: 'Quitó el check de un plan', plan_referencia: 'Adjuntó material de referencia a un plan', plan_referencia_quitada: 'Quitó material de referencia de un plan',
+  plan_estilo: 'Cambió el tono o las instrucciones de un plan', plan_ocultar: 'Ocultó una pieza de un plan', biblioteca_libro: 'Subió un libro de matrices',
   plan_backup_manual: 'Pasó Excel del plan al backup', plan_backup_automatico: 'Pasó Excel del plan al backup (automático)' };
 const GRUPOS = [['', 'Todas'], ['login', 'Ingresos'], ['subir', 'Subidas'], ['generar', 'Generaciones'], ['descargar', 'Descargas'], ['biblioteca', 'Biblioteca'], ['verificar', 'Verificaciones'], ['configuracion', 'Configuración']];
 async function vistaActividad() {
@@ -1093,21 +1095,12 @@ async function vistaActividad() {
     $('csv').href = `/api/auditoria.csv?${q}`;
   };
   shell(`${tit('Administración', '<b>Actividad</b> de la plataforma', 'pulso')}
-    <p class="muted" style="margin:12px 0 20px;max-width:46em">Quién entró, quién subió qué, quién generó y quién descargó.</p>
+    <p class="muted" style="margin:12px 0 20px;max-width:46em">Quién hizo qué, y cuándo.</p>
     <div class="filtros"><div><label class="cap">Usuario</label><select id="fu"><option value="">Todos</option>${us.map(u => `<option value="${esc(u.usuario)}">${esc(u.usuario)}</option>`).join('')}</select></div>
       <div><label class="cap">Tipo</label><select id="fa">${GRUPOS.map(([v, t]) => `<option value="${v}">${t}</option>`).join('')}</select></div>
       <a class="btn sm" id="csv" href="#">Exportar a CSV</a></div><table class="t" id="tabla"></table>`, 'actividad');
   $('fu').onchange = e => { fu = e.target.value; pintar(); }; $('fa').onchange = e => { fa = e.target.value; pintar(); };
   pintar();
-}
-
-// ----------------------------------------------------------- inicio del perfil Administración
-function vistaAdminInicio() {
-  const tarjetas = [['#/usuarios', 'Usuarios', 'usuarios', 'Personas, cargos y a qué clientes y módulos entra cada una.'], ['#/clientes', 'Clientes', 'clientes', 'Logo, colores y módulos de cada cliente.'],
-    ['#/actividad', 'Actividad', 'actividad', 'Quién entró, subió y descargó qué.'], ['#/configuracion', 'Configuración general', 'config', 'Seguridad, respaldos de la base y estado del sistema.']];
-  shell(`${tit('Administración', 'Hola, <b>' + esc((yo.nombre || '').split(/[ (]/)[0]) + '</b>')}
-    <p class="muted" style="margin:-8px 0 8px;max-width:46em">Lo que vale para toda la plataforma. Lo propio de cada cliente está en su espacio, en «Configuración».</p>
-    <div class="mods" style="margin-top:18px">${tarjetas.map(([h, t, ic, d]) => `<a class="mod rise" href="${h}"><span class="ic"><svg viewBox="0 0 24 24">${IC[ic] || IC.inicio}</svg></span><b>${t}</b><span class="d">${d}</span></a>`).join('')}</div>`, 'inicio');
 }
 
 // ------------------------------------------------------------------ rutas
@@ -1125,6 +1118,7 @@ async function route() {
     const enTarjeta = () => { if (clienteSlug !== CLIENTE_DE_VISTA) elegirCliente(CLIENTE_DE_VISTA); };
     // perfil Administración (solo quien administra): al entrar a sus pantallas el perfil activo pasa a ser ese
     const enAdministracion = () => { if (clienteSlug !== ADMIN) elegirCliente(ADMIN); };
+    if (h.startsWith('#/dashboard')) { if (!yo.admin) return go('#/'); enAdministracion(); return (await import('./dashboard.js' + V)).montar(ctxModulo()); }
     if (h.startsWith('#/usuarios')) { if (!yo.admin) return go('#/'); enAdministracion(); return vistaUsuarios(); }
     if (h.startsWith('#/clientes')) { if (!yo.admin) return go('#/'); enAdministracion(); return vistaClientes(); }
     if (h.startsWith('#/actividad')) { if (!yo.admin) return go('#/'); enAdministracion(); return vistaActividad(); }
@@ -1148,14 +1142,16 @@ async function route() {
     if (h.startsWith('#/creativo')) { if (!tengo('creativo')) return go('#/'); enTarjeta(); return (await import('./creativo.js' + V)).montar(ctxModulo(), h); }
     if (h.startsWith('#/ppt')) { if (!tengo('generar')) return go('#/'); enTarjeta(); return (await import('./plan.js' + V)).montar(ctxModulo(), h); }
     if (h.startsWith('#/plan')) {
-      if (!(yo.clientes || []).some(c => c.slug === 'jumbo' && c.modulos.some(x => x.id === 'plan_medios'))) return go('#/');
-      if (clienteSlug !== 'jumbo') elegirCliente('jumbo');
+      // el plan de medios es de Jumbo y de Metro: se queda en el cliente activo si lo tiene; si no, el primero que lo tenga
+      const conPlan = (yo.clientes || []).filter(c => c.modulos.some(x => x.id === 'plan_medios'));
+      if (!conPlan.length) return go('#/');
+      if (!conPlan.some(c => c.slug === clienteSlug)) elegirCliente(conPlan[0].slug);
       return (await import('./plan.js' + V)).montar(ctxModulo(), h);
     }
     const mm = h.match(/^#\/m\/(\w+)/);
     if (mm) return vistaModuloEnDesarrollo(mm[1]);
-    // inicio: el de Administración muestra sus pantallas; el de Tarjeta Cencosud tiene su selector de cadena; los demás muestran sus módulos
-    if (enAdmin()) return vistaAdminInicio();
+    // inicio: el de Administración es el Dashboard; el de Tarjeta Cencosud tiene su selector de cadena; los demás muestran sus módulos
+    if (enAdmin()) return (await import('./dashboard.js' + V)).montar(ctxModulo());
     const c = clienteActual();
     if (c && c.slug === CLIENTE_DE_VISTA && c.modulos.some(x => x.id === 'generar')) return vistaInicio();
     return vistaClienteInicio();

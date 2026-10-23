@@ -1,6 +1,6 @@
-"""Plan de medios de Jumbo: de un Excel del cliente a un Excel limpio con copys y wireframes.
+"""Plan de medios de Jumbo y de Metro: de un Excel del cliente a un Excel limpio con copys y wireframes.
 
-Un «plan» es una subida. Se limpia al instante (solo Jumbo, una sola lista) y se parte en «piezas»: un spot, una cuña,
+Un «plan» es una subida. Se limpia al instante (solo la marca del plan, una sola lista) y se parte en «piezas»: un spot, una cuña,
 una dinámica digital, un mail. El copy de cada pieza se redacta aparte (generar) y se puede editar o regenerar."""
 from __future__ import annotations
 import io
@@ -15,7 +15,7 @@ from pathlib import Path
 
 from .. import config
 from ..db.conexion import db
-from . import (plan_aprendizaje as AP, plan_branding as B, plan_excel as X, plan_export as XE, plan_ia as IA, plan_ppt as PPT, plan_look as LK, plan_ppt_cliente as PPTC, plan_ppt_tarjeta as PPTT,
+from . import (plan_aprendizaje as AP, plan_branding as B, plan_excel as X, plan_export as XE, plan_ia as IA, plan_marca as PM, plan_ppt as PPT, plan_look as LK, plan_ppt_cliente as PPTC, plan_ppt_tarjeta as PPTT,
                plan_referencias as RF, plan_tarjeta as PT, plan_wire as W, plan_wire_tarjeta as WT, plan_word as WD)
 
 ESQUEMA = """
@@ -140,7 +140,7 @@ def _defectos(c, pid: int) -> dict:
     """La disposición con la que arranca cada tipo de pieza en este plan (lo aprendido, o una que cambia según la campaña)."""
     p = _plan_row(c, pid)
     campana = {**OPCIONES_DEFECTO, **_meta(p).get("opciones", {})}["campana"]
-    return {t: AP.diag_defecto(c, t, campana, p["nombre"]) for t in ("digital", "mail")}
+    return {t: AP.diag_defecto(c, p["cliente"], t, campana, p["nombre"]) for t in ("digital", "mail")}
 
 
 def _diag_de(r, defectos: dict) -> int:
@@ -188,20 +188,27 @@ def detalle(pid: int) -> dict:
             "cliente": p["cliente"], "generaciones": m.get("generaciones", []),
             "biblia": m.get("biblia", "electro"), "biblias": X.BIBLIAS, "aprobado": aprobado, "hojas": m.get("hojas", []), "descartadas": len(m.get("descartadas", [])), "descartadas_detalle": m.get("descartadas", [])[:60],
             "avisos": m.get("avisos", []), "ignoradas": m.get("ignoradas", []), "opciones": {**OPCIONES_DEFECTO, **m.get("opciones", {})},
-            "tonos": IA.tonos(), "max_copys": MAX_COPYS, "branding": _branding_publico(m), "referencias": _referencias_publicas(m), "referencias_max": RF.MAX_ARCHIVOS, "ia_activa": bool(IA.clave()),
+            "marca": PM.de(p["cliente"])["nombre"] if p["cliente"] in PM.MARCAS else "", "tonos": IA.tonos(p["cliente"]), "max_copys": MAX_COPYS, "branding": _branding_publico(m), "referencias": _referencias_publicas(m), "referencias_max": RF.MAX_ARCHIVOS, "ia_activa": bool(IA.clave()),
             "tipos": {k: v for k, v in X.TIPOS.items() if k not in PT.TIPOS}, "piezas": piezas}
 
 
 def listar(cliente: str = "jumbo") -> list[dict]:
     with db() as c:
         out = []
-        for p in c.execute("SELECT p.*, u.nombre AS autor FROM plan p LEFT JOIN usuario u ON u.id=p.creado_por WHERE p.cliente=? ORDER BY p.creado_en DESC LIMIT 100", (cliente,)):
+        for p in c.execute("SELECT p.*, u.nombre AS autor FROM plan p LEFT JOIN usuario u ON u.id=p.creado_por WHERE p.cliente=? AND p.oculto_en IS NULL ORDER BY p.creado_en DESC LIMIT 100", (cliente,)):
             n = c.execute("SELECT COUNT(*) FROM plan_pieza WHERE plan_id=?", (p["id"],)).fetchone()[0]
             out.append({"id": p["id"], "nombre": p["nombre"], "autor": p["autor"], "creado_en": p["creado_en"], "estado": p["estado"],
                         "piezas": n, "exportado_en": p["exportado_en"], "biblia": _meta(p).get("biblia", "electro"),
                         "generaciones": [g["id"] for g in _meta(p).get("generaciones", [])],
                         "aprobado": bool((_aprobacion(c, p) or {}).get("vigente"))})
     return out
+
+
+def ocultar(pid: int, oculto: bool):
+    """Saca un plan de prueba de la lista sin borrarlo: sigue en la base y se vuelve a mostrar con oculto=False."""
+    with db() as c:
+        _plan_row(c, pid)
+        c.execute("UPDATE plan SET oculto_en=? WHERE id=?", (time.time() if oculto else None, pid))
 
 
 # ---------------------------------------------------------------------------- creación
@@ -213,8 +220,8 @@ def _guardar_piezas(c, pid: int, piezas: list[dict]):
                    "pendiente" if p["tipo"] in X.CON_COPY else "sin_copy", time.time()))
 
 
-def _leer_con_tipos(ruta: Path, tipos: dict, biblia: str = "electro") -> tuple[dict, list[dict]]:
-    r = X.limpiar_biblia(ruta, biblia)
+def _leer_con_tipos(ruta: Path, tipos: dict, biblia: str = "electro", marca: str = PM.DEFECTO) -> tuple[dict, list[dict]]:
+    r = X.limpiar_biblia(ruta, biblia, marca)
     for h in r["hojas"]:
         if h["nombre"] in tipos and tipos[h["nombre"]] in X.TIPOS:
             h["tipo"] = tipos[h["nombre"]]
@@ -226,7 +233,9 @@ def _meta_de(r: dict, tipos: dict, opciones: dict, biblia: str = "electro") -> d
             "descartadas": r["descartadas"], "avisos": r["avisos"], "ignoradas": r["ignoradas"], "tipos": tipos, "opciones": opciones}
 
 
-def crear(nombre: str, contenido: bytes, usuario_id: int, biblia: str = "electro") -> int:
+def crear(nombre: str, contenido: bytes, usuario_id: int, biblia: str = "electro", cliente: str = PM.DEFECTO) -> int:
+    if cliente not in PM.MARCAS:
+        raise ErrorPlan("Ese cliente no tiene plan de medios.")
     if biblia not in X.BIBLIAS:
         raise ErrorPlan("Elige primero si la biblia es de Electro o de Food.")
     if not contenido[:4] == b"PK\x03\x04":
@@ -247,13 +256,13 @@ def crear(nombre: str, contenido: bytes, usuario_id: int, biblia: str = "electro
     ruta = carpeta / f"{int(time.time())}-{seguro}"
     ruta.write_bytes(contenido)
     try:
-        r, piezas = _leer_con_tipos(ruta, {}, biblia)
+        r, piezas = _leer_con_tipos(ruta, {}, biblia, cliente)
     except ValueError as e:
         ruta.unlink(missing_ok=True)
         raise ErrorPlan(str(e))
     with db() as c:
-        cur = c.execute("INSERT INTO plan(nombre,ruta,creado_por,creado_en,meta) VALUES(?,?,?,?,?)",
-                        (Path(nombre).name, str(ruta), usuario_id, time.time(),
+        cur = c.execute("INSERT INTO plan(cliente,nombre,ruta,creado_por,creado_en,meta) VALUES(?,?,?,?,?,?)",
+                        (cliente, Path(nombre).name, str(ruta), usuario_id, time.time(),
                          json.dumps(_meta_de(r, {}, dict(OPCIONES_DEFECTO), biblia), ensure_ascii=False, default=str)))
         pid = cur.lastrowid
         _guardar_piezas(c, pid, piezas)
@@ -335,7 +344,7 @@ def cambiar_tipo(pid: int, hoja: str, tipo: str):
             raise ErrorPlan("El tipo de hoja solo se cambia antes de generar. Sube el archivo de nuevo si necesitas otro.", 409)
         m = _meta(p)
         tipos = {**m.get("tipos", {}), hoja: tipo}
-        r, piezas = _leer_con_tipos(Path(p["ruta"]), tipos, m.get("biblia", "electro"))
+        r, piezas = _leer_con_tipos(Path(p["ruta"]), tipos, m.get("biblia", "electro"), p["cliente"])
         if hoja not in {h["nombre"] for h in r["hojas"]}:
             raise ErrorPlan("Esa hoja no existe en el archivo.", 404)
         nuevo = _meta_de(r, tipos, m.get("opciones", dict(OPCIONES_DEFECTO)), m.get("biblia", "electro"))
@@ -506,8 +515,9 @@ def _referencias_para_ppt(pid: int, m: dict) -> list[dict]:
 # ---------------------------------------------------------------------------- redacción
 def _opciones(c, pid: int) -> dict:
     """Lo que la redacción necesita: las opciones del plan y, aparte, el texto del documento de branding si hay uno."""
-    m = _meta(_plan_row(c, pid))
-    return {**OPCIONES_DEFECTO, **m.get("opciones", {}), "branding": (m.get("branding") or {}).get("texto", ""),
+    p = _plan_row(c, pid)
+    m = _meta(p)
+    return {**OPCIONES_DEFECTO, **m.get("opciones", {}), "marca": p["cliente"], "branding": (m.get("branding") or {}).get("texto", ""),
             "referencias": RF.texto_para_ia(m.get("referencias", []))}
 
 
@@ -700,7 +710,7 @@ def lanzar(pid: int, incluir_editadas: bool = False):
             raise ErrorPlan("Ya se están redactando las propuestas.", 409)
         n = c.execute("SELECT COUNT(*) FROM plan_pieza WHERE plan_id=? AND tipo IN ({})".format(",".join("?" * len(X.CON_COPY))), (pid, *X.CON_COPY)).fetchone()[0]
         if not n:
-            raise ErrorPlan("En este archivo no hay piezas de Jumbo que lleven copy (spot, cuña, digital o mail).")
+            raise ErrorPlan(f"En este archivo no hay piezas de {PM.de(p['cliente'])['nombre']} que lleven copy (spot, cuña, digital o mail).")
         c.execute("UPDATE plan SET estado='generando', progreso=0, mensaje='Empezando…' WHERE id=?", (pid,))
     _vivos.add(pid)
     threading.Thread(target=_correr, args=(pid, incluir_editadas), daemon=True).start()
@@ -934,7 +944,7 @@ def _aprender(pid: int, piezas: list[dict]):
     with db() as c:
         p = _plan_row(c, pid)
         m = _meta(p)
-        m["pref_contado"] = AP.registrar(c, pid, piezas, {**OPCIONES_DEFECTO, **m.get("opciones", {})}["campana"], p["nombre"], m.get("pref_contado", {}))
+        m["pref_contado"] = AP.registrar(c, p["cliente"], pid, piezas, {**OPCIONES_DEFECTO, **m.get("opciones", {})}["campana"], p["nombre"], m.get("pref_contado", {}))
         c.execute("UPDATE plan SET meta=? WHERE id=?", (json.dumps(m, ensure_ascii=False, default=str), pid))
 
 
@@ -975,7 +985,7 @@ def exportar(pid: int) -> Path:
         raise ErrorPlan("Primero genera las propuestas de copy.")
     piezas = _piezas_de_salida(filas, defectos)
     destino = config.EXPORTS / f"plan-{pid}.xlsx"   # un solo archivo por plan: volver a armar lo reemplaza
-    XE.construir({"meta": _meta(p), "nombre": p["nombre"]}, piezas, destino)
+    XE.construir({"meta": _meta(p), "nombre": p["nombre"], "marca": p["cliente"]}, piezas, destino)
     with db() as c:
         c.execute("UPDATE plan SET archivo_export=?, exportado_en=? WHERE id=?", (destino.name, time.time(), pid))
     _aprender(pid, piezas)
@@ -1042,9 +1052,9 @@ def ppt(pid: int, formatos: list[str] | None = None, con_look: bool = False) -> 
         return datos, PPTT.nombre_descarga(p["nombre"], con_look)
     if con_look:
         raise ErrorPlan("El look solo aplica a la PPT de ofertas de Tarjeta.", 404)
-    datos = PPT.construir({"nombre": p["nombre"], "biblia": m.get("biblia", "electro"), "campana": opc["campana"], "duracion_spot": opc["duracion_spot"],
+    datos = PPT.construir({"nombre": p["nombre"], "marca": p["cliente"], "biblia": m.get("biblia", "electro"), "campana": opc["campana"], "duracion_spot": opc["duracion_spot"],
                            "duracion_cuna": opc["duracion_cuna"], "aprobado": a, "referencias": _referencias_para_ppt(pid, m)}, _piezas_de_salida(filas, defectos))
-    return datos, PPT.nombre_descarga(p["nombre"], m.get("biblia", "electro"))
+    return datos, PPT.nombre_descarga(p["nombre"], m.get("biblia", "electro"), p["cliente"])
 
 
 # ---------------------------------------------------------------------------- Equipo Creativo: el fondo de las cajas de la PPT de Tarjeta
@@ -1429,24 +1439,24 @@ def ruta_excel(pid: int) -> tuple[Path, str]:
     with db() as c:
         viejo = bool(p["archivo_export"]) and _excel_desactualizado(c, p)
     if not p["archivo_export"]:
-        return exportar(pid), XE.nombre_descarga(p["nombre"])      # nunca se armó (o pasó al backup): se arma ahora, con lo último
+        return exportar(pid), XE.nombre_descarga(p["nombre"], p["cliente"])      # nunca se armó (o pasó al backup): se arma ahora, con lo último
     ruta = config.EXPORTS / Path(p["archivo_export"]).name
     if viejo or not ruta.exists():
         # lo que se descarga siempre es lo último que se ve en pantalla: si algo cambió después de armarlo, se arma de nuevo
         if ruta.exists() or not p["archivado_en"]:
             ruta = exportar(pid)
-    return ruta, XE.nombre_descarga(p["nombre"])
+    return ruta, XE.nombre_descarga(p["nombre"], p["cliente"])
 
 
-def resumen_aprendizaje() -> dict:
+def resumen_aprendizaje(cliente: str) -> dict:
     with db() as c:
-        return AP.resumen(c)
+        return AP.resumen(c, cliente)
 
 
-def olvidar_aprendizaje():
+def olvidar_aprendizaje(cliente: str):
     with db() as c:
-        AP.olvidar(c)
-        c.execute("UPDATE plan SET meta=json_remove(meta, '$.pref_contado') WHERE json_extract(meta, '$.pref_contado') IS NOT NULL")
+        AP.olvidar(c, cliente)
+        c.execute("UPDATE plan SET meta=json_remove(meta, '$.pref_contado') WHERE cliente=? AND json_extract(meta, '$.pref_contado') IS NOT NULL", (cliente,))
 
 
 # ---------------------------------------------------------------------------- Word del spot
@@ -1474,7 +1484,7 @@ def word_spot(pid: int, zid: int) -> tuple[bytes, str]:
     datos = WD.spot_docx(medio="SPOT TV" if tipo == "spot" else "CUÑA RADIO", ref=ref, segundos=seg, locucion=copy["locucion"],
                          productos=productos, vigencia=(b["vigencia"] or "").upper(), unidades=unidades)
     base = re.sub(r"\s+", " ", re.sub(r"[^\w\- ]+", " ", W._nombre(g) if not b["llamado"] else "Llamado", flags=re.U)).strip()[:50] or "pieza"
-    return datos, f"{'Spot' if tipo == 'spot' else 'Cuña'} Jumbo - {base}.docx"
+    return datos, f"{'Spot' if tipo == 'spot' else 'Cuña'} {PM.de(p['cliente'])['nombre']} - {base}.docx"
 
 
 # ---------------------------------------------------------------------------- backup de los Excel
@@ -1486,7 +1496,7 @@ def _por_mover(c, dias: int) -> list:
     """Planes con más de `dias` días que todavía tienen algún archivo fuera del backup: el Excel armado, o el original si no se movió.
     Un plan archivado al que se le vuelve a armar el Excel vuelve a quedar pendiente (solo se mueve el archivo nuevo)."""
     return c.execute("""SELECT id, ruta, archivo_export, creado_en FROM plan
-                        WHERE cliente='jumbo' AND creado_en<? AND estado!='generando' AND (archivo_export IS NOT NULL OR ruta NOT LIKE '%/backup/plan/%')""",
+                        WHERE cliente IN ('jumbo', 'metro') AND creado_en<? AND estado!='generando' AND (archivo_export IS NOT NULL OR ruta NOT LIKE '%/backup/plan/%')""",
                      (time.time() - dias * 86400,)).fetchall()
 
 

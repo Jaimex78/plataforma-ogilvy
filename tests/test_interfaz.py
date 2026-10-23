@@ -59,8 +59,8 @@ def test_los_clientes_con_ajustes_coinciden():
     cfg = (JS / "config.js").read_text(encoding="utf-8")
     en_menu = set(re.findall(r"'([\w-]+)'", re.search(r"CLIENTES_CON_AJUSTES = \[(.*?)\]", app).group(1)))
     bloque = cfg[cfg.index("const DE_CLIENTE = {"):cfg.index("// ---------------------------------------------------------------- pantallas")]
-    en_registro = set(re.findall(r"^  (\w+): \[", bloque, re.M))
-    assert en_menu == en_registro == {"tarjeta", "jumbo"}
+    en_registro = set(re.findall(r"^  (\w+): (?:\[|dePlanDeMedios\()", bloque, re.M))      # Jumbo y Metro comparten el generador de apartados del plan de medios
+    assert en_menu == en_registro == {"tarjeta", "jumbo", "metro"}
 
 
 def test_los_plurales_de_los_textos_no_se_arman_a_pedazos():

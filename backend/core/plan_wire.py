@@ -137,7 +137,9 @@ class Lienzo:
     def png(self, recorte_alto: int | None = None) -> bytes:
         im = self.im if recorte_alto is None else self.im.crop((0, 0, self.w * S, min(self.h, recorte_alto) * S))
         buf = io.BytesIO()
-        im.save(buf, "PNG", optimize=True)
+        # Sin optimize: con optimize la compresión era el 70-80 % del tiempo de cada boceto (en el servidor, de un solo núcleo,
+        # 1,6 s el digital y 3,6 s el mail) y el archivo solo bajaba un 2-4 %.
+        im.save(buf, "PNG", compress_level=6)
         return buf.getvalue()
 
 
@@ -301,7 +303,7 @@ def _pantalla_cierre(L: Lienzo, x, y, copy: dict, grupo: list[dict]):
     b = grupo[0]
     L.rect(x, y, FW, FH, fill=C["oscuro"], line=C["linea"], r=14)
     L.circulo(x + FW / 2, y + 170, 82, fill=C["caja"], line=C["linea"])
-    L.texto(x + FW / 2 - 60, y + 160, "LOGO JUMBO", 13, 800, C["suave"], ancho=120, align="center")
+    L.texto(x + FW / 2 - 60, y + 160, "LOGO", 13, 800, C["suave"], ancho=120, align="center")
     h = L.texto(x + 24, y + 282, copy.get("ci_texto", ""), 19, 700, C["blanco"], ancho=FW - 48, align="center", max_lineas=3)
     url = copy.get("ci_url", "")
     if url:   # si la oferta es solo en tienda no hay botón: el texto de cierre invita a ir a la tienda
@@ -429,7 +431,7 @@ def _cierre_b(L: Lienzo, x, y, copy: dict, grupo: list[dict]):
     b = grupo[0]
     L.rect(x, y, FW, FH, fill=C["claro"], line=C["linea"], r=14)
     L.circulo(x + FW / 2, y + 96, 52, fill=C["caja"], line=C["linea"])
-    L.texto(x + FW / 2 - 50, y + 90, "LOGO JUMBO", 11, 800, C["suave"], ancho=100, align="center")
+    L.texto(x + FW / 2 - 50, y + 90, "LOGO", 11, 800, C["suave"], ancho=100, align="center")
     h = L.texto(x + 24, y + 190, copy.get("ci_texto", ""), 22, 800, C["texto"], ancho=FW - 48, align="center", max_lineas=4)
     if copy.get("ci_url"):
         L.rect(x + 36, y + 190 + h + 18, FW - 72, 52, fill=C["oscuro"], r=26)
@@ -543,7 +545,7 @@ def whatsapp_png(copy: dict, grupo: list[dict], titulo: str = "", diag: int = 0)
     for etq, txt in (("ARTE", "Imagen cuadrada. La manda el cliente o la hace el equipo."),
                      ("TITULAR", "Franja de arriba: el producto o las categorías."),
                      ("OFERTA", "El precio o el descuento, lo más grande del arte."),
-                     ("CIERRE", "El llamado de abajo. Va con el logo de Jumbo."),
+                     ("CIERRE", "El llamado de abajo. Va con el logo de la marca."),
                      ("FIJO", "La vigencia y los legales los pone el cliente.")):
         L.etiqueta(nx, yy, etq)
         yy += 24 + L.texto(nx, yy + 24, txt, 11, 500, C["suave"], ancho=nw, inter=1.35) + 12
@@ -755,7 +757,7 @@ def mail_png(copy: dict, dinamicas: list[list[dict]], titulo: str = "", diag: in
     L.rect(mx + 150, y, 300, 46, fill=C["oscuro"], r=23)
     L.texto(mx + 150, y + 14, copy.get("cta", "¡Visítanos!"), 17, 800, C["blanco"], ancho=300, align="center")
     L.texto(MARG, y + 4, "BOTÓN", 11, 800, C["oscuro"])
-    L.texto(MARG, y + 20, "Lleva al sitio de Jumbo.", 11, 500, C["suave"], ancho=GUT - 16)
+    L.texto(MARG, y + 20, "Lleva al sitio de la marca.", 11, 500, C["suave"], ancho=GUT - 16)
     y += 46 + 22
     # beneficios
     L.rect(mx, y, MW, 62, fill=C["blanco"], line=C["trazo"])
@@ -764,7 +766,7 @@ def mail_png(copy: dict, dinamicas: list[list[dict]], titulo: str = "", diag: in
         L.circulo(cx, y + 20, 11, fill=C["caja"], line=C["linea"])
         L.texto(cx - 60, y + 38, t, 11, 700, C["oscuro"], ancho=120, align="center")
     L.texto(MARG, y + 4, "BENEFICIOS", 11, 800, C["oscuro"])
-    L.texto(MARG, y + 20, "Franja fija de Jumbo.", 11, 500, C["suave"], ancho=GUT - 16)
+    L.texto(MARG, y + 20, "Franja fija de la marca.", 11, 500, C["suave"], ancho=GUT - 16)
     y += 62
     # pie
     L.rect(mx, y, MW, 190, fill=C["panel"], line=C["trazo"])

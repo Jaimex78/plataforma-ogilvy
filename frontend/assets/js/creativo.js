@@ -19,11 +19,11 @@ export function montar(ctx, h) {
 async function vistaLista() {
   const items = await X.api('/creativo');
   X.shell(`${X.tit('Equipo Creativo', 'PNG finales y <b>PPT del cliente</b>')}
-    <div class="hola"><div><b>Así se arma la PPT del cliente</b><span>1. Pulsa <b>Abrir</b> en la PPT que Cuentas ya aprobó. 2. Copia el enlace .json de cada cadena para Illustrator. 3. Sube los PNG finales de cada dinámica. 4. Ajusta el orden y descarga la PPT, sin capturas ni bocetos.</span></div></div>
-    ${items.length ? `<table class="t"><tr><th>Aprobada</th><th>PPT</th><th>Dinámicas</th><th>PNG finales</th><th></th></tr>
+    <ol class="pasos"><li>Abre una PPT aprobada</li><li>Copia el enlace .json</li><li>Sube los PNG finales</li><li>Descarga la PPT del cliente</li></ol>
+    ${items.length ? `<div class="t-scroll"><table class="t apila"><tr><th>Aprobada</th><th>PPT</th><th>Dinámicas</th><th>PNG finales</th><th></th></tr>
       ${items.map(p => `<tr><td class="xs">${X.fecha(p.aprobado.en, true)}<div class="muted">${X.esc(p.aprobado.por || '')}</div></td><td><b>${X.esc(p.nombre)}</b>${p.aprobado.vigente ? '' : ' <span class="tag rev">Cuentas cambió algo</span>'}</td>
-        <td>${X.esc(detalleCadenas(p))}</td><td>${p.con_arte ? `<span class="tag ok">${p.con_arte} de ${p.dinamicas}</span>` : '<span class="tag gris">Sin subir</span>'}</td>
-        <td style="white-space:nowrap"><a class="btn sm" href="#/creativo/${p.id}">Abrir y subir PNG</a></td></tr>`).join('')}</table>`
+        <td data-l="Dinámicas">${X.esc(detalleCadenas(p))}</td><td data-l="PNG finales">${p.con_arte ? `<span class="tag ok">${p.con_arte} de ${p.dinamicas}</span>` : '<span class="tag gris">Sin subir</span>'}</td>
+        <td class="der" style="white-space:nowrap"><a class="btn sm" href="#/creativo/${p.id}">Abrir y subir PNG</a></td></tr>`).join('')}</table></div>`
       : '<p class="muted">Todavía no hay PPT aprobadas. Cuando el Equipo de Cuentas le dé el check a una, aparece aquí.</p>'}`, ACTIVO);
 }
 

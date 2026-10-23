@@ -687,3 +687,30 @@ details.otra-d[open]>summary{margin-bottom:6px}
 .arte-slot.vacio:hover{background:var(--primario-claro)}
 .enlace-chico{background:none;border:0;padding:0;font-size:11px;font-weight:700;color:var(--primario-ink);cursor:pointer;text-decoration:underline}
 @media(max-width:700px){.arte-fila{grid-template-columns:auto minmax(0,1fr) auto auto}.arte-fila .incluir{grid-column:1 / -1;order:5}.arte-slot{width:74px}}
+
+/* Dashboard de administración */
+.t-scroll{overflow-x:auto;-webkit-overflow-scrolling:touch}.t-scroll table.t{min-width:560px}.t-scroll table.t.apila{min-width:0}
+.barras.fina{gap:3px;margin-bottom:34px}.barras.fina .col{min-width:3px;max-width:none}.barras.fina .pila i{border-radius:3px}
+.uso-f{padding:12px 0;border-top:1px solid var(--g150)}.uso-f:first-child{border-top:0}
+.uso-t{display:flex;justify-content:space-between;align-items:baseline;gap:12px;font-size:14px;margin-bottom:8px}
+.uso-b{height:10px;border-radius:99px;background:var(--g150);overflow:hidden}.uso-b i{display:block;height:100%;border-radius:99px;background:var(--naranja);transition:width var(--dur) var(--ease)}
+
+/* Pasos numerados: reemplazan a los párrafos de ayuda en las pantallas de entrada */
+.pasos{display:flex;flex-wrap:wrap;gap:10px 26px;margin:6px 0 24px;padding:0;list-style:none;counter-reset:paso}
+.pasos li{display:flex;align-items:center;gap:10px;font-size:14px;font-weight:600;color:var(--ink);counter-increment:paso}
+.pasos li:before{content:counter(paso);flex:none;width:26px;height:26px;border-radius:50%;background:var(--naranja-claro);color:var(--primario-ink);display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:700}
+
+table.t td.der{text-align:right}td.cuando{white-space:nowrap}
+/* En pantallas angostas las tablas del Dashboard pasan a tarjetas apiladas: cada dato con su etiqueta, sin desplazarse hacia los lados */
+@media(max-width:700px){
+  .t-scroll table.t.apila,.panel .t-scroll table.t.apila{min-width:0;background:transparent;box-shadow:none;border:0}
+  table.t.apila tr:first-child{display:none}
+  table.t.apila tr{display:block;padding:12px 4px;border-bottom:1px solid var(--g150)}
+  table.t.apila tr:last-child{border-bottom:0}
+  table.t.apila td{display:flex;justify-content:space-between;align-items:baseline;gap:14px;border:0;padding:3px 0;text-align:right}
+  table.t.apila td:first-child{display:block;text-align:left;padding-bottom:6px}
+  table.t.apila td[data-l]:before{content:attr(data-l);flex:none;text-align:left;color:var(--g500);font-size:11px;font-weight:700;letter-spacing:.05em;text-transform:uppercase}
+  table.t.apila td.der{justify-content:flex-start;padding-top:8px}
+  td.cuando{white-space:normal}
+}
+.uso-t span{white-space:nowrap}
