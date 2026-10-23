@@ -18,7 +18,7 @@ export async function montar(ctx) {
 async function vista() {
   lista = await X.api('/biblioteca');
   X.shell(`${X.tit('Biblioteca', 'Matrices <b>aprobadas</b>')}
-    <p class="muted" style="margin:12px 0 22px;max-width:50em">Aquí están las matrices que el equipo de Tarjeta usa para generar. Cada una lleva el <b>nombre de su hoja</b> en el libro de donde salió, tal cual. Al generar una matriz nueva, el equipo elige una de esta lista.</p>
+    <p class="muted" style="margin:12px 0 22px">Las matrices que usa el equipo para generar.</p>
     <details class="panel subir" id="subir" ${lista.length ? '' : 'open'}><summary><h2>Subir matrices</h2><span class="xs muted">Un libro con varias hojas, o una sola matriz</span></summary>
       <div class="subir-cuerpo"><div class="dos">
         <div class="op"><h3>Un libro con varias hojas</h3>

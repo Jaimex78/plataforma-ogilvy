@@ -1,4 +1,4 @@
-// Plan de medios de Jumbo · interfaz. Se carga solo al entrar a #/plan (import dinámico desde app.js).
+// Plan de medios (Jumbo o Metro) · interfaz. Se carga solo al entrar a #/plan (import dinámico desde app.js).
 // Recibe de app.js lo que necesita (api, shell, toast...) para no depender del orden de carga ni repetir código.
 // Pensada para personas que no son técnicas: pasos numerados, cada cosa explicada y las piezas cerradas hasta que se abren.
 let X = null;      // contexto de app.js
@@ -30,7 +30,7 @@ const AYUDA = {
   pr_oferta: 'Cómo se paga o qué beneficio trae (por ejemplo, «pagando con Tarjeta Cencosud»). Los precios ya salen del Excel.',
   pr_detalle: 'Qué incluye: productos, marcas o características.',
   pr_nota: 'Un dato corto de apoyo (unidades, «combínalos como quieras»). Puede quedar vacío.',
-  ci_texto: 'La invitación final para ir a Jumbo.',
+  ci_texto: 'La invitación final para ir a {marca}.',
   ci_url: 'El enlace del botón. Déjalo vacío si la oferta es solo en tienda: entonces no lleva botón.',
   asunto: 'Lo primero que lee la persona en su bandeja de correo. Máximo 60 letras.',
   preheader: 'El texto gris que acompaña al asunto en la bandeja. Máximo 90 letras.',
@@ -39,7 +39,7 @@ const AYUDA = {
   cta: 'El texto del botón que cierra el mail.',
   titular: 'La franja de arriba del arte: el producto, las categorías o las marcas.',
   oferta: 'Lo más grande del arte: el precio o el descuento con su medio de pago, como vienen del cliente.',
-  cierre: 'El llamado de abajo, junto al logo de Jumbo. La vigencia y los legales los pone el cliente.',
+  cierre: 'El llamado de abajo, junto al logo de {marca}. La vigencia y los legales los pone el cliente.',
   porcentaje: 'Lo que va en el círculo naranja: el descuento con la Tarjeta Cencosud («40%», «PAGA 2 LLEVA 4»). Sale de la matriz.',
   descripcion: 'La frase que va debajo del producto. Es la columna «producto» de la matriz, igual que el texto de la captura. Cámbiala solo si hace falta.',
   combinalos: '«¡Combínalos como quieras!» cuando la dinámica deja combinar productos. Déjalo vacío si no aplica.',
@@ -47,7 +47,7 @@ const AYUDA = {
   hasta: 'El descuento más alto de todas las dinámicas, para la portada de la campaña.',
 };
 const ayudaDe = (clave, z) => {
-  if (AYUDA[clave]) return AYUDA[clave];
+  if (AYUDA[clave]) return AYUDA[clave].replace('{marca}', M.nombre);
   const m = clave.match(/^b(\d+)_(titular|texto)$/);
   if (!m) return '';
   const llamado = z.dinamicas[+m[1] - 1]?.llamado;
@@ -58,7 +58,7 @@ const MAXIMO = { asunto: 60, preheader: 90 };
 const GRUPO_AYUDA = {
   'Pantalla 1 · Apertura': 'Lo primero que se ve. Una frase que llame la atención.',
   'Pantalla 2 · Producto y oferta': 'Muestra el producto o la oferta. Los precios salen del Excel.',
-  'Pantalla 3 · Cierre': 'Invita a ir a Jumbo.',
+  'Pantalla 3 · Cierre': 'Invita a ir a {marca}.',
   'Mail': 'Lo que se ve en la bandeja de entrada, antes de abrir el correo.',
   'Portada': 'La parte de arriba del mail.',
   'Cierre': 'El botón del final.',
@@ -67,33 +67,39 @@ const GRUPO_AYUDA = {
 const ORIGEN = { ia: ['ok', 'Propuesta de IA'], muestra: ['rev', 'Texto de ejemplo'], editado: ['azul', 'Editada por ti'], datos: ['gris', 'De la matriz'] };
 const ORIGEN_V = { ia: 'IA', muestra: 'Ejemplo', editado: 'Editada por ti', datos: 'De la matriz' };
 
+// La marca del plan de medios que se está viendo: la del cliente activo en la lista, la del plan al abrir uno.
+let M = { slug: 'jumbo', nombre: 'Jumbo' };
+const otra = () => M.slug === 'metro' ? 'Jumbo' : 'Metro';
+
 export function montar(ctx, h) {
   X = ctx;
+  const c = X.cliente();
+  if (c && c.slug !== 'tarjeta') M = { slug: c.slug, nombre: c.nombre };
   const m = h.match(/^#\/(?:plan|ppt)\/(\d+)/);
   if (m) return vistaDetalle(+m[1]);
   return h.startsWith('#/ppt') ? vistaListaTarjeta() : vistaLista();
 }
-// Los planes de Tarjeta Cencosud (la PPT de ofertas) viven en #/ppt y los de Jumbo en #/plan.
+// Los planes de Tarjeta Cencosud (la PPT de ofertas) viven en #/ppt y los de Jumbo y Metro en #/plan.
 const esTarjeta = () => !!P && P.cliente === 'tarjeta';
 const BASE = () => esTarjeta() ? '#/ppt' : '#/plan';
 
 // ---------------------------------------------------------------- lista y subida
 const BIBLIAS = {
-  electro: { nombre: 'Electro', desc: 'Una hoja por canal (Comercial, Cuña, Digital, Mail...), con una fila por producto y sus precios.', zona: 'Un .xlsx con las hojas del cliente: Comercial, Cuña, Digital, Mail...' },
-  food: { nombre: 'Food', desc: 'El plan de dinámicas por descuento, con los medios de cada una (TV, cuña, digital, WhatsApp).', zona: 'Un .xlsx con la tabla de la propuesta de dinámicas: bandera, descripción, vigencia y propuesta de planificación.' },
+  electro: { nombre: 'Electro', desc: 'Una hoja por canal y una fila por producto.', zona: 'Arrastra el .xlsx de Electro.' },
+  food: { nombre: 'Food', desc: 'Dinámicas por descuento y sus medios.', zona: 'Arrastra el .xlsx de Food.' },
 };
 async function vistaLista() {
-  const items = await X.api('/plan');
+  const items = await X.api('/plan?cliente=' + M.slug);
   const EST = { limpio: 'Por generar', generando: 'Escribiendo', listo: 'Con propuestas', error: 'Con error' };
-  X.shell(`${X.tit('Jumbo', 'Plan de <b>medios</b>')}
-    <div class="hola"><div><b>Sube el Excel que manda Jumbo</b><span>La plataforma deja solo lo de Jumbo, propone el texto de cada pieza y arma un boceto en grises para guiar el diseño. Tú lo revisas, lo ajustas, das el check y descargas la PPT para el cliente.</span></div></div>
+  X.shell(`${X.tit(X.esc(M.nombre), 'Plan de <b>medios</b>')}
+    <ol class="pasos"><li>Sube el Excel de ${X.esc(M.nombre)}</li><li>Revisa y ajusta los textos</li><li>Da el check y baja la PPT</li></ol>
     <div class="biblias" role="radiogroup" aria-label="¿Qué biblia vas a subir?"><div class="cap">1. ¿Qué biblia vas a subir?</div>
       <div class="biblias-fila">${Object.entries(BIBLIAS).map(([k, b]) => `<button type="button" class="biblia" role="radio" aria-checked="false" data-biblia="${k}"><b>${b.nombre}</b><span>${b.desc}</span></button>`).join('')}</div></div>
-    <label class="zona bloqueada" id="zPlan"><strong>2. Primero elige la biblia</strong><span class="sm muted" id="zAyuda">Elige arriba si es la de Electro o la de Food. Después aquí subes el Excel .xlsx.</span><input type="file" accept=".xlsx" disabled></label>
+    <label class="zona bloqueada" id="zPlan"><strong>2. Elige la biblia</strong><span class="sm muted" id="zAyuda">Electro o Food, y aquí subes el Excel.</span><input type="file" accept=".xlsx" disabled></label>
     <div style="display:flex;justify-content:space-between;align-items:baseline;margin:40px 0 12px"><h2 class="s" style="margin:0">Planes anteriores</h2></div>
-    ${items.length ? `<table class="t"><tr><th>Cuándo</th><th>Archivo</th><th>Quién</th><th>Piezas</th><th>Estado</th><th></th></tr>
-      ${items.map(p => `<tr><td class="xs">${X.fecha(p.creado_en, true)}</td><td><b>${X.esc(p.nombre)}</b> <span class="tag gris">${X.esc((BIBLIAS[p.biblia] || BIBLIAS.electro).nombre)}</span></td><td>${X.esc(p.autor || '')}</td><td>${p.piezas}</td>
-        <td>${X.esc(EST[p.estado] || p.estado)}</td><td style="white-space:nowrap">${p.aprobado ? `<a class="btn sm ghost" href="/api/plan/${p.id}/ppt">Descargar PPT</a> ` : ''}<a class="btn sm ghost" href="#/plan/${p.id}">Abrir</a></td></tr>`).join('')}</table>`
+    ${items.length ? `<div class="t-scroll"><table class="t apila"><tr><th>Cuándo</th><th>Archivo</th><th>Quién</th><th>Piezas</th><th>Estado</th><th></th></tr>
+      ${items.map(p => `<tr><td class="xs">${X.fecha(p.creado_en, true)}</td><td><b>${X.esc(p.nombre)}</b> <span class="tag gris">${X.esc((BIBLIAS[p.biblia] || BIBLIAS.electro).nombre)}</span></td><td data-l="Quién">${X.esc(p.autor || '')}</td><td data-l="Piezas">${p.piezas}</td>
+        <td data-l="Estado">${X.esc(EST[p.estado] || p.estado)}</td><td class="der" style="white-space:nowrap">${p.aprobado ? `<a class="btn sm ghost" href="/api/plan/${p.id}/ppt">Descargar PPT</a> ` : ''}<a class="btn sm ghost" href="#/plan/${p.id}">Abrir</a></td></tr>`).join('')}</table></div>`
       : '<p class="muted">Todavía no has subido ningún plan.</p>'}`, 'm-plan_medios');
   const z = X.$('zPlan'), inp = z.querySelector('input');
   let biblia = '';
@@ -102,7 +108,7 @@ async function vistaLista() {
     document.querySelectorAll('[data-biblia]').forEach(x => { const on = x === b; x.classList.toggle('on', on); x.setAttribute('aria-checked', String(on)); });
     z.classList.remove('bloqueada'); inp.disabled = false;
     z.querySelector('strong').textContent = `2. Arrastra aquí el Excel de la biblia de ${BIBLIAS[biblia].nombre}`;
-    X.$('zAyuda').textContent = BIBLIAS[biblia].zona + ' Después te preguntaré cuántas opciones de copy quieren, en qué tono y si tienen branding para la IA.';
+    X.$('zAyuda').textContent = BIBLIAS[biblia].zona;
   });
   const subir = async f => {
     if (!f) return;
@@ -111,7 +117,7 @@ async function vistaLista() {
     z.classList.add('sobre'); z.querySelector('strong').textContent = 'Leyendo el Excel…';
     try {
       const fd = new FormData(); fd.append('archivo', f); fd.append('biblia', biblia);
-      const r = await X.api('/plan', { method: 'POST', form: fd });
+      const r = await X.api('/plan?cliente=' + M.slug, { method: 'POST', form: fd });
       X.go('#/plan/' + r.id);
     } catch (e) { X.toast(e.message, true); z.classList.remove('sobre'); z.querySelector('strong').textContent = `2. Arrastra aquí el Excel de la biblia de ${BIBLIAS[biblia].nombre}`; inp.value = ''; }
   };
@@ -125,6 +131,10 @@ async function vistaLista() {
 async function vistaDetalle(id) {
   P = await X.api('/plan/' + id);
   abierto = {};
+  if (!esTarjeta()) {
+    M = { slug: P.cliente, nombre: P.marca };
+    if (X.cliente()?.slug !== P.cliente) X.elegirCliente(P.cliente);   // un enlace directo a un plan de la otra marca: el menú y los colores pasan a esa
+  }
   pintar();
   if (P.estado === 'generando') vigilar();
 }
@@ -144,13 +154,13 @@ function vigilar() {
 function pintar() {
   const t = esTarjeta();
   X.shell(`<a class="sm volver" href="${BASE()}">← ${t ? 'Todas las PPT de ofertas' : 'Todos los planes'}</a>
-    <div style="margin-top:12px">${X.tit(t ? 'Tarjeta Cencosud · PPT de ofertas' : 'Jumbo · plan de medios', X.esc(P.nombre))}</div>
+    <div style="margin-top:12px">${X.tit(t ? 'Tarjeta Cencosud · PPT de ofertas' : `${X.esc(M.nombre)} · plan de medios`, X.esc(P.nombre))}</div>
     ${pasos()}${t ? guiaTarjeta() : guia()}${t || P.estado === 'limpio' || P.estado === 'generando' ? '' : estiloDetalle()}${t ? resumenTarjeta() : resumen()}${listaPiezas()}`, t ? 'ppt' : 'm-plan_medios');
   enlazar();
 }
 
 // --- en qué paso va la persona
-const PASOS = ['Subir el Excel', 'Revisar lo de Jumbo', 'Generar propuestas', 'Leer y ajustar', 'Check y PPT'];
+const PASOS = () => ['Subir el Excel', `Revisar lo de ${X.esc(M.nombre)}`, 'Generar propuestas', 'Leer y ajustar', 'Check y PPT'];
 const PASOS_T = ['Generación', 'Revisar los textos', 'Check y PPT'];
 function paso() {
   if (esTarjeta()) return P.aprobado && P.aprobado.vigente ? 3 : 2;
@@ -161,24 +171,24 @@ function paso() {
 }
 function pasos() {
   const p = paso();
-  return `<ol class="pasos" aria-label="Pasos">${(esTarjeta() ? PASOS_T : PASOS).map((t, i) => `<li class="${i + 1 < p ? 'hecho' : i + 1 === p ? 'actual' : ''}"><span>${i + 1 < p ? OK : i + 1}</span>${t}</li>`).join('')}</ol>`;
+  return `<ol class="pasos" aria-label="Pasos">${(esTarjeta() ? PASOS_T : PASOS()).map((t, i) => `<li class="${i + 1 < p ? 'hecho' : i + 1 === p ? 'actual' : ''}"><span>${i + 1 < p ? OK : i + 1}</span>${t}</li>`).join('')}</ol>`;
 }
 
 // --- qué sigue: un cuadro con lo que toca hacer, dicho en sencillo
 function guia() {
   const conCopy = P.piezas.filter(z => z.con_copy).length;
   const muestra = P.piezas.some(z => z.origen === 'muestra');
-  const avisoMuestra = muestra ? '<div class="aviso warn" style="margin-top:14px">Algunos textos son <b>de ejemplo</b>: se armaron con plantillas porque todavía no hay una llave de OpenAI. Quien administra la pega en <b>Jumbo, Configuración, IA para los copys</b>. Después puedes pedir una propuesta de IA en cada pieza.</div>' : '';
+  const avisoMuestra = muestra ? '<div class="aviso warn" style="margin-top:14px">Algunos textos son <b>de ejemplo</b>: se armaron con plantillas porque todavía no hay una llave de OpenAI. Quien administra la pega en <b>' + X.esc(M.nombre) + ', Configuración, IA para los copys</b>. Después puedes pedir una propuesta de IA en cada pieza.</div>' : '';
   const arch = P.archivado_en && !P.archivo_export ? `<div class="aviso" style="margin-top:14px">Los archivos de este plan (el Excel del cliente y el que armó la plataforma) pasaron al backup el ${X.fecha(P.archivado_en)}. El plan sigue aquí y puedes volver a armar el Excel cuando quieras.</div>` : '';
   if (P.estado === 'generando') {
     return `<div class="guia"><h2>Paso 3 de 5 · Escribiendo las propuestas</h2><p>La IA está escribiendo el texto de cada pieza. Tarda menos de un minuto; no cierres esta página.</p>
       <div class="barra" id="progreso" style="margin:14px 0 8px"><i style="width:${Math.round(P.progreso * 100)}%"></i></div><span class="sm muted" id="progresoTxt">${X.esc(P.mensaje)}</span></div>`;
   }
   if (P.estado === 'limpio') {
-    return `<div class="guia"><h2>Paso 2 de 5 · Revisa lo de Jumbo y elige cómo quieren los textos</h2>
-      <p>Quité las filas de Metro y de otras marcas. Todo lo de abajo es opcional.</p>
+    return `<div class="guia"><h2>Paso 2 de 5 · Revisa lo de ${X.esc(M.nombre)} y elige cómo quieren los textos</h2>
+      <p>Quité las filas de ${otra()} y de otras marcas. Todo lo de abajo es opcional.</p>
       ${conCopy ? `<h3 class="est-t">Cómo quieren los textos</h3>${estiloCampos()}<div class="guia-bot"><button class="btn p" id="generar">Generar propuestas</button></div>`
-        : '<div class="aviso warn" style="margin-top:12px">En este archivo no hay piezas de Jumbo que lleven texto (spot, cuña, digital o mail). Revisa el tipo de cada hoja en el resumen de abajo.</div>'}</div>`;
+        : '<div class="aviso warn" style="margin-top:12px">En este archivo no hay piezas de ' + X.esc(M.nombre) + ' que lleven texto (spot, cuña, digital o mail). Revisa el tipo de cada hoja en el resumen de abajo.</div>'}</div>`;
   }
   const err = P.estado === 'error' ? `<div class="aviso warn" style="margin-top:14px">${X.esc(P.mensaje)}</div>` : '';
   if (P.estado === 'error' && !P.piezas.some(z => z.copy)) {
@@ -271,7 +281,7 @@ function estiloCampos() {
       <div class="xs muted" id="eInsCont"></div></div>
   </div>
   ${referenciasCampos()}
-  ${P.ia_activa ? '' : '<div class="aviso warn">Todavía no hay llave de OpenAI: los textos salen de ejemplo y no cambian con el tono ni con las instrucciones. Quien administra la guarda en <b>Jumbo, Configuración, IA para los copys</b>.</div>'}
+  ${P.ia_activa ? '' : '<div class="aviso warn">Todavía no hay llave de OpenAI: los textos salen de ejemplo y no cambian con el tono ni con las instrucciones. Quien administra la guarda en <b>' + X.esc(M.nombre) + ', Configuración, IA para los copys</b>.</div>'}
   <p class="xs muted" style="margin-top:8px">Se guarda solo.</p>`;
 }
 function estiloDetalle() {
@@ -343,15 +353,15 @@ function resumen() {
       ${h.tipo !== h.tipo_detectado ? '<span class="xs muted"> (lo cambiaste)</span>' : ''}</td>
     <td>${h.total}</td><td><b>${h.jumbo}</b></td></tr>`).join('');
   const abre = abierto.resumen ?? limpio;
-  return `<details class="panel resumen" data-d="resumen" ${abre ? 'open' : ''}><summary><h2>Lo que quedó de Jumbo</h2>
+  return `<details class="panel resumen" data-d="resumen" ${abre ? 'open' : ''}><summary><h2>Lo que quedó de ${X.esc(M.nombre)}</h2>
       <span class="xs muted">${P.piezas.length} pieza${P.piezas.length === 1 ? '' : 's'} · ${P.descartadas} fila${P.descartadas === 1 ? '' : 's'} de otras marcas quitada${P.descartadas === 1 ? '' : 's'}</span></summary>
     <div class="resumen-cuerpo">
-    <p class="sm muted" style="margin-bottom:14px">${P.descartadas ? `Quité <b>${P.descartadas}</b> fila${P.descartadas === 1 ? '' : 's'} de Metro y otras marcas.` : 'No había filas de otras marcas.'}
+    <p class="sm muted" style="margin-bottom:14px">${P.descartadas ? `Quité <b>${P.descartadas}</b> fila${P.descartadas === 1 ? '' : 's'} de ${otra()} y otras marcas.` : 'No había filas de otras marcas.'}
       ${P.descartadas ? `<details style="display:inline"><summary style="display:inline;cursor:pointer;color:var(--primario-ink);font-weight:700">Ver cuáles</summary>
         <div class="xs" style="margin-top:8px;max-height:180px;overflow:auto">${P.descartadas_detalle.map(d => `<div>${X.esc(d.hoja)} · ${X.esc(d.agrupado)} · ${X.esc(d.detalle)}</div>`).join('')}${P.descartadas > P.descartadas_detalle.length ? '<div>…</div>' : ''}</div></details>` : ''}</p>
     ${P.avisos.map(a => `<div class="aviso warn">${X.esc(a)}</div>`).join('')}
     ${P.ignoradas.length ? `<div class="aviso warn">Hay hojas sin la tabla del plan que no pude leer: ${P.ignoradas.map(X.esc).join(', ')}.</div>` : ''}
-    <table class="t" style="margin-top:12px"><tr><th>Hoja del Excel</th><th>¿Qué es?</th><th>Filas en el archivo</th><th>Filas de Jumbo</th></tr>${hojas}</table>
+    <table class="t" style="margin-top:12px"><tr><th>Hoja del Excel</th><th>¿Qué es?</th><th>Filas en el archivo</th><th>Filas de ${X.esc(M.nombre)}</th></tr>${hojas}</table>
     ${limpio ? `<p class="xs muted" style="margin-top:8px">Los nombres de las hojas cambian de un cliente a otro. Si alguna quedó mal clasificada, cámbiala aquí antes de generar.</p>
       <div style="margin-top:18px;display:flex;gap:22px;flex-wrap:wrap">
         <div><label class="cap">¿Cuántos segundos dura el spot de TV?</label><input type="text" class="num-in" id="dSpot" value="${P.opciones.duracion_spot}" style="width:110px"></div>
@@ -377,17 +387,17 @@ async function vistaListaTarjeta() {
   const listas = trabajos.filter(t => ['revision', 'exportada'].includes(t.estado) && ['jumbo', 'metro'].includes(t.cadena));
   const op = t => `<option value="${t.id}">${X.esc((t.nombre || '').replace(/^[^·]+· /, '') || 'Generación ' + t.id)} · ${X.fecha(t.creada_en, true)}</option>`;
   X.shell(`${X.tit('Tarjeta Cencosud', 'PPT de <b>ofertas</b>')}
-    <div class="hola"><div><b>Arma la PPT con los bocetos y los textos</b><span>Parte de una generación ya verificada (Jumbo, Metro o las dos). La plataforma arma la portada, los legales y las historias y posts de cada dinámica con el texto de la matriz (la columna «producto»), y entrega la PPT para el cliente. No usa IA.</span></div></div>
+    <p class="muted" style="margin:10px 0 22px">Elige una campaña ya verificada.</p>
     ${listas.length ? `<div class="panel" style="margin-bottom:22px"><div class="cap">Armar una PPT nueva</div>
       <div class="grid2" style="margin-top:10px">
-        <div class="field"><label for="gJumbo">Generación de Jumbo</label><select id="gJumbo"><option value="">Sin Jumbo</option>${listas.filter(t => t.cadena === 'jumbo').map(op).join('')}</select></div>
-        <div class="field"><label for="gMetro">Generación de Metro</label><select id="gMetro"><option value="">Sin Metro</option>${listas.filter(t => t.cadena === 'metro').map(op).join('')}</select></div></div>
+        <div class="field"><label for="gJumbo">Jumbo</label><select id="gJumbo"><option value="">Sin Jumbo</option>${listas.filter(t => t.cadena === 'jumbo').map(op).join('')}</select></div>
+        <div class="field"><label for="gMetro">Metro</label><select id="gMetro"><option value="">Sin Metro</option>${listas.filter(t => t.cadena === 'metro').map(op).join('')}</select></div></div>
       <div class="guia-bot"><button class="btn p" id="armarPpt" disabled>Armar la PPT</button></div></div>`
       : '<div class="aviso warn" style="margin-bottom:22px">Todavía no hay generaciones listas. Cuando verifiques las dinámicas de una generación aparece aquí para armar la PPT.</div>'}
     <h2 class="s" style="margin:0 0 12px">PPT anteriores</h2>
-    ${items.length ? `<table class="t"><tr><th>Cuándo</th><th>PPT</th><th>Quién</th><th>Piezas</th><th>Estado</th><th></th></tr>
-      ${items.map(p => `<tr><td class="xs">${X.fecha(p.creado_en, true)}</td><td><b>${X.esc(p.nombre)}</b></td><td>${X.esc(p.autor || '')}</td><td>${p.piezas}</td>
-        <td>${X.esc(p.aprobado ? 'Aprobada' : EST[p.estado] || p.estado)}</td><td style="white-space:nowrap">${p.aprobado ? `<a class="btn sm ghost" href="/api/plan/${p.id}/ppt">Descargar PPT</a> ` : ''}<a class="btn sm ghost" href="#/ppt/${p.id}">Abrir</a></td></tr>`).join('')}</table>`
+    ${items.length ? `<div class="t-scroll"><table class="t apila"><tr><th>Cuándo</th><th>PPT</th><th>Quién</th><th>Piezas</th><th>Estado</th><th></th></tr>
+      ${items.map(p => `<tr><td class="xs">${X.fecha(p.creado_en, true)}</td><td><b>${X.esc(p.nombre)}</b></td><td data-l="Quién">${X.esc(p.autor || '')}</td><td data-l="Piezas">${p.piezas}</td>
+        <td data-l="Estado">${X.esc(p.aprobado ? 'Aprobada' : EST[p.estado] || p.estado)}</td><td class="der" style="white-space:nowrap">${p.aprobado ? `<a class="btn sm ghost" href="/api/plan/${p.id}/ppt">Descargar PPT</a> ` : ''}<a class="btn sm ghost" href="#/ppt/${p.id}">Abrir</a></td></tr>`).join('')}</table></div>`
       : '<p class="muted">Todavía no has armado ninguna PPT.</p>'}`, 'ppt');
   const j = X.$('gJumbo'), m = X.$('gMetro'), b = X.$('armarPpt');
   if (!b) return;
@@ -405,7 +415,7 @@ async function vistaListaTarjeta() {
 
 // --- piezas
 function listaPiezas() {
-  if (!P.piezas.length) return `<div class="vacio" style="margin-top:20px"><h2>No hay piezas</h2><p>${esTarjeta() ? 'La generación no trae dinámicas confirmadas.' : 'El archivo no trae filas de Jumbo en las hojas que pude leer.'}</p></div>`;
+  if (!P.piezas.length) return `<div class="vacio" style="margin-top:20px"><h2>No hay piezas</h2><p>${esTarjeta() ? 'La generación no trae dinámicas confirmadas.' : 'El archivo no trae filas de ' + X.esc(M.nombre) + ' en las hojas que pude leer.'}</p></div>`;
   let out = `<div class="piezas-cab"><h2 class="s" style="margin:0">Las piezas</h2>${P.piezas.some(z => z.con_copy && z.copy) ? '<span><button class="enlace" id="abrirTodas">Abrir todas</button> · <button class="enlace" id="cerrarTodas">Cerrar todas</button></span>' : ''}</div>`;
   let hoja = null;
   P.piezas.forEach(z => {
@@ -550,7 +560,7 @@ function cuerpo(z) {
   const wf = z.wireframe && wfT ? wfT : z.wireframe ? `<div class="wf-bloque ${z.tipo}"><button class="wf" data-ver="${z.id}" aria-label="Ver el boceto grande"><img data-api-src="/api/plan/${P.id}/piezas/${z.id}/wireframe.png?v=${z.version}" alt="Boceto en grises de ${X.esc(z.titulo)}"></button>
     <p class="xs muted" style="margin-top:6px">Boceto en grises: muestra dónde va cada texto, sin diseño. Clic para verlo grande. Se actualiza al guardar.</p>${diagramaciones(z)}</div>` : '';
   const g = grupos(z);
-  const gr = ([n, cs]) => `<section class="cf-g"><h4>${X.esc(tituloGrupo(z, n))}</h4>${GRUPO_AYUDA[n] ? `<p class="ayuda">${X.esc(GRUPO_AYUDA[n])}</p>` : ''}${cs.map(c => campo(z, c)).join('')}</section>`;
+  const gr = ([n, cs]) => `<section class="cf-g"><h4>${X.esc(tituloGrupo(z, n))}</h4>${GRUPO_AYUDA[n] ? `<p class="ayuda">${X.esc(GRUPO_AYUDA[n].replace('{marca}', M.nombre))}</p>` : ''}${cs.map(c => campo(z, c)).join('')}</section>`;
   const pie = `${acciones(z)}${versiones(z)}${datosExcel(z)}`;
   if (z.formatos && z.formatos.length) return `<div class="pz-cuerpo tarjeta-cols"><div>${opcionesHtml(z)}${g.map(gr).join('')}${pie}</div><div class="wf-bloque tarjeta">${wf}</div></div>`;
   if (z.tipo === 'digital') return `<div class="pz-cuerpo">${opcionesHtml(z)}${wf}<div class="tres-col">${g.map(gr).join('')}</div>${pie}</div>`;
@@ -789,15 +799,17 @@ function enlazar() {
   if (X.$('cerrarTodas')) X.$('cerrarTodas').onclick = () => todas(false);
 }
 
-// ---------------------------------------------------------------- Configuración de Jumbo: IA para los copys (solo administración)
-export async function panelIA(ctx, el) {
+// ---------------------------------------------------------------- Configuración de Jumbo o Metro: IA para los copys (solo administración)
+// La llave y el modelo son uno solo para las dos marcas; la guía de voz es de cada una.
+export async function panelIA(ctx, el, cliente = 'jumbo') {
   X = ctx;
-  const d = await X.api('/ia');
+  const d = await X.api('/ia?cliente=' + cliente);
   const lista = [...d.modelos];
   if (!lista.some(m => m.id === d.modelo)) lista.push({ id: d.modelo, nombre: d.modelo, nivel: 'Otro modelo', cuesta: 'No lo medimos.', sirve: 'Es un modelo que se configuró antes y no está en la lista recomendada. Funciona si OpenAI lo acepta.', segundos: 0, personalizado: true });
   const opcion = m => `<option value="${X.esc(m.id)}" ${m.id === d.modelo ? 'selected' : ''} ${m.disponible === false ? 'disabled' : ''}>${X.esc(m.nombre)} · ${X.esc(m.nivel)}${m.recomendado ? ' (recomendado)' : ''}${m.disponible === false ? ' · no disponible en tu cuenta' : ''}</option>`;
   el.innerHTML = `<div class="panel ia"><h2>IA para los copys</h2>
     <p class="sm muted" style="margin-bottom:6px">La IA escribe la propuesta de texto de cada pieza del plan de medios. Para usarla hace falta una <b>llave de OpenAI</b>: es como una contraseña que OpenAI le da a Ogilvy.</p>
+    <p class="xs muted" style="margin-bottom:6px">La llave y el modelo valen para Jumbo y para Metro. La guía de voz es de cada marca.</p>
     <div class="ia-paso"><span class="n">1</span><div class="ia-c"><h3>Llave de OpenAI</h3>
       <p class="sm">${d.configurada ? `<span class="tag ok">Guardada</span> Termina en <b>${X.esc(d.final)}</b>${d.desde_entorno ? ' y viene de la configuración del servidor' : ''}. Por seguridad no se vuelve a mostrar.` : '<span class="tag rev">Falta</span> Mientras no haya llave, la plataforma escribe textos de ejemplo con plantillas.'}</p>
       ${X.campoClave('iaClave', d.configurada ? 'Reemplazar la llave' : 'Pega aquí la llave', 'off')}
@@ -808,8 +820,8 @@ export async function panelIA(ctx, el) {
       <div class="ia-desc" id="iaDesc"></div>
       <div class="botones" style="margin-top:12px"><button class="btn k sm" id="iaGuardaModelo">Usar este modelo</button></div>
       <p class="xs muted" style="margin-top:10px">Un <b>plan completo</b> son las 6 piezas del Excel del 8 de octubre. Costo y tiempo medidos con ese Excel el 8 de octubre de 2026, con los precios que publica OpenAI: pueden cambiar. Verifícalos en la página de precios de OpenAI.</p></div></div>
-    <details class="ia-avanzado"><summary>Opciones avanzadas: guía de voz de Jumbo</summary>
-      <p class="sm muted" style="margin:8px 0 12px">Es el texto que lee la IA antes de escribir cada pieza: cómo habla Jumbo y qué cuidar. Solo cámbialo si quieres otro tono.</p>
+    <details class="ia-avanzado"><summary>Opciones avanzadas: guía de voz de ${X.esc(d.marca)}</summary>
+      <p class="sm muted" style="margin:8px 0 12px">Es el texto que lee la IA antes de escribir cada pieza: cómo habla ${X.esc(d.marca)} y qué cuidar. Solo cámbialo si quieres otro tono.</p>
       <textarea id="iaGuia" rows="9" placeholder="${X.esc(d.guia_defecto)}">${X.esc(d.guia)}</textarea><small class="muted">Vacía = usa la guía que trae la plataforma (la que ves en gris).</small>
       <div class="botones"><button class="btn k sm" id="iaGuardaGuia">Guardar guía</button> <button class="btn sm ghost" id="iaGuiaBase">Volver a la guía original</button></div></details></div>`;
   X.enlazarOjos(el);
@@ -820,19 +832,19 @@ export async function panelIA(ctx, el) {
       ${m.disponible === null && d.configurada ? '<p class="xs muted">No pude confirmar si tu cuenta de OpenAI tiene este modelo.</p>' : ''}`;
   };
   X.$('iaModelo').onchange = pintaDesc; pintaDesc();
-  const guardar = async (cuerpo, msg) => { try { await X.api('/ia', { method: 'PUT', body: cuerpo }); if (msg) X.toast(msg); return true; } catch (e) { X.toast(e.message, true); return false; } };
+  const guardar = async (cuerpo, msg) => { try { await X.api('/ia', { method: 'PUT', body: { ...cuerpo, cliente } }); if (msg) X.toast(msg); return true; } catch (e) { X.toast(e.message, true); return false; } };
   const probar = async () => { try { const r = await X.api('/ia/probar', { method: 'POST' }); return `La conexión funciona (modelo ${r.modelo}).`; } catch (x) { return 'Pero la prueba falló: ' + x.message; } };
   X.$('iaGuardaClave').onclick = async () => {
     const v = X.$('iaClave').value.trim(); if (!v) return X.toast('Pega primero la llave.', true);
-    if (await guardar({ clave: v })) { X.toast('Llave guardada. ' + await probar()); panelIA(ctx, el); }
+    if (await guardar({ clave: v })) { X.toast('Llave guardada. ' + await probar()); panelIA(ctx, el, cliente); }
   };
-  if (X.$('iaBorra')) X.$('iaBorra').onclick = async () => { if (confirm('¿Borrar la llave de OpenAI? Los textos volverán a ser de ejemplo.') && await guardar({ clave: '' }, 'Llave borrada.')) panelIA(ctx, el); };
+  if (X.$('iaBorra')) X.$('iaBorra').onclick = async () => { if (confirm('¿Borrar la llave de OpenAI? Los textos volverán a ser de ejemplo.') && await guardar({ clave: '' }, 'Llave borrada.')) panelIA(ctx, el, cliente); };
   X.$('iaGuardaModelo').onclick = async () => {
     const m = X.$('iaModelo').value; if (m === d.modelo) return X.toast('Ese modelo ya está en uso.');
-    if (await guardar({ modelo: m })) { X.toast(`Ahora se usa ${m}. ${d.configurada ? await probar() : ''}`); panelIA(ctx, el); }
+    if (await guardar({ modelo: m })) { X.toast(`Ahora se usa ${m}. ${d.configurada ? await probar() : ''}`); panelIA(ctx, el, cliente); }
   };
   X.$('iaGuardaGuia').onclick = () => guardar({ guia: X.$('iaGuia').value }, 'Guía guardada.');
-  X.$('iaGuiaBase').onclick = async () => { if (await guardar({ guia: '' }, 'Volviste a la guía original.')) panelIA(ctx, el); };
+  X.$('iaGuiaBase').onclick = async () => { if (await guardar({ guia: '' }, 'Volviste a la guía original.')) panelIA(ctx, el, cliente); };
   X.$('iaProbar').onclick = async e => { e.target.disabled = true; e.target.textContent = 'Probando…'; X.toast(await probar()); e.target.disabled = false; e.target.textContent = 'Probar que funciona'; };
 }
 
@@ -860,9 +872,9 @@ export async function panelBackup(ctx, el) {
 
 
 // Lo que la plataforma ha aprendido de cómo le gustan las cosas al cliente (solo administración).
-export async function panelAprendizaje(ctx, el) {
+export async function panelAprendizaje(ctx, el, cliente = 'jumbo') {
   X = ctx;
-  const d = await X.api('/plan-aprendizaje');
+  const d = await X.api('/plan-aprendizaje?cliente=' + cliente);
   const NOM = { spot: 'spots', cuna: 'cuñas', digital: 'digitales', whatsapp: 'WhatsApp', mail: 'mails' };
   const total = Object.values(d.copys_aprobados).reduce((a, b) => a + b, 0);
   el.innerHTML = `<div class="panel"><h2>Lo que ha aprendido el plan de medios</h2>
@@ -875,6 +887,6 @@ export async function panelAprendizaje(ctx, el) {
     <p class="xs muted" style="margin-top:8px">Borrarlo no toca ningún plan: solo vuelve a empezar la memoria. Las diagramaciones vuelven a variar según la campaña.</p></div>`;
   X.$('apOlvida').onclick = async () => {
     if (!confirm('Se borra lo que la plataforma ha aprendido de diagramaciones y copys. Los planes no cambian. ¿Continuar?')) return;
-    try { await X.api('/plan-aprendizaje', { method: 'DELETE' }); X.toast('Listo: empieza de cero.'); panelAprendizaje(ctx, el); } catch (e) { X.toast(e.message, true); }
+    try { await X.api('/plan-aprendizaje?cliente=' + cliente, { method: 'DELETE' }); X.toast('Listo: empieza de cero.'); panelAprendizaje(ctx, el, cliente); } catch (e) { X.toast(e.message, true); }
   };
 }
