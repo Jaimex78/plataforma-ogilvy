@@ -714,3 +714,17 @@ table.t td.der{text-align:right}td.cuando{white-space:nowrap}
   td.cuando{white-space:normal}
 }
 .uso-t span{white-space:nowrap}
+
+/* Puntos · cuadro de materiales */
+.cm-din{margin-bottom:16px;padding:20px 22px}
+.cm-cab{display:flex;align-items:center;gap:14px}.cm-cab>div{min-width:0}.cm-cab .tag{margin-left:auto;flex:none}
+.cm-n{flex:none;width:38px;height:38px;border-radius:50%;background:var(--naranja-claro);color:var(--primario-ink);font-weight:700;display:flex;align-items:center;justify-content:center;font-size:14px}
+.cm-prod{margin:12px 0 4px;font-size:15px;line-height:1.4}
+.cm-imgs{display:grid;grid-template-columns:repeat(auto-fill,minmax(124px,150px));gap:12px;margin:14px 0 6px}
+.cm-img{margin:0;min-width:0}
+.cm-img img{width:100%;height:96px;object-fit:contain;background:#fff;border:1px solid var(--g150);border-radius:10px;display:block}
+.cm-img figcaption{font-size:11px;color:var(--g700);margin-top:5px;word-break:break-word}
+.cm-img figcaption b{display:inline-flex;align-items:center;justify-content:center;min-width:16px;height:16px;border-radius:50%;background:var(--ink);color:#fff;font-size:10px;margin-right:4px}
+.cm-img.mal .cm-falla{width:100%;height:96px;display:flex;align-items:center;justify-content:center;text-align:center;font-size:12px;color:#B02A2A;background:#FFF1F0;border:1px dashed #E0A5A0;border-radius:10px;padding:8px;box-sizing:border-box}
+.cm-leg{margin-top:8px}.cm-leg summary{cursor:pointer;font-size:12px;font-weight:700;color:var(--primario-ink)}
+.cm-leg p{margin-top:6px;max-width:70em}

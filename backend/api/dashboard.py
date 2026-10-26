@@ -18,7 +18,8 @@ TZ = -5 * 3600                      # Bogotá no cambia de hora: los días se cu
 DIAS_VALIDOS = (1, 7, 30, 90)
 MAX_RECIENTE = 150
 
-AREAS_FIJAS = {"campanas": "Campañas de Tarjeta", "creativo": "Equipo Creativo", "matrices": "Matrices aprobadas", "descargas": "Descargas"}
+AREAS_FIJAS = {"campanas": "Campañas de Tarjeta", "creativo": "Equipo Creativo", "matrices": "Matrices aprobadas", "cuadro": "Cuadro de materiales · Puntos",
+               "descargas": "Descargas"}
 _CAMPANAS = {"iniciar_campana", "iniciar_generacion", "subir_capturas", "subir_zip", "elegir_matriz", "generar", "verificar_dinamica",
              "generar_excel", "plan_tarjeta_crear"}
 
@@ -32,6 +33,8 @@ def area_de(accion: str, objeto: str = "", planes: dict | None = None) -> str | 
         return "campanas"
     if accion.startswith("creativo_"):
         return "creativo"
+    if accion.startswith("cuadro_"):
+        return "cuadro"
     if accion.startswith("biblioteca_"):
         return "matrices"
     if accion.startswith("plan_"):
@@ -78,7 +81,7 @@ def dashboard(dias: int = 30, u: dict = Depends(ADMIN)):
         con_plan = [k for k in clientes.listar() if "plan_medios" in k["modulos"]]
         planes = {str(r["id"]): r["cliente"] for r in c.execute("SELECT id, cliente FROM plan")}
     nombres_area = {"campanas": AREAS_FIJAS["campanas"], **{f"plan_{k['slug']}": f"Plan de medios · {k['nombre']}" for k in con_plan},
-                    "creativo": AREAS_FIJAS["creativo"], "matrices": AREAS_FIJAS["matrices"], "descargas": AREAS_FIJAS["descargas"]}
+                    "creativo": AREAS_FIJAS["creativo"], "matrices": AREAS_FIJAS["matrices"], "cuadro": AREAS_FIJAS["cuadro"], "descargas": AREAS_FIJAS["descargas"]}
     area = lambda f: area_de(f["accion"], f["objeto"], planes)
 
     def nombre_area(a: str) -> str:

@@ -95,7 +95,7 @@ def test_cuenta_al_equipo_y_no_a_la_administracion(mundo):
     assert sum(s["acciones"] for s in d["serie"]) == 11
     areas = {a["area"]: (a["acciones"], a["personas"]) for a in d["areas"]}
     # Jumbo y Metro cada uno con su plan de medios; lo que se edita en la PPT de ofertas de Tarjeta cuenta con las campañas de Tarjeta
-    assert areas == {"campanas": (6, 1), "plan_jumbo": (2, 1), "plan_metro": (1, 1), "creativo": (0, 0), "matrices": (0, 0), "descargas": (2, 1)}
+    assert areas == {"campanas": (6, 1), "plan_jumbo": (2, 1), "plan_metro": (1, 1), "creativo": (0, 0), "matrices": (0, 0), "cuadro": (0, 0), "descargas": (2, 1)}
     assert {a["area"]: a["nombre"] for a in d["areas"]}["plan_metro"] == "Plan de medios · Metro"
     assert [a["area"] for a in d["areas"]][0] == "campanas"                                              # la más usada, primero
     assert d["planes_cliente"] == [{"slug": "jumbo", "nombre": "Jumbo", "n": 1}, {"slug": "metro", "nombre": "Metro", "n": 1}]
