@@ -1082,7 +1082,7 @@ const ACC = { respaldo_manual: 'Hizo un respaldo', respaldo_descargado: 'Descarg
   biblioteca_quitar: 'Quitó una matriz', crear_usuario: 'Creó un usuario', invitacion_creada: 'Creó un enlace para crear una contraseña', invitacion_aceptada: 'Creó su contraseña con un enlace', restablecer_clave: 'Restableció una contraseña', activar_usuario: 'Activó un usuario', desactivar_usuario: 'Desactivó un usuario',
   configuracion: 'Cambió la configuración', retencion_manual: 'Borró archivos antiguos', retencion_automatica: 'Borrado automático de archivos', exportar_actividad: 'Exportó la actividad',
   plan_subir: 'Subió un plan de medios', plan_tipo_hoja: 'Cambió el tipo de una hoja del plan', plan_generar: 'Generó los copys del plan', plan_editar: 'Editó un copy del plan', plan_regenerar: 'Pidió otra propuesta de un copy', plan_restaurar: 'Volvió a una versión anterior de un copy', plan_excel: 'Armó el Excel del plan', plan_opciones_copy: 'Definió cuántas opciones de copy por categoría', plan_opcion: 'Eligió una opción de copy', plan_ajustar: 'Ajustó un texto con IA', plan_diagramacion: 'Cambió la diagramación de un boceto', plan_aprobar: 'Dio el check a un plan', plan_tarjeta_crear: 'Armó una PPT de ofertas de Tarjeta', iniciar_campana: 'Inició una campaña de Jumbo y Metro', creativo_look: 'Subió el look de una PPT', creativo_look_quitado: 'Quitó el look de una PPT', creativo_arte: 'Subió PNG finales de una PPT', creativo_arte_quitado: 'Quitó un PNG final', creativo_armado: 'Ajustó cómo se arma la PPT del cliente', enlace_json_creado: 'Creó un enlace .json para Illustrator', enlace_json_renovado: 'Renovó un enlace .json', enlace_json_quitado: 'Quitó un enlace .json', plan_aprobar_quitado: 'Quitó el check de un plan', plan_referencia: 'Adjuntó material de referencia a un plan', plan_referencia_quitada: 'Quitó material de referencia de un plan',
-  plan_estilo: 'Cambió el tono o las instrucciones de un plan', plan_ocultar: 'Ocultó una pieza de un plan', biblioteca_libro: 'Subió un libro de matrices',
+  plan_estilo: 'Cambió el tono o las instrucciones de un plan', plan_ocultar: 'Ocultó una pieza de un plan', biblioteca_libro: 'Subió un libro de matrices', cuadro_subir: 'Subió una pauta para el cuadro de materiales',
   plan_backup_manual: 'Pasó Excel del plan al backup', plan_backup_automatico: 'Pasó Excel del plan al backup (automático)' };
 const GRUPOS = [['', 'Todas'], ['login', 'Ingresos'], ['subir', 'Subidas'], ['generar', 'Generaciones'], ['descargar', 'Descargas'], ['biblioteca', 'Biblioteca'], ['verificar', 'Verificaciones'], ['configuracion', 'Configuración']];
 async function vistaActividad() {
@@ -1140,6 +1140,12 @@ async function route() {
     const camp = h.match(/^#\/campana\/(\d+)/);
     if (camp) { if (!tengo('generar')) return go('#/'); enTarjeta(); elegida = {}; return vistaCampana(+camp[1]); }
     if (h.startsWith('#/creativo')) { if (!tengo('creativo')) return go('#/'); enTarjeta(); return (await import('./creativo.js' + V)).montar(ctxModulo(), h); }
+    if (h.startsWith('#/cuadro')) {
+      // el cuadro de materiales es del cliente Puntos
+      if (!(yo.clientes || []).some(c => c.slug === 'puntos' && c.modulos.some(x => x.id === 'cuadro_materiales'))) return go('#/');
+      if (clienteSlug !== 'puntos') elegirCliente('puntos');
+      return (await import('./puntos.js' + V)).montar(ctxModulo(), h);
+    }
     if (h.startsWith('#/ppt')) { if (!tengo('generar')) return go('#/'); enTarjeta(); return (await import('./plan.js' + V)).montar(ctxModulo(), h); }
     if (h.startsWith('#/plan')) {
       // el plan de medios es de Jumbo y de Metro: se queda en el cliente activo si lo tiene; si no, el primero que lo tenga
