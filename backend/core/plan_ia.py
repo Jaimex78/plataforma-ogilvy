@@ -19,7 +19,7 @@ from functools import lru_cache
 import yaml
 
 from .. import ajustes, config
-from . import plan_excel as X, plan_marca as PM, plan_tarjeta as PT
+from . import plan_excel as X, plan_marca as PM, plan_tarjeta as PT, plan_word as WD
 
 API = "https://api.openai.com"
 PALABRAS_POR_SEGUNDO = 2.5     # la locución de referencia de 10 s tiene 24 palabras
@@ -126,6 +126,21 @@ def campos_de(tipo: str, n_bloques: int = 0) -> list[dict]:
                 c("pr_detalle", "Qué incluye", "Pantalla 2 · Producto y oferta", True, 400),
                 c("pr_nota", "Nota corta (opcional)", "Pantalla 2 · Producto y oferta"),
                 c("ci_texto", "Texto de cierre", "Pantalla 3 · Cierre"), c("ci_url", "Dirección del botón (vacía si solo es en tienda)", "Pantalla 3 · Cierre")]
+    if tipo == "social":
+        vp, sr, fd = "Video post", "Story / Reel", "In feed"
+        return [c("vp_inicio", "Texto de la imagen 1", vp, True, 120), c("vp_cierre", "Texto de la imagen de cierre", vp, True, 200),
+                c("vp_titulo", "Título", vp, False, 100), c("vp_texto", "Texto principal", vp, True, 300),
+                c("vp_descripcion", "Descripción", vp, True, 240), c("vp_locucion", "Locución", vp, True, 480),
+                c("sr_1_pantalla", "Escena 1 · texto en pantalla", sr, True, 100), c("sr_1_visual", "Escena 1 · visual", sr, True, 260),
+                c("sr_2_pantalla", "Escena 2 · texto en pantalla", sr, True, 100), c("sr_2_visual", "Escena 2 · visual", sr, True, 260),
+                c("sr_3_pantalla", "Escena 3 · texto sobre la dinámica", sr, True, 100),
+                c("sr_4_pantalla", "Escena 4 · texto de cierre", sr, True, 200), c("sr_4_visual", "Escena 4 · visual", sr, True, 260),
+                c("sr_locucion", "Locución", sr, True, 600),
+                c("if_1_pantalla", "Escena 1 · texto en pantalla", fd, True, 100), c("if_1_visual", "Escena 1 · visual", fd, True, 260),
+                c("if_2_pantalla", "Escena 2 · texto en pantalla", fd, True, 100), c("if_2_visual", "Escena 2 · visual", fd, True, 260),
+                c("if_3_visual", "Escena 3 · visual de la dinámica", fd, True, 260),
+                c("if_4_pantalla", "Escena 4 · texto de cierre", fd, True, 200), c("if_4_visual", "Escena 4 · visual", fd, True, 260),
+                c("if_locucion", "Locución", fd, True, 600)]
     if tipo == "tarjeta":
         return [c("porcentaje", "Porcentaje o oferta del círculo", "Textos de la pieza", False, 30),
                 c("descripcion", "Descripción debajo del producto", "Textos de la pieza", True, 220),
@@ -211,6 +226,14 @@ def validar(tipo: str, copy: dict, dinamicas: list[list[dict]], opciones: dict, 
         for k in ("ap_titular", "pr_titular"):
             if not copy.get(k, "").strip():
                 avisos.append(f"Falta completar «{next(f['etiqueta'] for f in campos_de(tipo) if f['clave'] == k)}».")
+    elif tipo == "social":
+        et = {f["clave"]: f"{f['grupo']} · {f['etiqueta']}" for f in campos_de(tipo)}
+        for k in ("vp_titulo", "vp_texto", "vp_locucion", "sr_1_pantalla", "sr_4_pantalla", "sr_locucion", "if_1_pantalla", "if_4_pantalla", "if_locucion"):
+            if not copy.get(k, "").strip():
+                avisos.append(f"Falta completar «{et[k]}».")
+        for k in ("vp_locucion", "sr_locucion", "if_locucion"):
+            if _contar(copy.get(k, "")) > 80:
+                avisos.append(f"La locución de «{et[k].split(' · ')[0]}» pasa de 80 palabras: en un video de redes se oye apretada. Conviene recortarla.")
     elif tipo == "tarjeta":
         if not copy.get("porcentaje", "").strip():
             avisos.append("Falta el porcentaje o la oferta del círculo.")
@@ -423,6 +446,28 @@ def _prompt(tipo: str, dinamicas: list[list[dict]], opciones: dict, indicacion: 
                f"Referencias {quien} (no copies sus datos):\n{ejemplos}\n\n"
                f"Datos de esta pieza:\n{_json(X.datos_para_ia(dinamicas[0]))}{extra}")
         return txt, [f["clave"] for f in campos_de("digital")]
+    if tipo == "social":
+        masc = M.get("mascota") or "el personaje de la marca"
+        txt = (f"Escribe el copy de una dinámica de redes sociales de {M['nombre']} en tres formatos que comparten la misma idea y los mismos datos. "
+               "Las piezas gráficas las hacen los diseñadores: tú escribes los textos y dices qué se ve en cada escena (un storyboard corto).\n"
+               "1) VIDEO POST (cuadrado, 3 imágenes: inicio, la dinámica con su descuento, cierre):\n"
+               "vp_inicio: texto de la imagen 1, el nombre de la campaña y su lema, máx. 10 palabras («Navidad bien pensada. Celebra. Comparte. Ahorra»). "
+               "vp_cierre: texto de la imagen 3, máx. 25 palabras: la invitación al producto, «¡Visítanos!» y la vigencia. "
+               "vp_titulo: título del post, máx. 10 palabras. vp_texto: texto principal, máx. 40 palabras: la vigencia, el descuento de cada medio de pago, las categorías y las marcas tal como vienen. "
+               "vp_descripcion: una línea de apoyo, máx. 22 palabras. vp_locucion: lo que dice la voz del video, máx. 45 palabras, con vigencia y descuentos, y cierra con el nombre de la marca.\n"
+               f"2) STORY/REEL (vertical, 4 escenas de unos 4 segundos, protagonizado por {masc}): "
+               "sr_N_pantalla es el texto grande en pantalla de la escena N (máx. 8 palabras, con gancho y humor); sr_N_visual es qué se ve: dónde está el personaje y qué hace (máx. 30 palabras). "
+               "Escenas 1 y 2: la situación y su giro (algo cotidiano que lleva al producto). Escena 3: se muestra la dinámica con su descuento: solo sr_3_pantalla, una frase corta de impulso. "
+               "Escena 4: cierre; sr_4_pantalla lleva el nombre de la campaña, su lema, la vigencia y «¡Visítanos!»; sr_4_visual dice qué hace el personaje. "
+               "sr_locucion: la locución completa del reel, máx. 60 palabras, con vigencia y descuentos.\n"
+               f"3) IN FEED (vertical, 4 escenas, también con {masc}): mismo esquema pero con OTRO guión, distinto al del Story/Reel. if_1_pantalla/if_1_visual y if_2_pantalla/if_2_visual cuentan la situación; "
+               "if_3_visual dice cómo aparece la dinámica (el producto con su descuento) y no lleva texto; if_4_pantalla/if_4_visual son el cierre; if_locucion, máx. 60 palabras.\n"
+               "Los porcentajes, medios de pago, categorías, marcas y fechas son los del dato, sin cambiar ninguno. No inventes precios, unidades ni condiciones. "
+               "Los legales ya van fijos en el arte: no los repitas. El humor del storyboard es de situación, nunca a costa del cliente.\n\n"
+               f"Referencia de estructura y largo (una campaña de Navidad; no copies sus datos ni sus frases):\n{_json(EJEMPLO_SOCIAL)}\n\n"
+               + _cierre_food(tipo, dinamicas) +
+               f"Datos de esta pieza:\n{_json(X.datos_para_ia(dinamicas[0]))}{extra}")
+        return txt, [f["clave"] for f in campos_de("social")]
     if tipo == "whatsapp":
         txt = (f"Escribe los textos del arte de WhatsApp de {M['nombre']}: una imagen cuadrada que manda el cliente o que hace el equipo (no es un mensaje de chat). "
                "La vigencia y los legales ya van fijos en el arte: no los repitas.\n"
@@ -452,9 +497,30 @@ def _prompt(tipo: str, dinamicas: list[list[dict]], opciones: dict, indicacion: 
     raise ErrorIA("Este tipo de hoja no lleva copy.")
 
 
+EJEMPLO_SOCIAL = {
+    "vp_inicio": "Navidad bien pensada. Celebra. Comparte. Ahorra",
+    "vp_cierre": "Celebra. Comparte y ahorra en adornos para decorar tu hogar. ¡Visítanos! Del 22 al 25 de octubre",
+    "vp_titulo": "¡Vive una Navidad Bien Pensada en Metro!",
+    "vp_texto": "Del 22 al 25 de octubre, disfruta 40% de descuento en árboles y decoración navideña o 45% con Tarjeta Cencosud.",
+    "vp_descripcion": "Celebra, comparte, ahorra y aprovecha los descuentos para decorar tu hogar en Metro.",
+    "vp_locucion": "¡Prepárate para una Navidad Bien Pensada! Del 22 al 25 de octubre, encuentra árboles y decoración navideña con 40% de descuento o 45% con Tarjeta Cencosud. ¡Celebra, comparte y ahorra con Metro!",
+    "sr_1_pantalla": "Uno empieza con un adornito…", "sr_1_visual": "Metrito camina por la zona navideña de Metro y se detiene frente a un árbol decorado.",
+    "sr_2_pantalla": "Y termina queriéndolo TODO", "sr_2_visual": "Metrito descubre más decoración: luces, bolas y guirnaldas. Se emociona.",
+    "sr_3_pantalla": "¡Que empiece la Navidad!",
+    "sr_4_pantalla": "Navidad Bien Pensada. Celebra. Comparte y ahorra en adornos. Del 22 al 25 de octubre. ¡Visítanos!", "sr_4_visual": "Metrito saluda junto al árbol con gorro navideño.",
+    "sr_locucion": "Si eres de los que empieza pensando en un adornito, después ve las lucecitas, las bolitas, el árbol y ya se imagina toda la casa decorada… Del 22 al 25 de octubre, encuentra árboles y decoración navideña con 40% de descuento o 45% con Tarjeta Cencosud. ¡Celebra, comparte y ahorra con Metro!",
+    "if_1_pantalla": "Hay dos tipos de personas en octubre…", "if_1_visual": "Metrito descansa en el sofá: todavía falta mucho para Navidad.",
+    "if_2_pantalla": "Y quienes ya están desempolvando la Navidad", "if_2_visual": "Aparece otra versión de Metrito sacando una caja con luces.",
+    "if_3_visual": "Metrito desenredando las luces junto al árbol.",
+    "if_4_pantalla": "Navidad Bien Pensada. Celebra. Comparte y ahorra en adornos. Del 22 al 25 de octubre. ¡Visítanos!", "if_4_visual": "Metrito con gorro navideño al lado del árbol.",
+    "if_locucion": "Hay quienes creen que todavía falta mucho para Navidad y quienes ya están sacando las luces, el arbolito y hasta el último adorno. Si ya estás en modo Navidad, del 22 al 25 de octubre lleva árboles y decoración navideña con 40% de descuento o 45% con Tarjeta Cencosud. ¡Vive la Navidad desde ya con Metro!",
+}
+
+
 def _cierre_food(tipo: str, dinamicas: list[list[dict]]) -> str:
     """Lo que se ve en las piezas reales de la biblia de Food: se dice el descuento de cada medio de pago, y el cierre cambia según el medio."""
-    if not dinamicas or dinamicas[0][0].get("biblia") != "food":
+    b = dinamicas[0][0] if dinamicas else {}
+    if not (b.get("biblia") == "food" or (b.get("biblia") == "mes" and b.get("llamado"))):
         return ""
     cierre = {"spot": "Cierra con «¡Te esperamos!».",
               "cuna": "Cierra con «Aplica términos y condiciones, vigilada superintendencia financiera de Colombia.»."}.get(tipo, "")
@@ -529,6 +595,29 @@ def _recortar(texto: str, palabras: int) -> str:
     return " ".join(out)
 
 
+def _vigencia_natural(v: str) -> str:
+    """«22 AL 25 OCTUBRE» -> «del 22 al 25 de octubre», como se dice en voz alta."""
+    ini, fin = WD.fechas_de(v, time.localtime().tm_year)
+    if not ini or not fin:
+        return X.vigencia_corta(v)
+    mes = lambda d: WD.MESES[d.month - 1].lower()
+    if ini == fin:
+        return f"el {ini.day} de {mes(ini)}"
+    return f"del {ini.day} al {fin.day} de {mes(fin)}" if ini.month == fin.month else f"del {ini.day} de {mes(ini)} al {fin.day} de {mes(fin)}"
+
+
+def _natural(texto: str) -> str:
+    """El texto del cliente (casi siempre en mayúsculas y con siglas) como se diría en voz alta: «45% de descuento con Tarjeta Cencosud…»."""
+    t = re.sub(r"\s+", " ", str(texto)).strip()
+    if t.isupper():
+        t = t.lower()
+    t = re.sub(r"\bdto\.?(?=\s|$)", "de descuento", t, flags=re.I)
+    t = re.sub(r"\bde descuento\s+(?=tmc\b)", "de descuento con ", t, flags=re.I)
+    t = re.sub(r"\btmc\b", "Tarjeta Cencosud", t, flags=re.I)
+    t = re.sub(r"\bomp\b", "otro medio de pago", t, flags=re.I)
+    return t[:1].upper() + t[1:]
+
+
 def _precio_final(b: dict) -> str:
     return X.pesos(b["pvp_tmc"] or b["pvp_oferta"] or b["pvp_regular"], apostrofe=False)
 
@@ -560,6 +649,24 @@ def muestra(tipo: str, dinamicas: list[list[dict]], opciones: dict) -> dict:
                 "pr_oferta": "Pagando con Tarjeta Cencosud" if b["pvp_tmc"] else "", "pr_detalle": b["caracteristicas"].replace("//", " · "), "pr_nota": "",
                 "ci_texto": f"¡Te esperamos en tu tienda {nom}!" if solo_tienda else "Visítanos o compra en",
                 "ci_url": "" if solo_tienda else url}
+    if tipo == "social":
+        b = dinamicas[0][0]
+        base = b["texto_llamado"] if b["llamado"] else (b["desc_folleto"] or b["desc_sistema"])
+        base = _natural(base)
+        vig = _vigencia_natural(b["vigencia"])
+        masc = M.get("mascota") or "El personaje"
+        cierre = f"{nom}. Celebra. Comparte y ahorra. {vig.capitalize()}. ¡Visítanos!".replace("  ", " ")
+        loc = f"{vig.capitalize()}, {base} ¡Aprovecha en {nom}!".replace("  ", " ")
+        return {"vp_inicio": f"Ahorro por montones en {nom}", "vp_cierre": f"¡Visítanos! {vig.capitalize()}", "vp_titulo": f"¡Ahorra en grande con {nom}!",
+                "vp_texto": f"{vig.capitalize()}, {_recortar(base, 36)}", "vp_descripcion": f"Aprovecha los descuentos y ahorra en {nom}.", "vp_locucion": _recortar(loc, 45),
+                "sr_1_pantalla": "Hay ofertas que no se dejan pasar…", "sr_1_visual": f"{masc} camina por la tienda y se detiene frente a una góndola.",
+                "sr_2_pantalla": "Y esta es de las buenas", "sr_2_visual": f"{masc} descubre los productos de la dinámica y se emociona.",
+                "sr_3_pantalla": "¡Ahorra por montones!", "sr_4_pantalla": cierre, "sr_4_visual": f"{masc} saluda a cámara con el producto al lado.",
+                "sr_locucion": _recortar(loc, 60),
+                "if_1_pantalla": "Hay dos tipos de personas…", "if_1_visual": f"{masc} descansa tranquilo sin pensar en las ofertas.",
+                "if_2_pantalla": "Y quienes ya aprovecharon la oferta", "if_2_visual": f"Aparece otra versión de {masc} con las bolsas llenas.",
+                "if_3_visual": f"{masc} junto a los productos de la dinámica.", "if_4_pantalla": cierre, "if_4_visual": f"{masc} invita a visitar la tienda.",
+                "if_locucion": _recortar(loc, 60)}
     if tipo == "whatsapp":
         b = dinamicas[0][0]
         base = b["texto_llamado"] if b["llamado"] else (b["desc_folleto"] or b["desc_sistema"])
@@ -587,6 +694,13 @@ def resumen_texto(tipo: str, copy: dict, n_bloques: int = 0) -> str:
         return copy.get("locucion", "")
     if tipo == "whatsapp":
         return "\n".join(t for t in (copy.get("titular", ""), copy.get("oferta", ""), copy.get("cierre", "")) if t)
+    if tipo == "social":
+        out = []
+        for g in ("Video post", "Story / Reel", "In feed"):
+            lineas = [f"{f['etiqueta']}: {copy[f['clave']]}" for f in campos_de("social") if f["grupo"] == g and copy.get(f["clave"], "").strip()]
+            if lineas:
+                out.append(g.upper() + "\n" + "\n".join(lineas))
+        return "\n\n".join(out)
     if tipo == "digital":
         partes = [("PANTALLA 1 · APERTURA", ["ap_titular", "ap_apoyo"]), ("PANTALLA 2 · PRODUCTO Y OFERTA", ["pr_titular", "pr_oferta", "pr_detalle", "pr_nota"]),
                   ("PANTALLA 3 · CIERRE", ["ci_texto", "ci_url"])]

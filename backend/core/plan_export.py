@@ -88,6 +88,9 @@ def construir(plan: dict, piezas: list[dict], destino: Path) -> Path:
         if tipo == "digital" and copy:
             img_bytes = W.digital_png(copy, p["dinamicas"][0], _titulo_pieza(p), p.get("diag", 0))
             vista_w = 640
+        elif tipo == "social" and copy:
+            img_bytes = W.social_png(copy, p["dinamicas"][0], _titulo_pieza(p))
+            vista_w = 330            # los tres formatos en una imagen alta: en una sola fila de Excel (máx. 409 pt) cabe a este ancho
         elif tipo == "whatsapp" and copy:
             img_bytes = W.whatsapp_png(copy, p["dinamicas"][0], _titulo_pieza(p))
             vista_w = 560
@@ -117,7 +120,7 @@ def construir(plan: dict, piezas: list[dict], destino: Path) -> Path:
             fin = fila - 1
             filas_pieza.append((ini, fin, g))
             # copy de esta dinámica (spot, cuña, digital: una por pieza; mail: una por bloque)
-            if tipo in ("spot", "cuna", "digital", "whatsapp"):
+            if tipo in ("spot", "cuna", "digital", "social", "whatsapp"):
                 txt = IA.resumen_texto(tipo, copy)
             elif tipo == "mail":
                 txt = IA.resumen_bloque(copy, gi)
@@ -158,6 +161,8 @@ def construir(plan: dict, piezas: list[dict], destino: Path) -> Path:
                     extra = (necesaria - actual) / (fin - ini + 1)
                     for r in range(ini, fin + 1):
                         ws.row_dimensions[r].height += extra
+        for r in range(primera_fila_pieza, ultima_fila_pieza + 1):
+            ws.row_dimensions[r].height = min(ws.row_dimensions[r].height or 18, 409)      # Excel no admite filas más altas
         # imagen
         if img_bytes:
             alto_pt = img_h * 0.75
@@ -166,7 +171,7 @@ def construir(plan: dict, piezas: list[dict], destino: Path) -> Path:
             if actual < alto_pt + 8:
                 extra = (alto_pt + 8 - actual) / len(filas_img)
                 for r in filas_img:
-                    ws.row_dimensions[r].height += extra
+                    ws.row_dimensions[r].height = min(ws.row_dimensions[r].height + extra, 409)
             if ultima_fila_pieza > primera_fila_pieza:
                 ws.merge_cells(start_row=primera_fila_pieza, start_column=c_wire, end_row=ultima_fila_pieza, end_column=c_wire)
             xl = XLImage(io.BytesIO(img_bytes))

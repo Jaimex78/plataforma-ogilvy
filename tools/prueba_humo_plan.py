@@ -118,7 +118,7 @@ def metro(c, pid_jumbo: int):
     paso("Metro tiene el módulo plan_medios", bool(m) and [x["id"] for x in m["modulos"]] == ["plan_medios"])
     st, r = c.pedir("POST", "/api/plan?cliente=metro", archivo=("humo.xlsx", libro()))
     paso("Sube el mismo Excel para Metro y deja solo lo de Metro", st == 200 and r["cliente"] == "metro" and r["marca"] == "Metro"
-         and [p["tipo"] for p in r["piezas"]] == ["spot", "digital", "mail"] and r["descartadas"] == 4, f"{st} {r.get('descartadas')}")
+         and [p["tipo"] for p in r["piezas"]] == ["spot", "social", "mail"] and r["descartadas"] == 4, f"{st} {r.get('descartadas')}")
     pid = r["id"]
     paso("En Metro, el spot es la fila de Metro", "Nevera" in json.dumps(r["piezas"][0], ensure_ascii=False))
     paso("El tono por defecto dice Metro", r["tonos"][0]["nombre"] == "La voz de siempre de Metro", r["tonos"][0]["nombre"])
@@ -134,9 +134,9 @@ def metro(c, pid_jumbo: int):
     paso("La redacción de Metro termina bien", e["estado"] == "listo", e["estado"])
     d = c.pedir("GET", f"/api/plan/{pid}")[1]
     texto = json.dumps([p["copy"] for p in d["piezas"]], ensure_ascii=False)
-    dig = next(p for p in d["piezas"] if p["tipo"] == "digital")
+    soc = next(p for p in d["piezas"] if p["tipo"] == "social")
     paso("Los textos de muestra dicen Metro y no Jumbo", "Metro" in texto and "Jumbo" not in texto and "jumbocolombia" not in texto)
-    paso("El cierre digital lleva a tiendasmetro.co", dig["copy"]["ci_url"] == "www.tiendasmetro.co", dig["copy"].get("ci_url"))
+    paso("Lo digital de Metro es «redes sociales»: Video post, Story/Reel e In feed", len(soc["campos"]) == 22 and soc["copy"]["vp_titulo"] and soc["copy"]["sr_1_pantalla"] and soc["copy"]["if_1_pantalla"])
     for p in d["piezas"]:
         if p["wireframe"]:
             st, png = c.pedir("GET", f"/api/plan/{pid}/piezas/{p['id']}/wireframe.png", crudo=True)
@@ -151,12 +151,12 @@ def metro(c, pid_jumbo: int):
     from pptx import Presentation
     prs = Presentation(io.BytesIO(datos))
     portada = prs.slides[0]
-    textos = " ".join(sh.text_frame.text for sh in portada.shapes if sh.has_text_frame)
-    rojos = [sh for sh in portada.shapes if sh.fill.type == 1 and str(sh.fill.fore_color.rgb) == "EE3124"]
-    paso("PPT de Metro: portada con METRO y el rojo de Metro", "METRO" in textos and "JUMBO" not in textos and bool(rojos), textos[:60])
+    textos = [" ".join(sh.text_frame.text for sh in sl.shapes if sh.has_text_frame) for sl in prs.slides]
+    paso("PPT de Metro: la estructura de «Dinámicas» (portada, META, formatos, TIK TOK y gracias)", "Dinámicas" in textos[0] and "META" in textos[2] and "VIDEO POST" in textos[3]
+         and "STORY/REEL" in textos[4] and "TIK TOK" in textos[5] and "IN FEED" in textos[6] and "Gracias" in textos[-1] and "JUMBO" not in " ".join(textos).upper(), textos[0][:60])
     # cada marca aprende lo suyo
     aj, am = c.pedir("GET", "/api/plan-aprendizaje?cliente=jumbo")[1], c.pedir("GET", "/api/plan-aprendizaje?cliente=metro")[1]
-    paso("Lo aprendido se separa por marca", len(aj["diagramaciones"]) == 2 and len(am["diagramaciones"]) == 2)
+    paso("Lo aprendido se separa por marca", len(aj["diagramaciones"]) == 2 and len(am["diagramaciones"]) == 1)
     paso("Borrar lo aprendido de Metro no toca lo de Jumbo",
          c.pedir("DELETE", "/api/plan-aprendizaje?cliente=metro")[1]["diagramaciones"] == [] and len(c.pedir("GET", "/api/plan-aprendizaje?cliente=jumbo")[1]["diagramaciones"]) == 2)
     # guía de voz propia

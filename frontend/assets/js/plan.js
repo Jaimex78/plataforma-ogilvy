@@ -14,6 +14,7 @@ const ICONO = {
   spot: '<rect x="3" y="5" width="18" height="12" rx="2"/><path d="M8 21h8M12 17v4"/>',
   cuna: '<rect x="3" y="9" width="18" height="11" rx="2"/><path d="M7 9l9-5"/><circle cx="9" cy="14.5" r="2.5"/><path d="M15 13h3M15 16h3"/>',
   digital: '<rect x="7" y="3" width="10" height="18" rx="2"/><path d="M11 18h2"/>',
+  social: '<rect x="7" y="3" width="10" height="18" rx="2"/><path d="M10.5 9.5l4 2.5-4 2.500z"/>',
   mail: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/>',
   whatsapp: '<path d="M4 20l1.3-4A8 8 0 1 1 8 18.7z"/><path d="M9 9.5c0 3 2.5 5.5 5.5 5.5l1-1.5-2-1-.8.8c-.8-.4-1.600-1.200-2-2l.8-.8-1-2z"/>',
   otro: '<path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/>',
@@ -59,6 +60,9 @@ const GRUPO_AYUDA = {
   'Pantalla 1 · Apertura': 'Lo primero que se ve. Una frase que llame la atención.',
   'Pantalla 2 · Producto y oferta': 'Muestra el producto o la oferta. Los precios salen del Excel.',
   'Pantalla 3 · Cierre': 'Invita a ir a {marca}.',
+  'Video post': 'El post cuadrado: la imagen de inicio, la dinámica y el cierre, con su título, texto principal, descripción y locución.',
+  'Story / Reel': 'Cuatro escenas verticales con Metrito. Tercera: la dinámica. Cuarta: el cierre. El texto va en pantalla y el visual dice qué se ve.',
+  'In feed': 'Otras cuatro escenas verticales, con un guión distinto al del Story / Reel. La tercera es solo visual: la dinámica.',
   'Mail': 'Lo que se ve en la bandeja de entrada, antes de abrir el correo.',
   'Portada': 'La parte de arriba del mail.',
   'Cierre': 'El botón del final.',
@@ -87,15 +91,31 @@ const BASE = () => esTarjeta() ? '#/ppt' : '#/plan';
 const BIBLIAS = {
   electro: { nombre: 'Electro', desc: 'Una hoja por canal y una fila por producto.', zona: 'Arrastra el .xlsx de Electro.' },
   food: { nombre: 'Food', desc: 'Dinámicas por descuento y sus medios.', zona: 'Arrastra el .xlsx de Food.' },
+  // Metro manda además un calendario con todo lo del mes: solo se toma desde el día que se elija
+  mes: { nombre: 'Calendario del mes', desc: 'Todo el mes de Metro. Toma solo lo que sale desde el día que elijas.', zona: 'Arrastra el .xlsx del calendario del mes.', soloMetro: true },
 };
+const deQue = k => k === 'mes' ? 'del calendario del mes' : `de la biblia de ${BIBLIAS[k].nombre}`;
+const diaLargo = iso => new Date(iso + 'T12:00:00').toLocaleDateString('es-CO', { day: 'numeric', month: 'long' });
+// Qué se quitó del Excel: las filas de la otra marca y, en el calendario del mes, las que salen antes del día elegido.
+const quitadas = () => {
+  const antes = P.descartadas_antes || 0, otras = P.descartadas - antes, partes = [];
+  if (otras) partes.push(`<b>${otras}</b> de ${otra()} y otras marcas`);
+  if (antes) partes.push(`<b>${antes}</b> que salen antes del ${diaLargo(P.desde)}`);
+  return partes.length ? `Quité ${partes.join(' y ')}.` : 'No había filas de otras marcas.';
+};
+const hoyISO = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+const biblias = () => Object.entries(BIBLIAS).filter(([, b]) => !b.soloMetro || M.slug === 'metro');
+// Cómo se llama lo que se redacta: en Food y en las dinámicas del calendario es un descuento; en un llamado, varias marcas.
+const esDescuento = d => d.biblia === 'food' || (d.biblia === 'mes' && d.llamado);
 async function vistaLista() {
   const items = await X.api('/plan?cliente=' + M.slug);
   const EST = { limpio: 'Por generar', generando: 'Escribiendo', listo: 'Con propuestas', error: 'Con error' };
   X.shell(`${X.tit(X.esc(M.nombre), 'Plan de <b>medios</b>')}
     <ol class="pasos"><li>Sube el Excel de ${X.esc(M.nombre)}</li><li>Revisa y ajusta los textos</li><li>Da el check y baja la PPT</li></ol>
-    <div class="biblias" role="radiogroup" aria-label="¿Qué biblia vas a subir?"><div class="cap">1. ¿Qué biblia vas a subir?</div>
-      <div class="biblias-fila">${Object.entries(BIBLIAS).map(([k, b]) => `<button type="button" class="biblia" role="radio" aria-checked="false" data-biblia="${k}"><b>${b.nombre}</b><span>${b.desc}</span></button>`).join('')}</div></div>
-    <label class="zona bloqueada" id="zPlan"><strong>2. Elige la biblia</strong><span class="sm muted" id="zAyuda">Electro o Food, y aquí subes el Excel.</span><input type="file" accept=".xlsx" disabled></label>
+    <div class="biblias" role="radiogroup" aria-label="¿Qué Excel vas a subir?"><div class="cap">1. ¿Qué Excel vas a subir?</div>
+      <div class="biblias-fila">${biblias().map(([k, b]) => `<button type="button" class="biblia" role="radio" aria-checked="false" data-biblia="${k}"><b>${b.nombre}</b><span>${b.desc}</span></button>`).join('')}</div></div>
+    <label class="desde" id="lDesde" hidden><span>Tomar lo que sale desde el día</span><input type="date" id="pDesde" value="${hoyISO()}"><span class="sm muted">Lo anterior y los meses que ya pasaron quedan fuera.</span></label>
+    <label class="zona bloqueada" id="zPlan"><strong>2. Elige qué Excel es</strong><span class="sm muted" id="zAyuda">${biblias().map(([, b]) => b.nombre).join(', ').replace(/, ([^,]*)$/, ' o $1')}, y aquí subes el Excel.</span><input type="file" accept=".xlsx" disabled></label>
     <div style="display:flex;justify-content:space-between;align-items:baseline;margin:40px 0 12px"><h2 class="s" style="margin:0">Planes anteriores</h2></div>
     ${items.length ? `<div class="t-scroll"><table class="t apila"><tr><th>Cuándo</th><th>Archivo</th><th>Quién</th><th>Piezas</th><th>Estado</th><th></th></tr>
       ${items.map(p => `<tr><td class="xs">${X.fecha(p.creado_en, true)}</td><td><b>${X.esc(p.nombre)}</b> <span class="tag gris">${X.esc((BIBLIAS[p.biblia] || BIBLIAS.electro).nombre)}</span></td><td data-l="Quién">${X.esc(p.autor || '')}</td><td data-l="Piezas">${p.piezas}</td>
@@ -107,19 +127,21 @@ async function vistaLista() {
     biblia = b.dataset.biblia;
     document.querySelectorAll('[data-biblia]').forEach(x => { const on = x === b; x.classList.toggle('on', on); x.setAttribute('aria-checked', String(on)); });
     z.classList.remove('bloqueada'); inp.disabled = false;
-    z.querySelector('strong').textContent = `2. Arrastra aquí el Excel de la biblia de ${BIBLIAS[biblia].nombre}`;
+    z.querySelector('strong').textContent = `2. Arrastra aquí el Excel ${deQue(biblia)}`;
     X.$('zAyuda').textContent = BIBLIAS[biblia].zona;
+    X.$('lDesde').hidden = biblia !== 'mes';
   });
   const subir = async f => {
     if (!f) return;
-    if (!biblia) return X.toast('Primero elige si la biblia es de Electro o de Food.', true);
+    if (!biblia) return X.toast('Primero elige qué Excel vas a subir.', true);
     if (!/\.xlsx$/i.test(f.name)) return X.toast('Sube un archivo .xlsx. Si es un .xls antiguo, ábrelo en Excel y guárdalo como .xlsx.', true);
     z.classList.add('sobre'); z.querySelector('strong').textContent = 'Leyendo el Excel…';
     try {
       const fd = new FormData(); fd.append('archivo', f); fd.append('biblia', biblia);
+      if (biblia === 'mes') fd.append('desde', X.$('pDesde').value || hoyISO());
       const r = await X.api('/plan?cliente=' + M.slug, { method: 'POST', form: fd });
       X.go('#/plan/' + r.id);
-    } catch (e) { X.toast(e.message, true); z.classList.remove('sobre'); z.querySelector('strong').textContent = `2. Arrastra aquí el Excel de la biblia de ${BIBLIAS[biblia].nombre}`; inp.value = ''; }
+    } catch (e) { X.toast(e.message, true); z.classList.remove('sobre'); z.querySelector('strong').textContent = `2. Arrastra aquí el Excel ${deQue(biblia)}`; inp.value = ''; }
   };
   inp.onchange = () => subir(inp.files[0]);
   ['dragover', 'dragenter'].forEach(ev => z.addEventListener(ev, e => { e.preventDefault(); if (biblia) z.classList.add('sobre'); }));
@@ -186,7 +208,7 @@ function guia() {
   }
   if (P.estado === 'limpio') {
     return `<div class="guia"><h2>Paso 2 de 5 · Revisa lo de ${X.esc(M.nombre)} y elige cómo quieren los textos</h2>
-      <p>Quité las filas de ${otra()} y de otras marcas. Todo lo de abajo es opcional.</p>
+      <p>${P.biblia === 'mes' && P.desde ? `Tomé solo lo que sale desde el ${diaLargo(P.desde)}. ` : ''}Quité las filas de ${otra()} y de otras marcas. Todo lo de abajo es opcional.</p>
       ${conCopy ? `<h3 class="est-t">Cómo quieren los textos</h3>${estiloCampos()}<div class="guia-bot"><button class="btn p" id="generar">Generar propuestas</button></div>`
         : '<div class="aviso warn" style="margin-top:12px">En este archivo no hay piezas de ' + X.esc(M.nombre) + ' que lleven texto (spot, cuña, digital o mail). Revisa el tipo de cada hoja en el resumen de abajo.</div>'}</div>`;
   }
@@ -238,7 +260,7 @@ function guiaTarjeta() {
 
 // --- cómo quieren que suenen los textos: tono, instrucciones y documento de branding
 const tonoDe = k => P.tonos.find(x => x.clave === k) || P.tonos[0];
-const CATEGORIAS = ['spot', 'cuna', 'digital', 'whatsapp', 'mail'];
+const CATEGORIAS = ['spot', 'cuna', 'digital', 'social', 'whatsapp', 'mail'];
 function copysCampos() {
   const tipos = CATEGORIAS.filter(t => P.piezas.some(z => z.tipo === t && z.con_copy));
   if (!tipos.length) return '';
@@ -354,9 +376,9 @@ function resumen() {
     <td>${h.total}</td><td><b>${h.jumbo}</b></td></tr>`).join('');
   const abre = abierto.resumen ?? limpio;
   return `<details class="panel resumen" data-d="resumen" ${abre ? 'open' : ''}><summary><h2>Lo que quedó de ${X.esc(M.nombre)}</h2>
-      <span class="xs muted">${P.piezas.length} pieza${P.piezas.length === 1 ? '' : 's'} · ${P.descartadas} fila${P.descartadas === 1 ? '' : 's'} de otras marcas quitada${P.descartadas === 1 ? '' : 's'}</span></summary>
+      <span class="xs muted">${P.piezas.length} pieza${P.piezas.length === 1 ? '' : 's'} · ${P.descartadas} fila${P.descartadas === 1 ? '' : 's'} quitada${P.descartadas === 1 ? '' : 's'}</span></summary>
     <div class="resumen-cuerpo">
-    <p class="sm muted" style="margin-bottom:14px">${P.descartadas ? `Quité <b>${P.descartadas}</b> fila${P.descartadas === 1 ? '' : 's'} de ${otra()} y otras marcas.` : 'No había filas de otras marcas.'}
+    <p class="sm muted" style="margin-bottom:14px">${quitadas()}
       ${P.descartadas ? `<details style="display:inline"><summary style="display:inline;cursor:pointer;color:var(--primario-ink);font-weight:700">Ver cuáles</summary>
         <div class="xs" style="margin-top:8px;max-height:180px;overflow:auto">${P.descartadas_detalle.map(d => `<div>${X.esc(d.hoja)} · ${X.esc(d.agrupado)} · ${X.esc(d.detalle)}</div>`).join('')}${P.descartadas > P.descartadas_detalle.length ? '<div>…</div>' : ''}</div></details>` : ''}</p>
     ${P.avisos.map(a => `<div class="aviso warn">${X.esc(a)}</div>`).join('')}
@@ -428,7 +450,7 @@ function listaPiezas() {
 const tipoDe = z => {
   const d = z.dinamicas[0] || {};
   if (z.tipo === 'tarjeta') return `${z.tipo_nombre} · ${cadenaNombre(d.cadena)}`;
-  return z.tipo_nombre + (['spot', 'cuna', 'digital', 'whatsapp'].includes(z.tipo) ? (d.biblia === 'food' ? ' · dinámica de descuento' : d.llamado ? ' · varias marcas' : ' · producto') : '');
+  return z.tipo_nombre + (['spot', 'cuna', 'digital', 'social', 'whatsapp'].includes(z.tipo) ? (esDescuento(d) ? ' · dinámica de descuento' : d.llamado ? ' · varias marcas' : ' · producto') : '');
 };
 const tituloDe = z => {
   if (z.tipo === 'tarjeta') return corto((z.dinamicas[0] || {}).nombre || z.titulo, 80);
@@ -444,7 +466,7 @@ const previaDe = z => {
   const c = z.copy;
   if (z.tipo === 'tarjeta') return corto([c.porcentaje, c.descripcion].filter(Boolean).join('  →  '), 120);
   if (z.tipo === 'tarjeta_portada') return corto([c.hasta, c.vigencia].filter(Boolean).join('  →  '), 120);
-  return corto(z.tipo === 'digital' ? [c.ap_titular, c.pr_titular].filter(Boolean).join('  →  ') : z.tipo === 'whatsapp' ? [c.titular, c.oferta].filter(Boolean).join('  →  ') : z.tipo === 'mail' ? c.asunto : c.locucion, 120);
+  return corto(z.tipo === 'digital' ? [c.ap_titular, c.pr_titular].filter(Boolean).join('  →  ') : z.tipo === 'social' ? [c.vp_titulo, c.sr_1_pantalla].filter(Boolean).join('  →  ') : z.tipo === 'whatsapp' ? [c.titular, c.oferta].filter(Boolean).join('  →  ') : z.tipo === 'mail' ? c.asunto : c.locucion, 120);
 };
 
 function etiquetas(z) {
@@ -472,7 +494,7 @@ function datosMatriz(z) {
 function datosExcel(z) {
   if (esTarjeta()) return datosMatriz(z);
   const filas = z.dinamicas.map((d, i) => `<div class="dato">
-    <div class="cap">${z.dinamicas.length > 1 ? `Bloque ${i + 1} · ` : ''}${d.biblia === 'food' ? 'Dinámica de descuento' : d.llamado ? 'Llamado de varias marcas' : 'Producto'}${d.seccion ? ` · sección ${X.esc(d.seccion)}` : ''}</div>
+    <div class="cap">${z.dinamicas.length > 1 ? `Bloque ${i + 1} · ` : ''}${esDescuento(d) ? 'Dinámica de descuento' : d.llamado ? 'Llamado de varias marcas' : 'Producto'}${d.seccion ? ` · sección ${X.esc(d.seccion)}` : ''}</div>
     <div class="sm"><b>${X.esc(d.llamado ? d.texto : d.nombre)}</b></div>
     ${d.apoyo.length ? `<div class="xs muted">Incluye: ${d.apoyo.map(X.esc).join(', ')}</div>` : ''}
     <div class="xs muted">${[d.pvp_regular ? 'Regular ' + pesos(d.pvp_regular) : '', d.pvp_oferta ? 'Oferta ' + pesos(d.pvp_oferta) : '', d.pvp_tmc ? 'Con tarjeta ' + pesos(d.pvp_tmc) : '',
@@ -486,7 +508,7 @@ const conIA = z => z.ia !== false;      // en Tarjeta el texto sale de la matriz
 function campo(z, c) {
   const v = X.esc(z.copy[c.clave] || ''), id = `f${z.id}-${c.clave}`, ayuda = ayudaDe(c.clave, z), max = MAXIMO[c.clave];
   // Los textos cortos también van en una caja que crece, para que se lea completo lo que escribió la IA (sin saltos de línea).
-  const filas = c.multilinea ? (c.clave === 'locucion' ? 5 : 3) : Math.max(2, Math.ceil((z.copy[c.clave] || '').length / (z.tipo === 'digital' ? 30 : 44)));
+  const filas = c.multilinea ? (/locucion$/.test(c.clave) ? 5 : c.max && c.max <= 120 ? 2 : 3) : Math.max(2, Math.ceil((z.copy[c.clave] || '').length / (z.tipo === 'digital' ? 30 : 44)));
   const ia = !conIA(z) ? '' : `<button type="button" class="aj-btn" data-aj="${c.clave}" aria-expanded="false" aria-controls="aj${z.id}-${c.clave}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/></svg>Ajustar con IA</button>`;
   const form = !conIA(z) ? '' : `<div class="aj-form hide" id="aj${z.id}-${c.clave}" data-ajf="${c.clave}"><textarea rows="2" maxlength="600" aria-label="Qué quieres cambiar en «${X.esc(c.etiqueta)}»" placeholder="Qué quieres distinto en este texto. Por ejemplo: más corto, que arranque con el precio."></textarea>
     <div class="acciones"><button type="button" class="btn sm k" data-ajok="${c.clave}" disabled>Ajustar este texto</button><button type="button" class="btn sm ghost" data-ajno="${c.clave}">Cancelar</button></div>
@@ -506,7 +528,7 @@ function tituloGrupo(z, nombre) {
   const m = nombre.match(/^Bloque (\d+)$/);
   if (!m) return nombre;
   const d = z.dinamicas[+m[1] - 1] || {};
-  return `Bloque ${m[1]} · ${d.biblia === 'food' ? corto(d.nombre, 48) : d.llamado ? 'Llamado de varias marcas' : corto(d.nombre, 48)}`;
+  return `Bloque ${m[1]} · ${esDescuento(d) ? corto(d.nombre, 48) : d.llamado ? 'Llamado de varias marcas' : corto(d.nombre, 48)}`;
 }
 
 function acciones(z) {
@@ -564,6 +586,7 @@ function cuerpo(z) {
   const pie = `${acciones(z)}${versiones(z)}${datosExcel(z)}`;
   if (z.formatos && z.formatos.length) return `<div class="pz-cuerpo tarjeta-cols"><div>${opcionesHtml(z)}${g.map(gr).join('')}${pie}</div><div class="wf-bloque tarjeta">${wf}</div></div>`;
   if (z.tipo === 'digital') return `<div class="pz-cuerpo">${opcionesHtml(z)}${wf}<div class="tres-col">${g.map(gr).join('')}</div>${pie}</div>`;
+  if (z.tipo === 'social') return `<div class="pz-cuerpo mail-cols"><div>${opcionesHtml(z)}${g.map(gr).join('')}${pie}</div>${wf}</div>`;
   if (z.tipo === 'whatsapp') return `<div class="pz-cuerpo">${opcionesHtml(z)}<div class="wa-cols"><div>${g.map(gr).join('')}${pie}</div>${wf}</div></div>`;
   if (z.tipo === 'mail') {
     const orden = [...g.filter(([n]) => n !== 'Cierre'), ...g.filter(([n]) => n === 'Cierre')];
@@ -875,7 +898,7 @@ export async function panelBackup(ctx, el) {
 export async function panelAprendizaje(ctx, el, cliente = 'jumbo') {
   X = ctx;
   const d = await X.api('/plan-aprendizaje?cliente=' + cliente);
-  const NOM = { spot: 'spots', cuna: 'cuñas', digital: 'digitales', whatsapp: 'WhatsApp', mail: 'mails' };
+  const NOM = { spot: 'spots', cuna: 'cuñas', digital: 'digitales', social: 'redes sociales', whatsapp: 'WhatsApp', mail: 'mails' };
   const total = Object.values(d.copys_aprobados).reduce((a, b) => a + b, 0);
   el.innerHTML = `<div class="panel"><h2>Lo que ha aprendido el plan de medios</h2>
     <p class="sm muted" style="margin-bottom:14px">Cada vez que alguien descarga un Excel, la plataforma recuerda dos cosas: qué diagramación dejó para cada tipo de campaña y los copys que quedaron en el plan. Así propone primero la diagramación que más se ha dejado y le muestra a la IA ejemplos de textos que ya pasaron. Los textos de ejemplo (sin llave de OpenAI) nunca se aprenden.</p>

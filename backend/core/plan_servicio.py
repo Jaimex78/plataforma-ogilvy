@@ -11,6 +11,7 @@ import threading
 import time
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
+from datetime import date
 from pathlib import Path
 
 from .. import config
@@ -31,7 +32,7 @@ CREATE TABLE IF NOT EXISTS plan_pieza(
   actualizado REAL, versiones TEXT NOT NULL DEFAULT '[]');
 CREATE INDEX IF NOT EXISTS ix_plan_pieza ON plan_pieza(plan_id, orden);
 """
-TIPOS_COPY = ("spot", "cuna", "digital", "whatsapp", "mail")
+TIPOS_COPY = ("spot", "cuna", "digital", "social", "whatsapp", "mail")
 MAX_COPYS = 5          # opciones de copy que se pueden pedir por categoría
 OPCIONES_DEFECTO = {"duracion_spot": 10, "duracion_cuna": 20, "tono": "defecto", "tono_texto": "", "instrucciones": "",
                     "n_copys": {t: 1 for t in TIPOS_COPY}, "campana": ""}
@@ -109,6 +110,8 @@ def _resumen_copy(tipo: str, copy: dict) -> str:
         t = " · ".join(x for x in (copy.get("titular"), copy.get("oferta")) if x)
     elif tipo == "digital":
         t = " · ".join(x for x in (copy.get("ap_titular"), copy.get("pr_titular")) if x)
+    elif tipo == "social":
+        t = " · ".join(x for x in (copy.get("vp_titulo"), copy.get("sr_1_pantalla")) if x)
     else:
         t = " · ".join(x for x in (copy.get("asunto"), copy.get("hero_titular")) if x)
     t = re.sub(r"\s+", " ", t or "").strip()
@@ -158,7 +161,7 @@ def pieza_json(r, defectos: dict | None = None) -> dict:
     out = {"id": r["id"], "orden": r["orden"], "hoja": r["hoja"], "tipo": tipo, "tipo_nombre": X.TIPOS.get(tipo, tipo),
            "con_copy": tipo in X.CON_COPY, "titulo": _titulo(din, tipo, r["hoja"]), "estado": r["estado"], "mensaje": r["mensaje"],
            "origen": r["origen"], "avisos": json.loads(r["avisos"] or "[]"), "copy": copy,
-           "campos": IA.campos_de(tipo, n_bl), "wireframe": tipo in ("digital", "whatsapp", "mail", "tarjeta", "tarjeta_portada"), "ia": tipo not in PT.TIPOS,
+           "campos": IA.campos_de(tipo, n_bl), "wireframe": tipo in ("digital", "social", "whatsapp", "mail", "tarjeta", "tarjeta_portada"), "ia": tipo not in PT.TIPOS,
            "formatos": ["historia", "post"] if tipo in ("tarjeta", "tarjeta_portada") else [], "version": int((r["actualizado"] or 0) * 1000),
            "slot": min(r["slot"] or 0, max(len(alts) - 1, 0)),
            "alternativas": [{"slot": i, "origen": a["origen"], "resumen": _resumen_copy(tipo, a["copy"])} for i, a in enumerate(alts)] if len(alts) > 1 else [],
@@ -186,7 +189,7 @@ def detalle(pid: int) -> dict:
             "progreso": p["progreso"], "mensaje": p["mensaje"], "archivo_export": bool(p["archivo_export"]), "exportado_en": p["exportado_en"],
             "archivado_en": p["archivado_en"],
             "cliente": p["cliente"], "generaciones": m.get("generaciones", []),
-            "biblia": m.get("biblia", "electro"), "biblias": X.BIBLIAS, "aprobado": aprobado, "hojas": m.get("hojas", []), "descartadas": len(m.get("descartadas", [])), "descartadas_detalle": m.get("descartadas", [])[:60],
+            "biblia": m.get("biblia", "electro"), "biblias": X.BIBLIAS, "desde": m.get("desde"), "aprobado": aprobado, "hojas": m.get("hojas", []), "descartadas": len(m.get("descartadas", [])), "descartadas_antes": sum(1 for d in m.get("descartadas", []) if str(d.get("agrupado", "")).startswith("Antes del")), "descartadas_detalle": m.get("descartadas", [])[:60],
             "avisos": m.get("avisos", []), "ignoradas": m.get("ignoradas", []), "opciones": {**OPCIONES_DEFECTO, **m.get("opciones", {})},
             "marca": PM.de(p["cliente"])["nombre"] if p["cliente"] in PM.MARCAS else "", "tonos": IA.tonos(p["cliente"]), "max_copys": MAX_COPYS, "branding": _branding_publico(m), "referencias": _referencias_publicas(m), "referencias_max": RF.MAX_ARCHIVOS, "ia_activa": bool(IA.clave()),
             "tipos": {k: v for k, v in X.TIPOS.items() if k not in PT.TIPOS}, "piezas": piezas}
@@ -220,8 +223,16 @@ def _guardar_piezas(c, pid: int, piezas: list[dict]):
                    "pendiente" if p["tipo"] in X.CON_COPY else "sin_copy", time.time()))
 
 
-def _leer_con_tipos(ruta: Path, tipos: dict, biblia: str = "electro", marca: str = PM.DEFECTO) -> tuple[dict, list[dict]]:
-    r = X.limpiar_biblia(ruta, biblia, marca)
+def _desde_de(meta: dict) -> date | None:
+    """El día desde el que se tomó un calendario del mes (queda guardado: al releer el archivo no cambia con los días)."""
+    try:
+        return date.fromisoformat(meta.get("desde") or "")
+    except ValueError:
+        return None
+
+
+def _leer_con_tipos(ruta: Path, tipos: dict, biblia: str = "electro", marca: str = PM.DEFECTO, desde: date | None = None) -> tuple[dict, list[dict]]:
+    r = X.limpiar_biblia(ruta, biblia, marca, desde)
     for h in r["hojas"]:
         if h["nombre"] in tipos and tipos[h["nombre"]] in X.TIPOS:
             h["tipo"] = tipos[h["nombre"]]
@@ -229,15 +240,22 @@ def _leer_con_tipos(ruta: Path, tipos: dict, biblia: str = "electro", marca: str
 
 
 def _meta_de(r: dict, tipos: dict, opciones: dict, biblia: str = "electro") -> dict:
-    return {"biblia": biblia, "hojas": [{k: h[k] for k in ("nombre", "tipo", "tipo_detectado", "total", "jumbo")} for h in r["hojas"]],
+    meta = {"biblia": r.get("biblia", biblia), "hojas": [{k: h[k] for k in ("nombre", "tipo", "tipo_detectado", "total", "jumbo")} for h in r["hojas"]],
             "descartadas": r["descartadas"], "avisos": r["avisos"], "ignoradas": r["ignoradas"], "tipos": tipos, "opciones": opciones}
+    if r.get("desde"):
+        meta["desde"] = r["desde"]
+    return meta
 
 
-def crear(nombre: str, contenido: bytes, usuario_id: int, biblia: str = "electro", cliente: str = PM.DEFECTO) -> int:
+def crear(nombre: str, contenido: bytes, usuario_id: int, biblia: str = "electro", cliente: str = PM.DEFECTO, desde: str = "") -> int:
     if cliente not in PM.MARCAS:
         raise ErrorPlan("Ese cliente no tiene plan de medios.")
     if biblia not in X.BIBLIAS:
-        raise ErrorPlan("Elige primero si la biblia es de Electro o de Food.")
+        raise ErrorPlan("Elige primero si el Excel es de Electro, de Food o el calendario del mes.")
+    try:
+        desde_d = date.fromisoformat(desde) if desde else None       # sin día, un calendario del mes toma desde hoy
+    except ValueError:
+        raise ErrorPlan("El día desde el que se toma el calendario no es una fecha válida.")
     if not contenido[:4] == b"PK\x03\x04":
         raise ErrorPlan("Ese archivo no es un Excel .xlsx. Si es un .xls antiguo, ábrelo en Excel y guárdalo como .xlsx.")
     if len(contenido) > LIMITE_MB * 1024 * 1024:
@@ -256,14 +274,16 @@ def crear(nombre: str, contenido: bytes, usuario_id: int, biblia: str = "electro
     ruta = carpeta / f"{int(time.time())}-{seguro}"
     ruta.write_bytes(contenido)
     try:
-        r, piezas = _leer_con_tipos(ruta, {}, biblia, cliente)
+        r, piezas = _leer_con_tipos(ruta, {}, biblia, cliente, desde_d)
     except ValueError as e:
         ruta.unlink(missing_ok=True)
         raise ErrorPlan(str(e))
+    # si todas las piezas de un medio traen la misma duración («10 segundos»), el plan nace con ella
+    opciones = {**OPCIONES_DEFECTO, **PM.de(cliente).get("opciones", {}), **{f"duracion_{k}": v for k, v in (r.get("duraciones") or {}).items()}}
     with db() as c:
         cur = c.execute("INSERT INTO plan(cliente,nombre,ruta,creado_por,creado_en,meta) VALUES(?,?,?,?,?,?)",
                         (cliente, Path(nombre).name, str(ruta), usuario_id, time.time(),
-                         json.dumps(_meta_de(r, {}, dict(OPCIONES_DEFECTO), biblia), ensure_ascii=False, default=str)))
+                         json.dumps(_meta_de(r, {}, opciones, biblia), ensure_ascii=False, default=str)))
         pid = cur.lastrowid
         _guardar_piezas(c, pid, piezas)
     return pid
@@ -344,7 +364,7 @@ def cambiar_tipo(pid: int, hoja: str, tipo: str):
             raise ErrorPlan("El tipo de hoja solo se cambia antes de generar. Sube el archivo de nuevo si necesitas otro.", 409)
         m = _meta(p)
         tipos = {**m.get("tipos", {}), hoja: tipo}
-        r, piezas = _leer_con_tipos(Path(p["ruta"]), tipos, m.get("biblia", "electro"), p["cliente"])
+        r, piezas = _leer_con_tipos(Path(p["ruta"]), tipos, m.get("biblia", "electro"), p["cliente"], _desde_de(m))
         if hoja not in {h["nombre"] for h in r["hojas"]}:
             raise ErrorPlan("Esa hoja no existe en el archivo.", 404)
         nuevo = _meta_de(r, tipos, m.get("opciones", dict(OPCIONES_DEFECTO)), m.get("biblia", "electro"))
@@ -780,7 +800,7 @@ def wireframe(pid: int, zid: int, formato: str = "historia", con_look: bool = Fa
         _plan_row(c, pid)
         r = c.execute("SELECT * FROM plan_pieza WHERE id=? AND plan_id=?", (zid, pid)).fetchone()
         defectos = _defectos(c, pid)
-    if not r or r["tipo"] not in ("digital", "whatsapp", "mail", "tarjeta", "tarjeta_portada"):
+    if not r or r["tipo"] not in ("digital", "social", "whatsapp", "mail", "tarjeta", "tarjeta_portada"):
         raise ErrorPlan("Esta pieza no tiene wireframe.", 404)
     din = json.loads(r["filas"])
     if r["tipo"] in ("tarjeta", "tarjeta_portada"):
@@ -795,6 +815,8 @@ def wireframe(pid: int, zid: int, formato: str = "historia", con_look: bool = Fa
     diag = _diag_de(r, defectos)
     if r["tipo"] == "digital":
         return W.digital_png(copy, din[0], _titulo(din, "digital", r["hoja"]), diag)
+    if r["tipo"] == "social":
+        return W.social_png(copy, din[0], _titulo(din, "social", r["hoja"]), formato if formato in W.FORMATOS_SOCIAL else "todo")
     if r["tipo"] == "whatsapp":
         return W.whatsapp_png(copy, din[0], _titulo(din, "whatsapp", r["hoja"]))
     return W.mail_png(copy, din, f"Mail · {r['hoja']}", diag)
@@ -1481,10 +1503,35 @@ def word_spot(pid: int, zid: int) -> tuple[bytes, str]:
         unidades = (unidades + "\n" if unidades else "") + "Garantía: " + b["garantia"].lower()
     tipo = r["tipo"]
     seg = int(opciones["duracion_spot" if tipo == "spot" else "duracion_cuna"])
+    if p["cliente"] == "metro":
+        return _word_metro(p, g, b, tipo, seg, copy["locucion"])
     datos = WD.spot_docx(medio="SPOT TV" if tipo == "spot" else "CUÑA RADIO", ref=ref, segundos=seg, locucion=copy["locucion"],
                          productos=productos, vigencia=(b["vigencia"] or "").upper(), unidades=unidades)
     base = re.sub(r"\s+", " ", re.sub(r"[^\w\- ]+", " ", W._nombre(g) if not b["llamado"] else "Llamado", flags=re.U)).strip()[:50] or "pieza"
     return datos, f"{'Spot' if tipo == 'spot' else 'Cuña'} {PM.de(p['cliente'])['nombre']} - {base}.docx"
+
+
+def _word_metro(p, g: list[dict], b: dict, tipo: str, seg: int, locucion: str) -> tuple[bytes, str]:
+    """El Word de Metro, con la plantilla de su equipo (otra distinta a la de Jumbo)."""
+    promo = re.sub(r"\s+", " ", b["texto_llamado"]).strip() if b["llamado"] else " / ".join(dict.fromkeys(f["desc_folleto"] or f["desc_sistema"] for f in g))
+    extras = b.get("extras") if isinstance(b.get("extras"), dict) else {}
+    ref = WD.referencia_corta(promo) if b["llamado"] else re.sub(r"\s+", " ", W._nombre(g)).strip().upper().split(",")[0][:40].strip()
+    anio = time.localtime(p["creado_en"]).tm_year
+    u = re.sub(r"\D", "", str(b.get("unidades") or ""))
+    legales = extras.get("Legales") or (WD.LEGAL_ESTANDAR.format(u=f"{int(u):,}".replace(",", ".")) if u else "")
+    try:
+        sale = date.fromisoformat(extras.get("Sale el") or "")
+    except ValueError:
+        sale = None
+    layout = re.sub(r"^look\s+", "", (extras.get("Referencia comercial") or "").strip(), flags=re.I).upper().replace("GENERICO", "GENÉRICO")
+    datos = WD.metro_docx(spot=tipo == "spot", ref=ref, segundos=seg, locucion=locucion, promo=promo, vigencia=(b["vigencia"] or ""), anio=anio,
+                          url=PM.de("metro")["url"].removeprefix("www."), legales=legales, franja=extras.get("Franja", ""), layout=layout or "GENÉRICO",
+                          sale=sale, salida=extras.get("Salida al aire", ""))
+    ini, _ = WD.fechas_de(b["vigencia"] or "", anio)
+    dia = sale or ini
+    fecha = f"{dia.day} DE {WD.MESES[dia.month - 1]}" if dia else WD.fecha_texto()
+    base = re.sub(r"[\\/:*?\"<>|]+", " ", f"METRO_{'SPOT' if tipo == 'spot' else 'CUÑA'}_{ref}_{fecha}").strip()
+    return datos, base + ".docx"
 
 
 # ---------------------------------------------------------------------------- backup de los Excel
