@@ -826,3 +826,192 @@ def _contenido_producto(L: Lienzo, x, y, grupo: list[dict], copy: dict, n: int, 
         L.rect(rx, ry, rw, 52, fill=C["oscuro"], r=10)
         L.texto(rx, ry + 8, X.pesos(b["pvp_tmc"]), 20, 800, C["blanco"], ancho=rw, align="center")
         L.texto(rx, ry + 33, "Pagando con Tarjeta Cencosud", 9, 600, C["caja"], ancho=rw, align="center")
+
+
+# ---------------------------------------------------------------------------- REDES SOCIALES (Metro)
+# Tres formatos con el mismo ancho: Video post (3 imágenes cuadradas) y Story/Reel e In feed (4 escenas verticales 9:16).
+# Cada escena lleva su texto en pantalla y, dentro de la escena, la nota de qué se ve. La locución va debajo (en la PPT va en su tabla).
+SOC_W, SOC_MX, SOC_GAP = 1128, 28, 24
+SOC_SW, SOC_SH = 250, 444                                   # escena vertical
+SOC_QW = (SOC_W - SOC_MX * 2 - SOC_GAP * 2) // 3            # imagen cuadrada del video post
+FORMATOS_SOCIAL = {"video": "VIDEO POST", "story": "STORY / REEL", "feed": "IN FEED"}
+_SOC_DETALLE = {"video": "3 imágenes cuadradas", "story": "4 escenas verticales", "feed": "4 escenas verticales"}
+
+
+def _logo(L: Lienzo, cx, cy, d=44):
+    """Marcador del logo de la marca: círculo con su rótulo."""
+    L.circulo(cx, cy, d / 2, fill=C["claro"], line=C["linea"])
+    L.texto(cx - d / 2, cy - 5, "LOGO", 8, 800, C["suave"], ancho=d, align="center")
+
+
+def _banda(L: Lienzo, x, y, w, texto: str, px=14, max_lineas=4, fill=None, color=None) -> int:
+    """Franja con el texto en pantalla (o la de cierre). Devuelve su alto."""
+    if not (texto or "").strip():
+        return 0
+    medida = Lienzo(10, 10, seco=True)
+    alto = medida.texto(0, 0, texto, px, 800, ancho=w - 20, inter=1.2, max_lineas=max_lineas) + 18
+    L.rect(x, y, w, alto, fill=fill or C["oscuro"], r=9)
+    L.texto(x + 10, y + 9, texto, px, 800, color or C["blanco"], ancho=w - 20, align="center", inter=1.2, max_lineas=max_lineas)
+    return int(alto)
+
+
+def _nota_visual(L: Lienzo, x, y, w, h, texto: str, rotulo="VISUAL"):
+    """Qué se ve en la escena: tarjeta clara pegada al borde de abajo de la escena."""
+    if not (texto or "").strip():
+        return
+    px = 10
+    medida = Lienzo(10, 10, seco=True)
+    alto = min(h - 10, medida.texto(0, 0, texto, px, 600, ancho=w - 28, inter=1.3, max_lineas=7) + 26)
+    yy = y + h - alto - 8
+    L.rect(x + 6, yy, w - 12, alto, fill=C["claro"], line=C["trazo"], r=7)
+    L.texto(x + 14, yy + 5, rotulo, 7, 800, C["linea"])
+    L.texto(x + 14, yy + 15, texto, px, 600, C["oscuro"], ancho=w - 28, inter=1.3, max_lineas=7)
+
+
+def _cifras_dinamica(grupo: list[dict]) -> tuple[str, str]:
+    """(porcentajes grandes, texto del cliente) para dibujar la dinámica: «45% o 40%» y «45% DTO TMC O 40% DTO EN ÁRBOLES…»."""
+    b = grupo[0]
+    t = re.sub(r"\s+", " ", str(b["texto_llamado"] if b.get("llamado") else (b.get("desc_folleto") or b.get("desc_sistema") or ""))).strip()
+    pct = re.findall(r"\d{1,3}\s*%", t)[:2]
+    return "  o  ".join(p.replace(" ", "") for p in pct), t
+
+
+def _arte_dinamica(L: Lienzo, x, y, w, h, grupo: list[dict], etiqueta="ARTE DE LA DINÁMICA"):
+    """El arte con el descuento. Lo arma diseño: aquí solo se ve dónde van las cifras, el producto y los legales."""
+    grandes, t = _cifras_dinamica(grupo)
+    L.rect(x, y, w, h, fill=C["panel"], line=C["linea"], r=10)
+    cw, cx = w - 28, x + 14
+    ch = min(h - 28, 190 if h < 400 else 250)
+    cy = y + 14
+    L.rect(cx, cy, cw, ch, fill=C["blanco"], line=C["linea"], r=12)
+    L.etiqueta(cx + 8, cy + 8, etiqueta, px=7, peso=800)
+    yy = cy + 28
+    if grandes:
+        yy += L.texto(cx + 8, yy, grandes, 24 if len(grandes) < 14 else 19, 800, C["texto"], ancho=cw - 16, align="center", inter=1.15, max_lineas=1) + 4
+    yy += L.texto(cx + 10, yy, t, 9, 600, C["oscuro"], ancho=cw - 20, align="center", inter=1.25, max_lineas=4) + 6
+    resto = cy + ch - yy - 8
+    if resto > 28:
+        L.foto(cx + 10, yy, cw - 20, resto, "FOTO DEL PRODUCTO", r=6)
+    ly = cy + ch + 10
+    if ly + 30 < y + h:
+        L.texto(cx, ly, "LEGALES · texto fijo del cliente", 7, 700, C["linea"])
+        for i, ww in enumerate((1, .94, 1, .8)):
+            if ly + 12 + i * 8 < y + h - 6:
+                L.rect(cx, ly + 12 + i * 8, cw * ww, 4, fill=C["trazo"], r=2)
+
+
+def _escena(L: Lienzo, x, y, w, h, tipo: str, texto: str, visual: str, grupo: list[dict], vigencia: str = ""):
+    """Una escena: 'foto' (escena de la historia), 'dinamica' (el arte con el descuento) o 'cierre'."""
+    if tipo == "dinamica":
+        _arte_dinamica(L, x, y, w, h, grupo)
+        if texto:
+            _banda(L, x + 14, y + h - 62 if visual else y + h - 56, w - 28, texto, 13, 2)
+        _nota_visual(L, x, y, w, h - 0, visual)
+        return
+    L.rect(x, y, w, h, fill=C["panel"], line=C["linea"], r=10)
+    L.foto(x + 1, y + 1, w - 2, h - 2, "FOTO / VIDEO", r=10)
+    if tipo == "cierre":
+        ay = y + 14
+        ay += _banda(L, x + 12, ay, w - 24, texto, 12, 6) + 8
+        L.rect(x + 28, ay, w - 56, 26, fill=C["caja"], line=C["linea"], r=13)
+        L.texto(x + 28, ay + 7, "¡VISÍTANOS!", 11, 800, C["texto"], ancho=w - 56, align="center")
+        _logo(L, x + w / 2, ay + 26 + 34, 44)
+        if vigencia:
+            L.rect(x + 12, y + h - 26, w - 24, 20, fill=C["oscuro"], r=6)
+            L.texto(x + 12, y + h - 22, vigencia, 8, 800, C["blanco"], ancho=w - 24, align="center", max_lineas=1)
+    else:
+        _banda(L, x + 12, y + 14, w - 24, texto, 13, 4)
+    _nota_visual(L, x, y, w, h - (30 if tipo == "cierre" and vigencia else 0), visual)
+
+
+def _fila_video(L: Lienzo, y, copy: dict, grupo: list[dict], vigencia: str) -> int:
+    """Las 3 imágenes cuadradas del video post. Devuelve la y donde terminan."""
+    q = SOC_QW
+    xs = [SOC_MX + i * (q + SOC_GAP) for i in range(3)]
+    for x, (n, nombre) in zip(xs, enumerate(("INICIO", "LA DINÁMICA", "CIERRE"), 1)):
+        _marco(L, x, y, n, nombre)
+    y += 26
+    # 1 · inicio
+    L.rect(xs[0], y, q, q, fill=C["panel"], line=C["linea"], r=10)
+    L.foto(xs[0] + 1, y + 1, q - 2, q - 2, "FOTO / VIDEO DE AMBIENTE", r=10)
+    ay = y + 18 + _banda(L, xs[0] + 18, y + 18, q - 36, copy.get("vp_inicio", ""), 18, 3)
+    _logo(L, xs[0] + q - 36, y + q - 36, 44)
+    # 2 · la dinámica
+    _arte_dinamica(L, xs[1], y, q, q, grupo)
+    # 3 · cierre
+    L.rect(xs[2], y, q, q, fill=C["oscuro"], line=C["linea"], r=10)
+    medida = Lienzo(10, 10, seco=True)
+    t = copy.get("vp_cierre", "")
+    ty = y + 26
+    ty += L.texto(xs[2] + 22, ty, t, 17, 800, C["blanco"], ancho=q - 44, align="center", inter=1.2, max_lineas=6) + 14
+    L.rect(xs[2] + 50, ty, q - 100, 34, fill=C["caja"], r=17)
+    L.texto(xs[2] + 50, ty + 10, "¡VISÍTANOS!", 14, 800, C["texto"], ancho=q - 100, align="center")
+    _logo(L, xs[2] + q / 2, y + q - 70, 44)
+    if vigencia:
+        L.rect(xs[2] + 14, y + q - 26, q - 28, 18, fill=C["claro"], r=6)
+        L.texto(xs[2] + 14, y + q - 23, vigencia, 9, 800, C["texto"], ancho=q - 28, align="center", max_lineas=1)
+    return y + q
+
+
+def _fila_escenas(L: Lienzo, y, copy: dict, grupo: list[dict], vigencia: str, p: str) -> int:
+    """Las 4 escenas verticales de un Story/Reel (p='sr') o de un In feed (p='if')."""
+    w, h = SOC_SW, SOC_SH
+    gap = (SOC_W - SOC_MX * 2 - w * 4) // 3
+    for i, nombre in enumerate(("ESCENA 1", "ESCENA 2", "LA DINÁMICA", "CIERRE")):
+        _marco(L, SOC_MX + i * (w + gap), y, i + 1, nombre)
+    y += 26
+    esc = [("foto", copy.get(f"{p}_1_pantalla", ""), copy.get(f"{p}_1_visual", "")),
+           ("foto", copy.get(f"{p}_2_pantalla", ""), copy.get(f"{p}_2_visual", "")),
+           ("dinamica", copy.get(f"{p}_3_pantalla", ""), copy.get(f"{p}_3_visual", "")),
+           ("cierre", copy.get(f"{p}_4_pantalla", ""), copy.get(f"{p}_4_visual", ""))]
+    for i, (tipo, texto, visual) in enumerate(esc):
+        _escena(L, SOC_MX + i * (w + gap), y, w, h, tipo, texto, visual, grupo, vigencia)
+    return y + h
+
+
+def _caja_locucion(L: Lienzo, y, texto: str) -> int:
+    if not (texto or "").strip():
+        return y
+    w = SOC_W - SOC_MX * 2
+    alto = L.alto_texto(texto, 12, 500, w - 110, inter=1.35, max_lineas=5) + 22
+    L.rect(SOC_MX, y + 14, w, alto, fill=C["blanco"], line=C["trazo"], r=8)
+    L.etiqueta(SOC_MX + 10, y + 14 + (alto - 19) / 2, "LOCUCIÓN")
+    L.texto(SOC_MX + 100, y + 25, texto, 12, 500, C["oscuro"], ancho=w - 110, inter=1.35, max_lineas=5)
+    return int(y + 14 + alto)
+
+
+def social_png(copy: dict, grupo: list[dict], titulo: str = "", formato: str = "todo", con_locucion: bool = True, con_titulo: bool = True, fondo: str = C["pagina"]) -> bytes:
+    """Los bocetos de redes de una dinámica de Metro. formato: 'video', 'story', 'feed' o 'todo' (los tres, uno bajo otro).
+    En la PPT se pide cada formato por separado, sin título y sin locución (ya van en la lámina)."""
+    formatos = tuple(FORMATOS_SOCIAL) if formato == "todo" else (formato if formato in FORMATOS_SOCIAL else "video",)
+    vig = X.vigencia_franja(grupo[0].get("vigencia", "")) if grupo else ""
+    nota = _nota_diseno(grupo) if con_titulo else ""
+
+    def pintar(L: Lienzo | None) -> int:
+        L = L or Lienzo(SOC_W, 4000, seco=True)
+        y = 20
+        if con_titulo:
+            L.texto(SOC_MX, y, "REDES SOCIALES", 11, 800, C["suave"])
+            L.texto(SOC_MX, y + 16, titulo or _nombre(grupo), 17, 800, C["texto"], ancho=SOC_W - SOC_MX * 2, max_lineas=1)
+            y += 62
+        for k, f in enumerate(formatos):
+            if con_titulo:
+                L.etiqueta(SOC_MX, y, FORMATOS_SOCIAL[f])
+                L.texto(SOC_MX + L.ancho_texto(FORMATOS_SOCIAL[f], 10, 700) + 24, y + 3, _SOC_DETALLE[f], 11, 600, C["suave"])
+                y += 26
+            y = (_fila_video(L, y, copy, grupo, vig) if f == "video" else _fila_escenas(L, y, copy, grupo, vig, "sr" if f == "story" else "if"))
+            if con_locucion:
+                y = _caja_locucion(L, y, copy.get({"video": "vp_locucion", "story": "sr_locucion", "feed": "if_locucion"}[f], ""))
+            y += 34 if k < len(formatos) - 1 else 0
+        if nota:
+            alto = L.alto_texto(nota, 12, 600, SOC_W - SOC_MX * 2 - 150, inter=1.3, max_lineas=3)
+            L.rect(SOC_MX, y + 18, SOC_W - SOC_MX * 2, alto + 24, fill=C["blanco"], line=C["trazo"], r=8)
+            L.etiqueta(SOC_MX + 10, y + 18 + (alto + 24 - 19) / 2, "NOTA PARA DISEÑO")
+            L.texto(SOC_MX + 134, y + 30, nota, 12, 600, C["oscuro"], ancho=SOC_W - SOC_MX * 2 - 150, inter=1.3, max_lineas=3)
+            y += alto + 42
+        return int(y + 24)
+
+    alto = pintar(None)
+    L = Lienzo(SOC_W, alto, fondo)
+    pintar(L)
+    return L.png()

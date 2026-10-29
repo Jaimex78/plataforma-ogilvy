@@ -10,6 +10,7 @@ columnas y mezcla filas de Jumbo, Metro y otras marcas. Aquí se hace lo primero
 No toca el copy: eso lo hace plan_ia."""
 from __future__ import annotations
 import re
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import openpyxl
@@ -53,11 +54,13 @@ _ENCABEZADOS = [
 TIPOS = {
     "spot": "Spot de TV", "cuna": "Cuña de radio", "digital": "Digital", "mail": "Mail",
     "sms": "SMS", "whatsapp": "WhatsApp", "radio_digital": "Radio digital", "otro": "Otro (solo limpiar)",
+    # las dinámicas digitales de Metro: Video post, Story/Reel e In feed con su storyboard (ver plan_ppt_metro)
+    "social": "Redes sociales",
     # las piezas de Tarjeta Cencosud (plan_tarjeta): no son hojas de un Excel, salen de las generaciones
     "tarjeta": "Dinámica", "tarjeta_portada": "Portada",
 }
 # Los tipos para los que la plataforma propone copy.
-CON_COPY = ("spot", "cuna", "digital", "whatsapp", "mail", "tarjeta", "tarjeta_portada")
+CON_COPY = ("spot", "cuna", "digital", "social", "whatsapp", "mail", "tarjeta", "tarjeta_portada")
 
 
 def _t(v) -> str:
@@ -298,11 +301,11 @@ def limpiar(ruta: Path, marca: str = PM.DEFECTO) -> dict:
 # ---------------------------------------------------------------------------- biblia de Food
 # La biblia de Food no es una lista de productos: es el plan de dinámicas por descuento («40% TMC o 30% OMP en pollo»).
 # Cada fila dice en qué medios va (MASIVOS, DIGITAL, DIRIGIDAS y «Propuesta Planificación», p. ej. «TV JUMBO // CUÑA METRO»).
-BIBLIAS = {"electro": "Electro", "food": "Food"}
+BIBLIAS = {"electro": "Electro", "food": "Food", "mes": "Calendario del mes"}
 _ENCABEZADOS_FOOD = [
     ("propuesta", r"propuesta planificacion"), ("foto_ubic", r"ubicacion de foto"), ("legales", r"^legales"),
     ("bandera", r"^bandera"), ("seccion", r"^seccion"), ("sector", r"^sector"), ("tipo", r"^tipo$"),
-    ("desc", r"^descripcion$"), ("vigencia", r"vigencia"), ("masivos", r"^masivos"), ("digital", r"^digital$"), ("dirigidas", r"^dirigidas"),
+    ("desc", r"^descripcion$"), ("vigencia", r"vigencia"), ("masivos", r"^masivos"), ("digital", r"^digital$"), ("dirigidas", r"^(dirigidas|directos)"),
 ]
 _CANALES_FOOD = ("spot", "cuna", "digital", "mail", "whatsapp", "sms", "radio_digital")
 _MESES = {"ene": "enero", "feb": "febrero", "mar": "marzo", "abr": "abril", "may": "mayo", "jun": "junio", "jul": "julio",
@@ -391,7 +394,9 @@ def limpiar_food(ruta: Path, marca: str = PM.DEFECTO) -> dict:
             if not desc:
                 continue
             bandera = get("bandera")
-            medios = [get(k) for k in ("masivos", "digital", "dirigidas", "propuesta")]
+            # En Metro los medios los dicen las tres columnas del cliente (MASIVOS, DIGITAL y DIRECTOS); la «Propuesta Planificación» no cuenta.
+            # En Jumbo sigue valiendo como antes.
+            medios = [get(k) for k in ("masivos", "digital", "dirigidas")] + ([] if marca == "metro" else [get("propuesta")])
             propias, otros = _canales_de_fila(medios, marca)
             for c in otros | propias:
                 totales[c] += 1
@@ -399,7 +404,8 @@ def limpiar_food(ruta: Path, marca: str = PM.DEFECTO) -> dict:
                 descartadas.append({"hoja": ws.title, "agrupado": bandera, "detalle": desc[:90]})
                 continue
             if not propias:
-                sin_medio.append(f"fila {r_idx}" if not otros else f"fila {r_idx} (solo {nom_otra})")
+                solo_propuesta = marca == "metro" and not otros and _canales_de_fila([get("propuesta")], marca)[0]
+                sin_medio.append(f"fila {r_idx} (solo en Propuesta Planificación)" if solo_propuesta else f"fila {r_idx}" if not otros else f"fila {r_idx} (solo {nom_otra})")
                 if otros:
                     descartadas.append({"hoja": ws.title, "agrupado": f"Medios de {nom_otra}", "detalle": desc[:90]})
                 continue
@@ -428,20 +434,281 @@ def limpiar_food(ruta: Path, marca: str = PM.DEFECTO) -> dict:
     return {"hojas": hojas, "descartadas": descartadas, "avisos": avisos, "ignoradas": ignoradas}
 
 
-def limpiar_biblia(ruta: Path, biblia: str = "electro", marca: str = PM.DEFECTO) -> dict:
-    """Lee la biblia que eligió la persona. Si el archivo es de la otra, lo dice en vez de leerlo mal."""
-    if biblia not in BIBLIAS:
-        raise ValueError("Elige si la biblia es de Electro o de Food.")
-    lector = {"electro": limpiar, "food": limpiar_food}
+# ---------------------------------------------------------------------------- calendario del mes (Metro)
+# Metro manda un calendario con todo lo del mes: una hoja por mes y una fila por pieza. La columna MEDIO dice qué es y de qué marca
+# («TV DIGITAL METRO SALE A PARTIR DEL JUEVES EN LA NOCHE (HASTA EL PROXIMO MIERCOLES EN METRO) PAGA POR METRO») y FECHA, el día que sale.
+# Solo se toma desde el día que se elija (por defecto, hoy): lo anterior ya salió.
+_ENCABEZADOS_MES = [
+    ("fecha", r"^fecha$"), ("dia", r"^dia$"), ("medio", r"^medio"), ("desc", r"^descripcion"), ("duracion", r"^duracion"),
+    ("vigencia", r"vigencia"), ("regular", r"precio regular"), ("directo", r"^directo"), ("tmc", r"^tmc"), ("puntos", r"precio puntos"),
+    ("unidades", r"unidades"), ("legales", r"^legales"), ("foto_ubic", r"ubicacion de foto"), ("referencia", r"referencia comercial"),
+]
+_MES_NUM = {"enero": 1, "febrero": 2, "marzo": 3, "abril": 4, "mayo": 5, "junio": 6, "julio": 7, "agosto": 8,
+            "septiembre": 9, "setiembre": 9, "octubre": 10, "noviembre": 11, "diciembre": 12}
+_NOMBRE_MES = ["", "enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"]
+_CANAL_MES = {"spot": "TV nacional", "digital": "TV digital", "cuna": "Cuña digital", "whatsapp": "WhatsApp", "mail": "Mail", "sms": "SMS"}
+
+
+class NoEsCalendario(ValueError):
+    """El libro no tiene la tabla del calendario del mes (para distinguirlo de un calendario sin nada desde el día elegido)."""
+
+
+def hoy_bogota() -> date:
+    return datetime.now(timezone(timedelta(hours=-5))).date()       # Colombia no tiene horario de verano
+
+
+def _fecha_larga(d: date) -> str:
+    return f"{d.day} de {_NOMBRE_MES[d.month]}"
+
+
+def _buscar_encabezado_mes(ws):
+    for r_idx, fila in enumerate(ws.iter_rows(min_row=1, max_row=40, values_only=True), 1):
+        cols: dict[str, int] = {}
+        for i, c in enumerate(fila):
+            n = re.sub(r"\s+", " ", norm(c)).strip()
+            for campo, pat in _ENCABEZADOS_MES:
+                if n and campo not in cols and re.search(pat, n):
+                    cols[campo] = i
+                    break
+        if {"medio", "desc", "fecha"} <= set(cols):
+            return r_idx, cols
+    return None
+
+
+def _mes_de_hoja(titulo: str, anio_defecto: int) -> tuple[int, int] | None:
+    """'OCTUBRE 2026' -> (2026, 10). None si el nombre de la hoja no dice el mes."""
+    n = norm(titulo)
+    for nombre, num in _MES_NUM.items():
+        if re.search(rf"\b{nombre}\b", n):
+            a = re.search(r"\b(20\d\d)\b", n)
+            return (int(a.group(1)) if a else anio_defecto), num
+    return None
+
+
+def _fecha_de_fila(v, anio: int, mes: int | None) -> date | None:
+    """La columna FECHA trae el día (2, '2') o una fecha completa."""
+    if isinstance(v, datetime):
+        return v.date()
+    if isinstance(v, date):
+        return v
+    m = re.fullmatch(r"(\d{1,2})(\.0+)?", _t(v))
+    if not m or not mes:
+        return None
     try:
-        return lector[biblia](ruta, marca)
+        return date(anio, mes, int(m.group(1)))
+    except ValueError:
+        return None
+
+
+def _canal_de_medio(cabeza: str) -> str | None:
+    """Qué es una pieza por lo que dice MEDIO antes de «SALE A PARTIR DEL…» (ya sin tildes ni mayúsculas)."""
+    if re.search(r"cu[nñ]a|\bcuna|radio", cabeza):
+        return "cuna"
+    if "whats" in cabeza or "wapp" in cabeza:
+        return "whatsapp"
+    if re.search(r"\bsms\b", cabeza):
+        return "sms"
+    if re.search(r"mail|correo", cabeza):
+        return "mail"
+    if "digital" in cabeza:
+        return "digital"
+    if re.search(r"\btv\b|televis|nacional|spot|comercial", cabeza):
+        return "spot"
+    return None
+
+
+def _franja_de_medio(medio_norm: str) -> str:
+    m = re.search(r"\ben la (noche|manana|tarde)\b", medio_norm)
+    if m:
+        return {"noche": "NOCHE", "manana": "MAÑANA", "tarde": "TARDE"}[m.group(1)]
+    return "DÍA" if re.search(r"durante el dia|en el dia", medio_norm) else ""
+
+
+def _salida_de_medio(medio: str) -> str:
+    """Lo que dice MEDIO como lo escribe el equipo en el Word: sin «PAGA POR…» y sin el «EN METRO» de dentro del paréntesis."""
+    s = re.sub(r"\s+", " ", medio).strip().upper()
+    s = re.sub(r"\s*PAGA POR\b.*$", "", s)
+    s = re.sub(r"\s+EN\s+(?:JUMBO\s+Y\s+)?METRO\s*\)", ")", s)
+    s = re.sub(r"\(\s+", "(", s)
+    s = re.sub(r"\s+\)", ")", s)
+    if s.count(")") > s.count("("):          # el cliente a veces cierra un paréntesis que no abrió
+        s = s.rstrip(") ")
+    s = s.replace("NACIONALMETRO", "NACIONAL METRO").replace("NACIONALJUMBO", "NACIONAL JUMBO")
+    for sin, con in (("PROXIMO", "PRÓXIMO"), ("MIERCOLES", "MIÉRCOLES"), ("SABADO", "SÁBADO")):
+        s = s.replace(sin, con)
+    return re.sub(r"\bDIA\b", "DÍA", s)
+
+
+def _vigencia_celda(v) -> str:
+    if isinstance(v, (datetime, date)):
+        d = v.date() if isinstance(v, datetime) else v
+        return f"{d.day} DE {_NOMBRE_MES[d.month].upper()}"
+    return _mes_largo(_t(v))
+
+
+def _precio_mes(v, avisos: list[str], donde: str) -> int | None:
+    if isinstance(v, str) and re.fullmatch(r"\s*(n/?a|-+|no aplica)?\s*", v, flags=re.I):
+        return None
+    val, av = precio(v)
+    if av:
+        avisos.append(f"{donde}: {av}")
+    return val
+
+
+def limpiar_mes(ruta: Path, marca: str = PM.DEFECTO, desde: date | None = None) -> dict:
+    """Misma salida que `limpiar`, para el calendario del mes. Una «hoja» por mes y medio (TV nacional, TV digital, cuña...), con una pieza
+    por fila. Solo entra lo de la marca y lo que sale desde `desde` (hoy por defecto): los meses que ya pasaron y los días anteriores quedan fuera."""
+    try:
+        wb = openpyxl.load_workbook(ruta, data_only=True)
+    except Exception as e:
+        raise ValueError("No pude abrir el Excel. Guárdalo como .xlsx (Libro de Excel) y vuelve a subirlo.") from e
+    desde = desde or hoy_bogota()
+    nom, nom_otra = PM.de(marca)["nombre"], PM.MARCAS[PM.de(marca)["otra"]]["nombre"]
+    otra = PM.de(marca)["otra"]
+    avisos, descartadas, ignoradas = [], [], []
+    hojas: dict[tuple, dict] = {}
+    n_hoja = 0
+    duraciones: dict[str, set] = {}
+    leidas = False
+    sin_marca = sin_fecha = 0
+    for ws in wb.worksheets:
+        if ws.sheet_state != "visible":
+            avisos.append(f"La hoja «{ws.title}» está oculta en el Excel del cliente: no la incluí.")
+            continue
+        enc = _buscar_encabezado_mes(ws)
+        if not enc:
+            ignoradas.append(ws.title)
+            continue
+        leidas = True
+        n_hoja += 1
+        h_idx, cols = enc
+        mes_hoja = _mes_de_hoja(ws.title, desde.year)
+        if mes_hoja and mes_hoja < (desde.year, desde.month):
+            n = sum(1 for f in ws.iter_rows(min_row=h_idx + 1, values_only=True) if cols["desc"] < len(f) and _t(f[cols["desc"]]))
+            avisos.append(f"«{ws.title}» es de un mes que ya pasó ({n} fila{'s' if n != 1 else ''}): no la incluí.")
+            continue
+        if not mes_hoja:
+            avisos.append(f"No pude saber de qué mes es la hoja «{ws.title}»: la conservé completa, sin filtrar por día.")
+        anio, mes = mes_hoja or (desde.year, None)
+        antes = 0
+        for r_idx, fila in enumerate(ws.iter_rows(min_row=h_idx + 1, values_only=True), h_idx + 1):
+            get = lambda k: fila[cols[k]] if k in cols and cols[k] < len(fila) else None  # noqa: E731
+            desc = _t(get("desc"))
+            medio = re.sub(r"\s+", " ", _t(get("medio"))).strip()
+            if not desc and not medio:
+                continue
+            medio_n = norm(medio)
+            cabeza = re.split(r"\bsale\b", medio_n)[0]
+            banderas = {b for b in ("jumbo", "metro") if b in cabeza}
+            if banderas and marca not in banderas:
+                descartadas.append({"hoja": ws.title, "agrupado": f"Medios de {nom_otra}", "detalle": (desc or medio)[:90]})
+                continue
+            fecha = fecha_col = _fecha_de_fila(get("fecha"), anio, mes)
+            if fecha is None:
+                a, _ = _fechas_vigencia(_vigencia_celda(get("vigencia")), anio)
+                fecha = a
+            if fecha is None:
+                sin_fecha += 1
+            elif fecha < desde:
+                antes += 1
+                descartadas.append({"hoja": ws.title, "agrupado": f"Antes del {_fecha_larga(desde)}", "detalle": f"Sale el {fecha.day}: " + (desc or medio)[:80]})
+                continue
+            canal = _canal_de_medio(cabeza)
+            if canal is None:
+                avisos.append(f"{ws.title}, fila {r_idx}: no pude saber de qué medio es «{medio[:50]}». La dejé fuera.")
+                continue
+            if not banderas:
+                sin_marca += 1
+            donde = f"{ws.title}, fila {r_idx}"
+            precios = [_precio_mes(get(k), avisos, donde) for k in ("regular", "directo", "tmc")]
+            seg = re.search(r"(\d+)\s*seg", norm(_t(get("duracion"))))
+            if seg:
+                duraciones.setdefault(canal, set()).add(int(seg.group(1)))
+            paga = re.search(r"paga por (\w+)", medio_n)
+            unidades = _t(get("unidades"))
+            extras = {"Medio": medio, "Duración": _t(get("duracion")), "Legales": _t(get("legales")), "Ubicación de foto": _t(get("foto_ubic")),
+                      "Referencia comercial": _t(get("referencia")), "Precio Puntos": _t(get("puntos")),
+                      "Franja": _franja_de_medio(medio_n), "Salida al aire": _salida_de_medio(medio), "Paga por": paga.group(1).capitalize() if paga else "",
+                      "Sale el": fecha_col.isoformat() if fecha_col else ""}
+            base = {k: "" for k, _ in CAMPOS}
+            base.update({"agrupado": nom, "desc_sistema": desc, "vigencia": _vigencia_celda(get("vigencia")), "fila_origen": r_idx, "biblia": "mes",
+                         "unidades": int(unidades) if re.fullmatch(r"\d+(\.0+)?", unidades) else unidades,
+                         "pvp_regular": precios[0], "pvp_oferta": precios[1], "pvp_tmc": precios[2],
+                         "llamado": not any(precios), "eans": [], "extras": {k: v for k, v in extras.items() if v}})
+            if base["llamado"]:
+                base["texto_llamado"] = desc
+            clave = (n_hoja, canal)
+            if clave not in hojas:
+                hojas[clave] = {"nombre": f"{ws.title.strip().title()} · {_CANAL_MES[canal]}", "tipo": canal, "tipo_detectado": canal, "total": 0, "jumbo": 0, "dinamicas": []}
+            h = hojas[clave]
+            h["total"] += 1
+            h["jumbo"] += 1
+            base["no"] = str(len(h["dinamicas"]) + 1)
+            h["dinamicas"].append([base])
+        if antes:
+            avisos.append(f"«{ws.title}»: dejé fuera {antes} fila{'s' if antes != 1 else ''} que salen antes del {_fecha_larga(desde)}.")
+    if not leidas:
+        raise NoEsCalendario("No encontré la tabla del calendario del mes (columnas FECHA, MEDIO y Descripción). ¿Es el archivo correcto?")
+    if sin_marca:
+        avisos.append(f"{sin_marca} fila(s) no dicen de qué marca son en la columna MEDIO: las conservé.")
+    if sin_fecha:
+        avisos.append(f"{sin_fecha} fila(s) no tienen un día de salida que pueda leer: las conservé sin filtrar por día.")
+    if not hojas:
+        raise ValueError(f"En este calendario no hay nada de {nom} desde el {_fecha_larga(desde)} en adelante. "
+                         "Cambia el día de inicio o revisa que sea el calendario del mes correcto.")
+    orden = list(_CANAL_MES)
+    lista = [hojas[k] for k in sorted(hojas, key=lambda k: (k[0], orden.index(k[1])))]
+    # si todas las piezas de un medio dicen la misma duración («10 segundos»), esa es la del plan
+    unicas = {c: next(iter(v)) for c, v in duraciones.items() if len(v) == 1 and c in ("spot", "cuna")}
+    return {"hojas": lista, "descartadas": descartadas, "avisos": avisos, "ignoradas": ignoradas, "desde": desde.isoformat(), "duraciones": unicas}
+
+
+def _fechas_vigencia(vigencia: str, anio: int) -> tuple[date | None, date | None]:
+    """El mismo lector de vigencias que usa el Word («30 DE OCT AL 02 DE NOV» -> (30 oct, 2 nov)); import perezoso para no cruzar módulos al cargar."""
+    from .plan_word import fechas_de
+    return fechas_de(vigencia, anio)
+
+
+def limpiar_biblia(ruta: Path, biblia: str = "electro", marca: str = PM.DEFECTO, desde: date | None = None) -> dict:
+    """Lee el Excel que eligió la persona. Si es de otra biblia lo dice en vez de leerlo mal. El calendario del mes no se parece a las
+    otras dos, así que si eligieron Electro o Food y el archivo es el calendario, se lee como lo que es. El resultado trae la `biblia` con la que se leyó."""
+    if biblia not in BIBLIAS:
+        raise ValueError("Elige si el Excel es de Electro, de Food o el calendario del mes.")
+    lector = {"electro": lambda: limpiar(ruta, marca), "food": lambda: limpiar_food(ruta, marca), "mes": lambda: limpiar_mes(ruta, marca, desde)}
+    usada, aviso = biblia, ""
+    try:
+        r = lector[biblia]()
     except ValueError as e:
-        otra = "food" if biblia == "electro" else "electro"
-        try:
-            lector[otra](ruta, marca)
-        except Exception:
-            raise e
-        raise ValueError(f"Este Excel parece la biblia de {BIBLIAS[otra]}, y elegiste {BIBLIAS[biblia]}. Elige la otra opción y vuelve a subirlo.") from e
+        if biblia != "mes":
+            try:
+                r = lector["mes"]()
+                usada, aviso = "mes", f"Elegiste {BIBLIAS[biblia]}, pero este Excel es el calendario del mes: lo leí así."
+            except NoEsCalendario:
+                r = None
+            # un calendario sin nada desde el día elegido sale con su propio mensaje (no el de «no encontré la tabla»)
+            if r is None:
+                otra = "food" if biblia == "electro" else "electro"
+                try:
+                    lector[otra]()
+                except Exception:
+                    raise e
+                raise ValueError(f"Este Excel parece la biblia de {BIBLIAS[otra]}, y elegiste {BIBLIAS[biblia]}. Elige la otra opción y vuelve a subirlo.") from e
+        else:
+            for otra in ("electro", "food"):
+                try:
+                    lector[otra]()
+                except Exception:
+                    continue
+                raise ValueError(f"Este Excel parece la biblia de {BIBLIAS[otra]}, y elegiste {BIBLIAS[biblia]}. Elige la otra opción y vuelve a subirlo.") from e
+            raise
+    if aviso:
+        r["avisos"].insert(0, aviso)
+    if marca == "metro":      # lo digital de Metro se entrega como redes sociales (Video post, Story/Reel, In feed), no como las 3 pantallas de Jumbo
+        for h in r["hojas"]:
+            if h["tipo"] == "digital":
+                h["tipo"] = h["tipo_detectado"] = "social"
+    r["biblia"] = usada
+    return r
 
 
 # ---------------------------------------------------------------------------- piezas
@@ -467,7 +734,7 @@ def datos_para_ia(grupo: list[dict]) -> dict:
     """Lo que la IA necesita saber de una dinámica, en limpio y sin campos vacíos. La IA no ve nada más."""
     base = grupo[0]
     out: dict = {}
-    if base.get("biblia") == "food":
+    if base.get("biblia") == "food" or (base.get("biblia") == "mes" and base["llamado"]):
         out["tipo_de_dinamica"] = "dinámica de descuento de Food (la descripción trae el descuento según el medio de pago y las categorías o productos)"
         out["texto_del_cliente"] = base["texto_llamado"]
         out["nota_de_la_biblia"] = ("TMC es la Tarjeta Cencosud; OMP es otro medio de pago; «clientes Puntos» o Puntos son los clientes inscritos en Puntos Cencosud; "

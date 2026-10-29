@@ -481,7 +481,7 @@ input[type=checkbox]{width:18px;height:18px;accent-color:var(--primario);margin:
 .cf-c textarea{min-height:44px;resize:none;overflow:hidden;line-height:1.45}
 .cf-c textarea[rows='5'],.cf-c textarea[rows='3']{resize:vertical}
 .wf-bloque{background:var(--g050);border:1px solid var(--g150);border-radius:16px;padding:10px}
-.wf-bloque.mail{max-height:min(900px,calc(100vh - 40px));overflow:auto;position:sticky;top:16px}
+.wf-bloque.mail,.wf-bloque.social{max-height:min(900px,calc(100vh - 40px));overflow:auto;position:sticky;top:16px}
 .wf-bloque .wf{display:block;width:100%;border:0;background:none;padding:0;cursor:zoom-in}
 .wf-bloque img{width:100%;display:block;border-radius:10px;background:#fff}
 .cont{font-size:12px;color:var(--g700);margin:10px 0 0}
@@ -524,7 +524,7 @@ input[type=checkbox]{width:18px;height:18px;accent-color:var(--primario);margin:
 .ia-desc p{margin:8px 0 0;font-size:14px}.ia-nombre{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .ia-avanzado{margin-top:26px;border-top:1px solid var(--g150);padding-top:14px}
 .ia-avanzado>summary{cursor:pointer;font-weight:700;color:var(--primario-ink)}
-@media(max-width:1000px){.tres-col,.mail-cols{grid-template-columns:1fr}.wf-bloque.mail{position:static;max-height:none}}
+@media(max-width:1000px){.tres-col,.mail-cols{grid-template-columns:1fr}.wf-bloque.mail,.wf-bloque.social{position:static;max-height:none}}
 @media(max-width:700px){.pz-est{display:none}.pz>summary{padding:14px}.pz-cuerpo{padding:16px 14px 20px}.guia{padding:18px}.ver{flex-direction:column;align-items:stretch}}
 
 /* ---------- selector de perfiles: la entrada de Administración va aparte de los clientes ---------- */
@@ -605,6 +605,8 @@ details.otra-d[open]>summary{margin-bottom:6px}
 .biblias-fila{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;margin-top:8px;max-width:760px}
 .biblia{display:flex;flex-direction:column;gap:4px;text-align:left;border:1px solid var(--g150);background:#fff;border-radius:14px;padding:14px 16px;cursor:pointer;font:inherit;color:var(--ink);transition:all var(--dur) var(--ease)}
 .biblia b{font-size:15px}
+.desde{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;margin:16px 0 0;max-width:760px}.desde[hidden]{display:none}
+.desde>span:first-child{font-weight:600}.desde input[type=date]{font:inherit;padding:8px 10px;border:1px solid var(--g150);border-radius:8px;background:#fff;color:var(--ink)}
 .biblia span{font-size:12.5px;color:var(--g700);line-height:1.4}
 .biblia:hover{border-color:var(--primario)}
 .biblia.on{border-color:var(--primario);background:var(--primario-bg);box-shadow:inset 0 0 0 1px var(--primario)}
@@ -620,7 +622,7 @@ details.otra-d[open]>summary{margin-bottom:6px}
 /* el boceto del mail marca el bloque que se está leyendo */
 .wf-bloque .wf{position:relative}
 .wf-mark{position:absolute;left:0;right:0;border:2px solid var(--primario);background:rgba(0,166,81,.08);border-radius:6px;pointer-events:none;transition:top .25s var(--ease),height .25s var(--ease)}
-.wf-bloque.mail{align-self:start}
+.wf-bloque.mail,.wf-bloque.social{align-self:start}
 
 /* arte de WhatsApp */
 .wa-cols{display:grid;grid-template-columns:minmax(300px,1fr) minmax(0,1.1fr);gap:26px;align-items:start}

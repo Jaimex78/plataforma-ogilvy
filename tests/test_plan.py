@@ -672,7 +672,7 @@ def test_opciones_de_copy_por_categoria_y_el_excel_usa_la_elegida(admin, monkeyp
     c = _usuario(admin, "plan10", {"jumbo": ["plan_medios"]})
     pid = c.post("/api/plan", files={"archivo": ("p.xlsx", _libro(), "application/octet-stream")}, headers=H).json()["id"]
     d = c.get(f"/api/plan/{pid}").json()
-    assert d["opciones"]["n_copys"] == {"spot": 1, "cuna": 1, "digital": 1, "whatsapp": 1, "mail": 1} and d["max_copys"] == 5
+    assert d["opciones"]["n_copys"] == {"spot": 1, "cuna": 1, "digital": 1, "social": 1, "whatsapp": 1, "mail": 1} and d["max_copys"] == 5
     op = f"/api/plan/{pid}/opciones"
     base = {"duracion_spot": 10, "duracion_cuna": 20}
     for malo in (0, 6, "tres"):
@@ -804,7 +804,7 @@ def test_diagramaciones_y_lo_que_aprende(admin, monkeypatch):
     assert ps2["digital"]["diag"] == 0 and ps2["mail"]["diag"] == 1
     # lo aprendido se lo muestran a la IA como ejemplo (sin datos de otro plan en los campos)
     # y la administración puede borrarlo
-    assert admin.delete("/api/plan-aprendizaje", headers=H).json() == {"diagramaciones": [], "copys_aprobados": {"spot": 0, "cuna": 0, "digital": 0, "whatsapp": 0, "mail": 0}}
+    assert admin.delete("/api/plan-aprendizaje", headers=H).json() == {"diagramaciones": [], "copys_aprobados": {"spot": 0, "cuna": 0, "digital": 0, "social": 0, "whatsapp": 0, "mail": 0}}
     admin.put("/api/ia", json={"clave": ""}, headers=H)
 
 
@@ -843,7 +843,7 @@ def _libro_food() -> bytes:
     filas = [
         [2, 24, "JUMBO // METRO", "OCTAVILLA", "40% TMC - 30% OMP EN POLLO REFRIGERADO BUCANERO", "09 AL 12 OCT", 101464712, "TV SOLO JUMBO", None, "WHATSAPP JUMBO", "TV JUMBO // WHATSAPP JUMBO", LEGAL, "Cuartilla Jumbo del 02 al 04 Oct"],
         [6, 6, "JUMBO", "OCTAVILLA", "40% DTO TMC O GRUPO AVAL O 30% DTO EN LACTEOS", "09 AL 12 OCT", 151043432, None, "DIGITAL JUMBO", None, "TV JUMBO // CUÑA METRO", LEGAL, "Cuartilla Jumbo del 02 al 04 Oct"],
-        [2, 24, "METRO", "OCTAVILLA", "CARNE DE RES PARA ASAR X500G PRECIO AHORA", "09 AL 12 OCT", 62823743, None, None, None, "DIGITAL METRO", LEGAL, "Cuartilla Metro"],
+        [2, 24, "METRO", "OCTAVILLA", "CARNE DE RES PARA ASAR X500G PRECIO AHORA", "09 AL 12 OCT", 62823743, None, "DIGITAL METRO", None, "DIGITAL METRO", LEGAL, "Cuartilla Metro"],
         [1, 14, "JUMBO", "OCTAVILLA", "25% TMC O 20% OMP EN CAFE", "09 AL 12 OCT", 52188329, None, None, None, None, LEGAL, "Cuartilla Jumbo"],
         [6, 61, "JUMBO // METRO", "OCTAVILLA", "40% DTO CLIENTES PUNTOS O 30% DTO EN ROPA INTERIOR", "10 AL 11 OCT", 133028470, "CUÑA SOLO JUMBO", None, None, "CUÑA JUMBO", LEGAL, "Cuartilla Jumbo y/o Metro"],
     ]
@@ -1180,3 +1180,282 @@ def test_planes_de_antes_esperan_la_propuesta_de_whatsapp(admin, monkeypatch):
     assert r.status_code == 200 and r.json()["copy"]["titular"].startswith("Arte ")
     assert c.post(f"/api/plan/{pid}/aprobar", headers=H).status_code == 200
     admin.put("/api/ia", json={"clave": ""}, headers=H)
+
+
+# ---------------------------------------------------------------------------- Metro: Word de la plantilla, redes sociales y PPT de «Dinámicas»
+def test_ayudas_del_word_de_metro():
+    from datetime import date
+    from backend.core import plan_word as WD
+    assert WD.fechas_de("16 AL 18 OCTUBRE", 2026) == (date(2026, 10, 16), date(2026, 10, 18))
+    assert WD.fechas_de("30 OCT AL 02 NOV", 2026) == (date(2026, 10, 30), date(2026, 11, 2))
+    assert WD.fechas_de("sin fecha", 2026) == (None, None)
+    assert WD.vigencia_larga(date(2026, 10, 16), date(2026, 10, 18)) == "16 AL 18 DE OCTUBRE DE 2026"
+    assert WD.titular_frame("Hasta 25% de descuento con TMC y 15% con OMP en neveras") == "Hasta 25% TMC 15% OMP"
+    assert WD.referencia_corta("25% TMC EN ASEO HOGAR DE LAS MARCAS SELECCIONADAS Y MUCHO MÁS", 24) == "ASEO HOGAR DE LAS MARCAS"
+    assert WD.referencia_corta("25% TMC EN ASEO HOGAR DE LAS MARCAS SELECCIONADAS Y MUCHO MÁS", 20) == "ASEO HOGAR"      # un corte no puede terminar en «DE LAS»
+    assert WD.salida_al_aire("CUÑA DIGITAL", date(2026, 10, 16), date(2026, 10, 18)).endswith("A PARTIR DEL VIERNES HASTA EL DOMINGO")
+
+
+def test_el_word_de_metro_sigue_su_plantilla(admin):
+    import re
+    import zipfile
+    import xml.etree.ElementTree as ET
+    c = _usuario(admin, "plan31", {"metro": ["plan_medios"]})
+    r = c.post("/api/plan?cliente=metro", files={"archivo": ("p.xlsx", _libro(), "application/octet-stream")}, data={"biblia": "electro"}, headers=H)
+    assert r.status_code == 200, r.text
+    pid = r.json()["id"]
+    c.post(f"/api/plan/{pid}/generar", json={}, headers=H)
+    assert _esperar(c, pid)["estado"] == "listo"
+    d = c.get(f"/api/plan/{pid}").json()
+    spot = next(p for p in d["piezas"] if p["tipo"] == "spot")
+    cuna = next(p for p in d["piezas"] if p["tipo"] == "cuna")
+    for pieza, medio in ((spot, "SPOT"), (cuna, "CUÑA")):
+        rw = c.get(f"/api/plan/{pid}/piezas/{pieza['id']}/word")
+        assert rw.status_code == 200 and f"METRO_{medio}".replace("Ñ", "%C3%91") in rw.headers["content-disposition"], rw.headers["content-disposition"]
+        z = zipfile.ZipFile(io.BytesIO(rw.content))
+        for n in z.namelist():
+            ET.fromstring(z.read(n))
+        texto = re.sub(r"<[^>]+>", "|", z.read("word/document.xml").decode())
+        for esperado in ("CLIENTE", "REFERENCIA", "LAYOUT", "LOCUCIÓN", "METRO"):
+            assert esperado in texto, (medio, esperado)
+        assert "JUMBO" not in texto.upper()                                                      # la marca del Word es Metro, no la de Jumbo
+    assert c.get(f"/api/plan/{pid}/piezas/{spot['id']}/word").content != c.get(f"/api/plan/{pid}/piezas/{cuna['id']}/word").content
+
+
+def test_lo_digital_de_metro_son_redes_sociales(tmp_path):
+    ruta = tmp_path / "f.xlsx"
+    ruta.write_bytes(_libro_food())
+    r = X.limpiar_biblia(ruta, "food", "metro")
+    assert [(h["tipo"], h["tipo_detectado"]) for h in r["hojas"]] == [("social", "social")]
+    assert [p["tipo"] for p in X.armar_piezas(r["hojas"])] == ["social"] and "social" in X.CON_COPY and X.TIPOS["social"] == "Redes sociales"
+    rj = X.limpiar_biblia(ruta, "food", "jumbo")                      # en Jumbo lo digital sigue siendo lo digital de siempre
+    assert {h["tipo"] for h in rj["hojas"]} == {h["tipo"] for h in rj["hojas"]} - {"social"}
+
+
+def test_los_textos_de_redes_sociales(tmp_path):
+    ruta = tmp_path / "f.xlsx"
+    ruta.write_bytes(_libro_food())
+    pz = X.armar_piezas(X.limpiar_biblia(ruta, "food", "metro")["hojas"])[0]
+    campos = IA.campos_de("social")
+    assert len(campos) == 22 and {c["grupo"] for c in campos} == {"Video post", "Story / Reel", "In feed"} and len({c["clave"] for c in campos}) == 22
+    m = IA.muestra("social", pz["dinamicas"], {"marca": "metro"})
+    assert set(m) == {c["clave"] for c in campos} and all(m[k] for k in m if k != "if_3_pantalla")
+    assert IA.validar("social", m, pz["dinamicas"], {"marca": "metro"}) == []
+    assert "Metro" in m["vp_titulo"] and "Jumbo" not in " ".join(m.values())
+    # sin locución, sin título y con una cifra que no está en el Excel: avisa
+    m2 = {**m, "vp_locucion": "", "vp_titulo": "", "sr_1_pantalla": "Ahorra 77% hoy"}
+    av = " ".join(IA.validar("social", m2, pz["dinamicas"], {"marca": "metro"}))
+    assert "Video post · Locución" in av and "Video post · Título" in av and "77" in av
+    assert IA.validar("social", {**m, "sr_locucion": "palabra " * 90}, pz["dinamicas"], {"marca": "metro"})[0].startswith("La locución de «Story / Reel»")
+    texto = IA.resumen_texto("social", m)
+    assert texto.index("VIDEO POST") < texto.index("STORY / REEL") < texto.index("IN FEED")
+    p, claves = IA._prompt("social", pz["dinamicas"], {"marca": "metro"}, "")
+    assert claves == [c["clave"] for c in campos] and "Metrito" in p and "Navidad" in p
+
+
+def test_el_boceto_de_redes_sociales(tmp_path):
+    from PIL import Image
+    from backend.core import plan_wire as W
+    ruta = tmp_path / "f.xlsx"
+    ruta.write_bytes(_libro_food())
+    pz = X.armar_piezas(X.limpiar_biblia(ruta, "food", "metro")["hojas"])[0]
+    m = IA.muestra("social", pz["dinamicas"], {"marca": "metro"})
+    tamanos = {}
+    for f in ("todo", "video", "story", "feed"):
+        png = W.social_png(m, pz["dinamicas"][0], "Navidad", f)
+        assert png[:8] == b"\x89PNG\r\n\x1a\n"
+        tamanos[f] = Image.open(io.BytesIO(png)).size
+    assert tamanos["todo"][1] > max(tamanos["video"][1], tamanos["story"][1], tamanos["feed"][1])      # «todo» apila los tres formatos
+    assert len({t[0] for t in tamanos.values()}) == 1                                                  # y los tres comparten ancho
+    assert W.social_png({}, pz["dinamicas"][0], "", "video")[:4] == b"\x89PNG"                       # sin textos tampoco falla
+    assert W.social_png(m, pz["dinamicas"][0], "", "otro")[:4] == b"\x89PNG"                          # formato desconocido: el primero
+
+
+def test_la_ppt_de_metro_sigue_la_estructura_de_dinamicas(admin):
+    c = _usuario(admin, "plan32", {"metro": ["plan_medios"]})
+    r = c.post("/api/plan?cliente=metro", files={"archivo": ("Biblia Food.xlsx", _libro_food(), "application/octet-stream")}, data={"biblia": "food"}, headers=H)
+    assert r.status_code == 200, r.text
+    pid = r.json()["id"]
+    assert [p["tipo"] for p in r.json()["piezas"]] == ["social"]
+    c.post(f"/api/plan/{pid}/generar", json={}, headers=H)
+    assert _esperar(c, pid)["estado"] == "listo"
+    d = c.get(f"/api/plan/{pid}").json()
+    soc = d["piezas"][0]
+    assert soc["wireframe"] and soc["tipo_nombre"] == "Redes sociales" and len(soc["campos"]) == 22 and "diag" not in soc
+    assert c.get(f"/api/plan/{pid}/piezas/{soc['id']}/wireframe.png").content[:4] == b"\x89PNG"
+    assert c.get(f"/api/plan/{pid}/piezas/{soc['id']}/wireframe.png?formato=story").content[:4] == b"\x89PNG"
+    assert c.get(f"/api/plan/{pid}/ppt").status_code == 409                                      # antes del check no hay PPT
+    c.put(f"/api/plan/{pid}/piezas/{soc['id']}", json={"campos": {"vp_titulo": "¡Vive una Navidad Bien Pensada en Metro!", "sr_4_visual": ""}}, headers=H)
+    assert c.post(f"/api/plan/{pid}/aprobar", headers=H).status_code == 200
+    rp = c.get(f"/api/plan/{pid}/ppt")
+    assert rp.status_code == 200 and "Metro" in rp.headers["content-disposition"]
+    from pptx import Presentation
+    prs = Presentation(io.BytesIO(rp.content))
+    textos = [" ".join(sh.text_frame.text for sh in sl.shapes if sh.has_text_frame) for sl in prs.slides]
+    tablas = [[[cel.text for cel in fila.cells] for fila in sh.table.rows] for sl in prs.slides for sh in sl.shapes if sh.has_table]
+    assert len(prs.slides) == 1 + 6 + 1                                                           # portada + 6 láminas por dinámica + gracias
+    assert "META" in textos[2] and "VIDEO POST" in textos[3] and "STORY/REEL" in textos[4] and "TIK TOK" in textos[5] and "IN FEED" in textos[6]
+    assert "Gracias" in textos[-1] and "Dinámicas" in textos[0]
+    assert ["Título", "¡Vive una Navidad Bien Pensada en Metro!"] in tablas[0]                         # el texto editado llega a la tabla
+    assert [len(t) for t in tablas[:3]] == [4, 1, 1] and tablas[1][0][0] == "Locución"             # video: 4 filas; story e in feed: solo la locución
+    # lo que no tiene dato no se pone: sin descripción, esa fila no existe
+    c.put(f"/api/plan/{pid}/piezas/{soc['id']}", json={"campos": {"vp_descripcion": ""}}, headers=H)
+    assert c.post(f"/api/plan/{pid}/aprobar", headers=H).status_code == 200
+    prs2 = Presentation(io.BytesIO(c.get(f"/api/plan/{pid}/ppt").content))
+    video = next(sh.table for sh in prs2.slides[3].shapes if sh.has_table)
+    assert [f.cells[0].text for f in video.rows] == ["Título", "Texto principal", "Locución"]
+    # el Excel de apoyo también entiende las redes
+    assert c.post(f"/api/plan/{pid}/exportar", headers=H).status_code == 200
+    assert c.get(f"/api/plan/{pid}/excel").status_code == 200
+
+
+# ---------------------------------------------------------------------------- calendario del mes de Metro
+def _calendario(extra_hoja: bool = True) -> bytes:
+    """El calendario que manda Metro: una hoja por mes, una fila por pieza y la columna MEDIO que dice qué es y de qué marca (armado aquí, sin datos reales)."""
+    wb = openpyxl.Workbook()
+    enc = ["DIA", "FECHA", "MEDIO", "Descripción", "DURACIÓN", "Fecha vigencia", "Precio Regular", "Directo", "TMC", "PRECIO PUNTOS",
+           "Unidades disponibles / Kgs", "Legales", "Ubicación de foto", "REFERENCIA COMERCIAL"]
+    sale = " SALE A PARTIR DEL JUEVES EN LA NOCHE (HASTA EL PROXIMO MIERCOLES EN METRO) PAGA POR METRO"
+
+    def hoja(titulo, filas):
+        ws = wb.create_sheet(titulo)
+        for j, t in enumerate(enc, 1):
+            ws.cell(row=1, column=j, value=t)
+        for i, f in enumerate(filas, 3):
+            for j, v in enumerate(f, 1):
+                ws.cell(row=i, column=j, value=v)
+    wb.remove(wb.active)
+    hoja("AGOSTO 2026", [["JUEVES", "6", "TV NACIONAL METRO" + sale, "25% TMC O 20% OMP EN CERDO", "10 segundos", "6 al 12 de agosto de 2026", None, None, None, None, 2000, "L", "x", "LOOK GENERICO"]])
+    hoja("OCTUBRE 2026", [
+        ["JUEVES", "8", "TV NACIONAL METRO" + sale, "25% TMC O 20% OMP EN POLLO", "10 segundos", "08 al 14 de octubre de 2026", None, None, None, None, 2000, "L1", "x", "LOOK GENERICO"],
+        ["JUEVES", "15", "TV NACIONALMETRO" + sale, "40% TMC O 30% OMP EN ACEITES", "10 segundos", "15 al 21 de octubre de 2026", None, None, None, None, 2000, "L2", "x", "LOOK TODO A"],
+        ["VIERNES", 16, "TV DIGITAL METRO SALE A PARTIR DEL VIERNES DURANTE EL DIA PAGA POR METRO", "Smart Tv Led FHD 43 CHALLENGER", "10 segundos", "16 al 22 de octubre de 2026", "$ 2.099.900", "N/A", 799.9, None, 300, "L3", "x", "LOOK GENERICO"],
+        ["JUEVES", "22", "CUÑA DIGITAL METRO" + sale, "Freidora de aire 4.2 lt", "10 segundos", "22 al 28 de octubre de 2026", 309900, 199900, 179900, None, 250, "L4", "x", "LOOK GENERICO"],
+        ["JUEVES", "22", "TV NACIONAL JUMBO" + sale.replace("METRO", "JUMBO"), "30% TMC EN ASEO", "10 segundos", "22 al 28 de octubre de 2026", None, None, None, None, 2000, "L5", "x", "LOOK GENERICO"],
+    ])
+    hoja("NOVIEMBRE 2026", [["JUEVES", "5", "TV DIGITAL METRO SALE A PARTIR DEL JUEVES EN LA MAÑANA PAGA POR METRO", "50% DTO EN JUGUETES", "10 segundos", "5 al 8 de noviembre de 2026", None, None, None, None, 2000, "L6", "x", "LOOK GENERICO"]])
+    if extra_hoja:
+        ws = wb.create_sheet("Control dinamicas")
+        ws["B2"], ws["C2"], ws["D2"] = "DIA", "FECHA", "DESCRIPCION"
+    b = io.BytesIO()
+    wb.save(b)
+    return b.getvalue()
+
+
+def test_el_calendario_del_mes_toma_desde_el_dia(tmp_path):
+    from datetime import date
+    ruta = tmp_path / "c.xlsx"
+    ruta.write_bytes(_calendario())
+    r = X.limpiar_biblia(ruta, "mes", "metro", date(2026, 10, 15))
+    assert r["biblia"] == "mes" and r["desde"] == "2026-10-15" and r["ignoradas"] == ["Control dinamicas"]
+    # solo lo del 15 en adelante: agosto ya pasó, el 8 de octubre es anterior y la fila de Jumbo no es de Metro
+    assert [(h["nombre"], h["tipo"], h["jumbo"]) for h in r["hojas"]] == [
+        ("Octubre 2026 · TV nacional", "spot", 1), ("Octubre 2026 · TV digital", "social", 1), ("Octubre 2026 · Cuña digital", "cuna", 1),
+        ("Noviembre 2026 · TV digital", "social", 1)]
+    assert r["duraciones"] == {"spot": 10, "cuna": 10}
+    av = " ".join(r["avisos"])
+    assert "AGOSTO 2026" in av and "antes del 15 de octubre" in av and "879" not in av
+    assert {d["agrupado"] for d in r["descartadas"]} == {"Antes del 15 de octubre", "Medios de Jumbo"}
+    spot = r["hojas"][0]["dinamicas"][0][0]                      # «TV NACIONALMETRO» sin espacio también es de Metro
+    assert spot["llamado"] and spot["texto_llamado"].startswith("40% TMC") and spot["extras"]["Franja"] == "NOCHE" and spot["extras"]["Paga por"] == "Metro"
+    assert spot["extras"]["Referencia comercial"] == "LOOK TODO A" and spot["biblia"] == "mes" and spot["unidades"] == 2000
+    tv = r["hojas"][1]["dinamicas"][0][0]                        # con precios es un producto; «N/A» no es un precio y 799.9 viene en miles
+    assert not tv["llamado"] and (tv["pvp_regular"], tv["pvp_oferta"], tv["pvp_tmc"]) == (2099900, None, 799900) and tv["extras"]["Franja"] == "DÍA"
+    assert r["hojas"][3]["dinamicas"][0][0]["extras"]["Franja"] == "MAÑANA"
+    # en Jumbo lo digital sigue siendo lo digital y solo entra lo de Jumbo
+    rj = X.limpiar_biblia(ruta, "mes", "jumbo", date(2026, 10, 15))
+    assert [(h["nombre"], h["tipo"]) for h in rj["hojas"]] == [("Octubre 2026 · TV nacional", "spot")]
+    # un día más adelante deja fuera el 15 y el 16
+    r2 = X.limpiar_biblia(ruta, "mes", "metro", date(2026, 10, 17))
+    assert [(h["tipo"], h["jumbo"]) for h in r2["hojas"]] == [("cuna", 1), ("social", 1)]
+    # y si ya no queda nada, lo dice con las palabras de quien lo sube
+    with pytest.raises(ValueError, match="no hay nada de Metro desde el 20 de noviembre"):
+        X.limpiar_biblia(ruta, "mes", "metro", date(2026, 11, 20))
+
+
+def test_el_calendario_se_lee_aunque_elijan_otra_biblia(tmp_path):
+    from datetime import date
+    ruta = tmp_path / "c.xlsx"
+    ruta.write_bytes(_calendario())
+    for elegida in ("electro", "food"):
+        r = X.limpiar_biblia(ruta, elegida, "metro", date(2026, 10, 15))
+        assert r["biblia"] == "mes" and "es el calendario del mes" in r["avisos"][0]
+    # al revés, un Excel de Food no se lee como calendario
+    f = tmp_path / "f.xlsx"
+    f.write_bytes(_libro_food())
+    with pytest.raises(ValueError, match="parece la biblia de Food, y elegiste Calendario del mes"):
+        X.limpiar_biblia(f, "mes", "jumbo")
+    assert X.limpiar_biblia(f, "food", "jumbo")["biblia"] == "food"
+
+
+def test_subir_el_calendario_guarda_el_dia_y_las_duraciones(admin):
+    c = _usuario(admin, "plan41", {"metro": ["plan_medios"]})
+    mal = c.post("/api/plan?cliente=metro", files={"archivo": ("c.xlsx", _calendario(), "application/octet-stream")}, data={"biblia": "mes", "desde": "mañana"}, headers=H)
+    assert mal.status_code == 422 and "no es una fecha válida" in mal.json()["detail"]
+    vacio = c.post("/api/plan?cliente=metro", files={"archivo": ("c.xlsx", _calendario(), "application/octet-stream")}, data={"biblia": "mes", "desde": "2026-12-01"}, headers=H)
+    assert vacio.status_code == 422 and "no hay nada de Metro desde el 1 de diciembre" in vacio.json()["detail"]
+    r = c.post("/api/plan?cliente=metro", files={"archivo": ("c.xlsx", _calendario(), "application/octet-stream")}, data={"biblia": "electro", "desde": "2026-10-15"}, headers=H)
+    assert r.status_code == 200, r.text
+    d = r.json()
+    assert d["biblia"] == "mes" and d["desde"] == "2026-10-15" and d["opciones"]["duracion_spot"] == 10 and d["opciones"]["duracion_cuna"] == 10
+    assert [(p["tipo"], p["hoja"]) for p in d["piezas"]] == [("spot", "Octubre 2026 · TV nacional"), ("social", "Octubre 2026 · TV digital"),
+                                                            ("cuna", "Octubre 2026 · Cuña digital"), ("social", "Noviembre 2026 · TV digital")]
+    # corregir el tipo de una hoja vuelve a leer el archivo con el mismo día, no con el de hoy
+    assert c.put(f"/api/plan/{d['id']}/hojas", json={"hoja": "Octubre 2026 · TV nacional", "tipo": "cuna"}, headers=H).status_code == 200
+    assert c.put(f"/api/plan/{d['id']}/hojas", json={"hoja": "Octubre 2026 · TV nacional", "tipo": "spot"}, headers=H).status_code == 200
+    d2 = c.get(f"/api/plan/{d['id']}").json()
+    assert d2["desde"] == "2026-10-15" and len(d2["piezas"]) == 4
+    # se redacta y el Word de la TV nacional lleva la salida al aire del calendario y su layout
+    assert c.post(f"/api/plan/{d['id']}/generar", json={}, headers=H).status_code == 200
+    assert _esperar(c, d["id"])["estado"] == "listo"
+    import re
+    import zipfile
+    spot = next(p for p in c.get(f"/api/plan/{d['id']}").json()["piezas"] if p["tipo"] == "spot")
+    rw = c.get(f"/api/plan/{d['id']}/piezas/{spot['id']}/word")
+    assert rw.status_code == 200
+    texto = re.sub(r"\|+", "|", re.sub(r"<[^>]+>", "|", zipfile.ZipFile(io.BytesIO(rw.content)).read("word/document.xml").decode()))
+    assert "EN LA NOCHE" in texto and "TODO A" in texto and "10 SEGUNDOS" in texto
+    # la salida al aire es la que dice el calendario (sin «PAGA POR…»), no una calculada; y el día es el de la columna FECHA
+    assert "TV NACIONAL METRO SALE A PARTIR DEL JUEVES EN LA NOCHE (HASTA EL PRÓXIMO MIÉRCOLES)" in texto and "PAGA POR" not in texto
+    assert "FECHA: |15 DE OCTUBRE" in texto
+
+
+def test_la_salida_al_aire_dice_si_es_durante_el_dia():
+    from datetime import date
+    from backend.core import plan_word as WD
+    assert "DURANTE EL DÍA" in WD.salida_al_aire("TV DIGITAL", date(2026, 10, 30), date(2026, 11, 2), "DÍA")
+    assert "EN LA NOCHE" in WD.salida_al_aire("TV NACIONAL", date(2026, 10, 29), date(2026, 11, 2), "NOCHE")
+
+
+def test_directos_es_la_columna_de_medios_dirigidos(tmp_path):
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Propuesta"
+    for j, t in enumerate(["SECTOR", "SECCION", "BANDERA", "TIPO", "Descripción", "Fecha vigencia", "MASIVOS", "DIGITAL", "DIRECTOS", "Propuesta Planificación"], 1):
+        ws.cell(row=3, column=j, value=t)
+    ws.append(["PGC", "RANCHO", "METRO", "CUARTILLA", "30% TMC en aceites", "30 DE OCT AL 02 DE NOV", None, None, "WHATSAPP METRO", "WHATSAPP"])
+    ruta = tmp_path / "d.xlsx"
+    b = io.BytesIO()
+    wb.save(b)
+    ruta.write_bytes(b.getvalue())
+    assert [(h["tipo"], h["jumbo"]) for h in X.limpiar_biblia(ruta, "food", "metro")["hojas"]] == [("whatsapp", 1)]
+
+
+def test_en_metro_los_medios_los_dicen_las_tres_columnas_del_cliente(tmp_path):
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Propuesta"
+    for j, t in enumerate(["SECTOR", "SECCION", "BANDERA", "TIPO", "Descripción", "Fecha vigencia", "MASIVOS", "DIGITAL", "DIRECTOS", "Propuesta Planificación"], 1):
+        ws.cell(row=3, column=j, value=t)
+    ws.append(["PFT", "PLS", "JUMBO // METRO", "CUARTILLA", "50% dto afiliados a caja", "30 AL 31 DE OCT", None, None, None, "TV"])       # solo la propuesta dice TV
+    ws.append(["PFT", "PLS", "METRO", "CUARTILLA", "25% TMC o 20% OMP en pollo", "30 DE OCT AL 02 DE NOV", "TV SOLO METRO", None, None, None])
+    ws.append(["PGC", "DPH", "METRO", "CUARTILLA", "25% TMC o 20% OMP en lácteos", "30 DE OCT AL 02 DE NOV", None, "TV DIGITAL METRO", None, "DIGITAL"])
+    ruta = tmp_path / "m.xlsx"
+    b = io.BytesIO()
+    wb.save(b)
+    ruta.write_bytes(b.getvalue())
+    r = X.limpiar_biblia(ruta, "food", "metro")
+    assert [(h["tipo"], h["jumbo"]) for h in r["hojas"]] == [("spot", 1), ("social", 1)]
+    assert any("fila 4 (solo en Propuesta Planificación)" in a for a in r["avisos"])
+    rj = X.limpiar_biblia(ruta, "food", "jumbo")                       # en Jumbo la propuesta sigue contando
+    assert {h["tipo"]: h["jumbo"] for h in rj["hojas"]}["spot"] == 1

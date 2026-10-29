@@ -8,7 +8,11 @@ MARCAS = {
               "color": "00A651", "color_osc": "007A3C", "color_suave": "E6F6EC"},
     # Colores de la guía de identidad de Metro (2020, p. 3): rojo EE3124 y amarillo FFF200. El oscuro es el del «SÍ» de la firma.
     "metro": {"nombre": "Metro", "otra": "jumbo", "url": "www.tiendasmetro.co", "ajuste_guia": "plan_guia_metro",
-              "color": "EE3124", "color_osc": "CA202B", "color_suave": "FFF200"},
+              "color": "EE3124", "color_osc": "CA202B", "color_suave": "FFF200",
+              # lo que cambia respecto a Jumbo en las opciones de un plan nuevo: sus cuñas de radio digital son de 10 segundos (plantilla del equipo)
+              "opciones": {"duracion_cuna": 10},
+              # el personaje de sus redes: protagoniza los storyboards de Story/Reel e In feed
+              "mascota": "Metrito"},
 }
 DEFECTO = "jumbo"   # los planes creados antes de que hubiera más de una marca son de Jumbo
 

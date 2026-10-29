@@ -502,6 +502,9 @@ def _referencias(prs, refs: list[dict], n: int, etiqueta: str):
 def construir(plan: dict, piezas: list[dict]) -> bytes:
     """plan: {nombre, biblia, campana, duracion_spot, duracion_cuna, aprobado: {por, en}}.
     piezas: [{id, hoja, tipo, dinamicas, copy, alternativas, slot, diag, avisos}] en el orden del plan."""
+    if plan.get("marca") == "metro" and any(p["tipo"] == "social" for p in piezas):
+        from . import plan_ppt_metro            # las dinámicas digitales de Metro van en la estructura de «Dinámicas FDS», no en la de Jumbo
+        return plan_ppt_metro.construir(plan, piezas)
     prs = Presentation()
     prs.slide_width, prs.slide_height = Inches(ANCHO), Inches(ALTO)
     _TEMA.set(PM.de(plan.get("marca"))["slug"])
