@@ -103,39 +103,6 @@ function enlazarOjos(raiz = document) {
   raiz.querySelectorAll('[data-ojo]').forEach(b => b.onclick = () => { const i = $(b.dataset.ojo), ver = i.type === 'password'; i.type = ver ? 'text' : 'password'; b.classList.toggle('on', ver); i.focus(); });
 }
 
-// Luces del panel del ingreso: siguen al mouse (o al dedo) y cambian de color según por dónde pasa.
-// Sin mouse quedan quietas. La paleta se recorre en círculo; cada luz va un tercio adelantada.
-const PALETA_AZUL = [[10, 132, 255], [94, 92, 230], [191, 90, 242], [90, 200, 250]];
-function lucesInteractivas(panel, paleta = PALETA_AZUL) {
-  if (!panel) return;
-  const st = { x: .5, y: .5, tx: .5, ty: .5, k: 0, tk: 0 };
-  const color = (k, desfase) => {
-    const n = paleta.length, t = ((((k + desfase) % 1) + 1) % 1) * n, i = Math.floor(t) % n, j = (i + 1) % n, f = t - Math.floor(t);
-    return paleta[i].map((v, m) => Math.round(v + (paleta[j][m] - v) * f)).join(',');
-  };
-  const mover = e => {
-    const r = panel.getBoundingClientRect();
-    st.tx = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)); st.ty = Math.min(1, Math.max(0, (e.clientY - r.top) / r.height));
-    st.tk = st.tx * .75 + st.ty * .25;      // el color depende sobre todo de por dónde cruza en horizontal
-  };
-  panel.addEventListener('pointermove', mover); panel.addEventListener('pointerdown', mover);
-  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-  const poner = () => {
-    const s = panel.style;
-    s.setProperty('--c1', color(st.k, 0)); s.setProperty('--c2', color(st.k, .34)); s.setProperty('--c3', color(st.k, .67));
-    const dx = st.x - .5, dy = st.y - .5;
-    s.setProperty('--ax', (dx * -150) + 'px'); s.setProperty('--ay', (dy * 130) + 'px');      // la luz de arriba se aparta
-    s.setProperty('--bx', (dx * 170) + 'px'); s.setProperty('--by', (dy * -140) + 'px');      // la de abajo se acerca al otro lado
-    s.setProperty('--cx', (dx * 260) + 'px'); s.setProperty('--cy', (dy * 230) + 'px');       // la del centro sigue al cursor
-  };
-  const lazo = () => {
-    if (!panel.isConnected) return;
-    st.x += (st.tx - st.x) * .07; st.y += (st.ty - st.y) * .07; st.k += (st.tk - st.k) * .035;
-    poner(); requestAnimationFrame(lazo);
-  };
-  poner(); requestAnimationFrame(lazo);
-}
-
 // Lo que app.js le presta a los módulos que se cargan aparte (plan.js): así no dependen del orden de carga ni repiten código.
 const ctxModulo = () => ({ api, toast, esc, shell, tit, $, go, fecha, I, MESES, acc: ACC, yo: () => yo, cliente: () => clienteActual(), elegirCliente, pedirBlob, campoClave, enlazarOjos, enlaceJsonHtml, pintarEnlaces, poll: (fn, ms) => { clearInterval(timer); timer = setInterval(fn, ms); }, parar: () => clearInterval(timer) });
 
@@ -252,39 +219,44 @@ function abrirCuenta() {
 }
 
 // ----------------------------------------------------------------- ingreso
-// Un solo ingreso para todos los clientes: panel deslizante entre "ingresar" y "solicitar acceso".
+// Sencillo y cuadrado: a un lado el panel rojo de Ogilvy con su ilustración y al otro el formulario.
+// Al pulsar «Solicitar acceso» los dos se cruzan y cambia la ilustración.
+const escenaIngreso = (dos = false) => `<div class="ing-escena"><img class="og" src="${OGILVY_B}" alt="Ogilvy">
+  <img class="esc-ilus uno" src="/assets/ogilvy/login-ilustracion.webp" alt="Dos personas trabajando con sus portátiles" width="626" height="445">
+  ${dos ? '<img class="esc-ilus dos" src="/assets/ogilvy/login-ilustracion-2.webp" alt="Una persona trabajando en su portátil" width="820" height="876">' : ''}</div>`;
 function vistaLogin() {
   aplicarTema(null);
   $app.innerHTML = `
   <div class="ingreso"><div class="ing-caja" id="caja">
-    <form class="ing-form entrar" id="f" autocomplete="on">
-      <h1>Ingresa</h1>
-      <p class="sub">Usa tu usuario y contraseña. Cada ingreso queda registrado.</p>
-      <div class="field"><label for="u">Usuario</label><input type="text" id="u" name="username" autocomplete="username" autofocus></div>
-      ${campoClave('c', 'Contraseña', 'current-password', 'password')}
-      <div class="err" id="e"></div>
-      <button class="btn p" type="submit" id="b">Iniciar sesión</button>
-      <p class="ayuda">¿Olvidaste la contraseña? Pídele a una persona administradora un enlace nuevo para crearla.</p>
-    </form>
-    <form class="ing-form pedir" id="fs" autocomplete="off">
-      <h1>Solicita acceso</h1>
-      <p class="sub">Cuéntanos quién eres y a qué cliente necesitas entrar. Una persona administradora te responde.</p>
-      <div id="sForm">
-        <div class="field"><label for="sn">Nombre</label><input type="text" id="sn" autocomplete="name"></div>
-        <div class="field"><label for="sc">Correo</label><input type="email" id="sc" autocomplete="email"></div>
-        <div class="field"><label for="sk">Cliente o módulo que necesitas</label><input type="text" id="sk" placeholder="Por ejemplo, Tarjeta Cencosud"></div>
-        <div class="err" id="se"></div>
-        <button class="btn p" type="submit" id="sb">Enviar solicitud</button>
-      </div>
-      <div class="ing-hecho hide" id="sOk"><div class="ok"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></div><h1>Solicitud enviada</h1><p class="sub">Te avisarán por correo cuando tu acceso esté listo.</p></div>
-    </form>
-    <div class="ing-panel"><span class="luz3"></span>
-      <img class="og" src="${OGILVY_B}" alt="Ogilvy">
-      <div class="par-a"><h2>Hola de nuevo</h2><p>Todas tus plataformas de trabajo, en un solo lugar.</p><button class="btn" type="button" id="irPedir">Solicitar acceso</button></div>
-      <div class="par-b"><h2>¿Ya tienes cuenta?</h2><p>Entra con tu usuario y contraseña.</p><button class="btn" type="button" id="irEntrar">Ingresar</button></div>
+    ${escenaIngreso(true)}
+    <div class="ing-tarjeta">
+      <form class="ing-form entrar" id="f" autocomplete="on">
+        <div class="ing-cuerpo">
+          <h1>Ingresa</h1>
+          <div class="field"><label for="u">Usuario</label><input type="text" id="u" name="username" autocomplete="username" autofocus></div>
+          ${campoClave('c', 'Contraseña', 'current-password', 'password')}
+          <div class="err" id="e"></div>
+          <button class="btn p" type="submit" id="b">Iniciar sesión</button>
+        </div>
+        <div class="ing-pie"><div class="cambio">¿No tienes cuenta?<button class="lnk" type="button" id="irPedir">Solicitar acceso</button></div>
+          <div class="pie">¿Olvidaste la contraseña? Pide un enlace nuevo a la administración.</div></div>
+      </form>
+      <form class="ing-form pedir" id="fs" autocomplete="off">
+        <div class="ing-cuerpo" id="sForm">
+          <h1>Solicita acceso</h1>
+          <p class="lead">Cuéntanos quién eres y qué necesitas. Una persona administradora te responde.</p>
+          <div class="field"><label for="sn">Nombre</label><input type="text" id="sn" autocomplete="name"></div>
+          <div class="field"><label for="sc">Correo</label><input type="email" id="sc" autocomplete="email"></div>
+          <div class="field"><label for="sk">Cliente o módulo</label><input type="text" id="sk" placeholder="Por ejemplo, Tarjeta Cencosud"></div>
+          <div class="err" id="se"></div>
+          <button class="btn p" type="submit" id="sb">Enviar solicitud</button>
+        </div>
+        <div class="ing-cuerpo ing-hecho hide" id="sOk"><div class="ok"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></div><h1>Solicitud enviada</h1><p class="lead">Te avisarán por correo cuando tu acceso esté listo.</p></div>
+        <div class="ing-pie"><div class="cambio">¿Ya tienes cuenta?<button class="lnk" type="button" id="irEntrar">Ingresar</button></div></div>
+      </form>
     </div>
   </div></div>`;
-  const caja = $('caja'); enlazarOjos(); lucesInteractivas(document.querySelector('.ing-panel'));
+  const caja = $('caja'); enlazarOjos();
   $('irPedir').onclick = () => { caja.classList.add('pide'); setTimeout(() => $('sn').focus(), 500); };
   $('irEntrar').onclick = () => { caja.classList.remove('pide'); setTimeout(() => $('u').focus(), 500); };
   $('f').onsubmit = async ev => {
@@ -304,25 +276,25 @@ async function vistaInvitacion(token) {
   let info;
   try { info = await api('/invitacion/ver', { method: 'POST', body: { token } }); }
   catch (x) {
-    $app.innerHTML = `<div class="ingreso"><div class="ing-caja" id="caja"><div class="ing-form entrar">
-      <h1>Este enlace no sirve</h1><p class="sub">${esc(x.message)}</p><button class="btn p" type="button" id="aIngreso">Ir al ingreso</button></div>
-      <div class="ing-panel"><span class="luz3"></span><img class="og" src="${OGILVY_B}" alt="Ogilvy"><div class="par-a"><h2>Plataforma Ogilvy</h2><p>Cada persona crea su propia contraseña con un enlace de un solo uso.</p></div></div></div></div>`;
-    lucesInteractivas(document.querySelector('.ing-panel'));
+    $app.innerHTML = `<div class="ingreso"><div class="ing-caja" id="caja">${escenaIngreso()}<div class="ing-tarjeta"><div class="ing-form entrar">
+      <div class="ing-cuerpo"><h1>Este enlace no sirve</h1><p class="lead">${esc(x.message)}</p><button class="btn p" type="button" id="aIngreso">Ir al ingreso</button></div></div></div></div></div>`;
     $('aIngreso').onclick = () => { location.hash = '#/'; route(); };
     return;
   }
   $app.innerHTML = `
   <div class="ingreso"><div class="ing-caja" id="caja">
-    <form class="ing-form entrar" id="f">
-      <h1>Crea tu contraseña</h1>
-      <p class="sub">Hola ${esc(info.nombre)}. Tu usuario es <b>${esc(info.usuario)}</b>. Elige la contraseña que quieras para tu cuenta: de ${info.clave_min} caracteres o más, con mayúsculas, minúsculas y un número.</p>
-      ${campoClave('n', 'Tu contraseña', 'new-password')}
-      ${campoClave('r', 'Repítela', 'new-password')}
-      <div class="err" id="e"></div><button class="btn p" type="submit" id="b">Guardar y entrar</button>
-    </form>
-    <div class="ing-panel"><span class="luz3"></span><img class="og" src="${OGILVY_B}" alt="Ogilvy"><div class="par-a"><h2>Una contraseña solo tuya</h2><p>Nadie más la conoce. Este enlace deja de servir cuando la guardes.</p></div></div>
+    ${escenaIngreso()}
+    <div class="ing-tarjeta"><form class="ing-form entrar" id="f">
+      <div class="ing-cuerpo">
+        <h1>Crea tu contraseña</h1>
+        <p class="lead">Hola ${esc(info.nombre)}. Tu usuario es <b>${esc(info.usuario)}</b>. De ${info.clave_min} caracteres o más, con mayúsculas, minúsculas y un número.</p>
+        ${campoClave('n', 'Tu contraseña', 'new-password')}
+        ${campoClave('r', 'Repítela', 'new-password')}
+        <div class="err" id="e"></div><button class="btn p" type="submit" id="b">Guardar y entrar</button>
+      </div>
+    </form></div>
   </div></div>`;
-  enlazarOjos(); lucesInteractivas(document.querySelector('.ing-panel'));
+  enlazarOjos();
   $('n').focus();
   $('f').onsubmit = async ev => {
     ev.preventDefault(); $('e').textContent = '';
@@ -336,17 +308,19 @@ function vistaCambiar() {
   aplicarTema(null);
   $app.innerHTML = `
   <div class="ingreso"><div class="ing-caja" id="caja">
-    <form class="ing-form entrar" id="f">
-      <h1>Cambia tu contraseña</h1>
-      <p class="sub">Es tu primer ingreso o una persona administradora la restableció. Con mayúsculas, minúsculas y un número.</p>
-      ${campoClave('a', 'Contraseña actual', 'current-password')}
-      ${campoClave('n', 'Nueva contraseña', 'new-password')}
-      ${campoClave('r', 'Repítela', 'new-password')}
-      <div class="err" id="e"></div><button class="btn p" type="submit">Guardar y continuar</button>
-    </form>
-    <div class="ing-panel"><span class="luz3"></span><img class="og" src="${OGILVY_B}" alt="Ogilvy"><div class="par-a"><h2>Una contraseña solo tuya</h2><p>Nadie más la conoce. Cada ingreso queda registrado.</p></div></div>
+    ${escenaIngreso()}
+    <div class="ing-tarjeta"><form class="ing-form entrar" id="f">
+      <div class="ing-cuerpo">
+        <h1>Cambia tu contraseña</h1>
+        <p class="lead">Es tu primer ingreso o una persona administradora la restableció. Con mayúsculas, minúsculas y un número.</p>
+        ${campoClave('a', 'Contraseña actual', 'current-password')}
+        ${campoClave('n', 'Nueva contraseña', 'new-password')}
+        ${campoClave('r', 'Repítela', 'new-password')}
+        <div class="err" id="e"></div><button class="btn p" type="submit">Guardar y continuar</button>
+      </div>
+    </form></div>
   </div></div>`;
-  enlazarOjos(); lucesInteractivas(document.querySelector('.ing-panel'));
+  enlazarOjos();
   $('f').onsubmit = async ev => {
     ev.preventDefault(); $('e').textContent = '';
     if ($('n').value !== $('r').value) { $('e').textContent = 'Las contraseñas nuevas no coinciden.'; return; }

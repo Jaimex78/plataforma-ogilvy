@@ -360,48 +360,68 @@ input[type=checkbox]{width:18px;height:18px;accent-color:var(--primario);margin:
 .pill-n{display:inline-block;min-width:20px;text-align:center;background:var(--rojo);color:#fff;font-size:11px;font-weight:700;border-radius:99px;padding:1px 7px;margin-left:6px}
 
 /* =====================================================================
-   Ingreso: un solo diseño para todos, con panel deslizante (ingresar / solicitar acceso)
+   Ingreso: sencillo y cuadrado. A un lado el panel rojo de Ogilvy con su logo y una ilustración; al otro, el formulario.
+   Al pulsar «Solicitar acceso» los dos se cruzan (el formulario pasa a la izquierda) y la ilustración cambia.
+   Las ilustraciones (assets/ogilvy/login-ilustracion*.webp) están pasadas a la paleta de Ogilvy. El rojo es el de Ogilvy, no el del cliente.
    ===================================================================== */
-.ingreso{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:28px;
-  background:radial-gradient(1200px 700px at 12% -10%,rgba(0,122,255,.16),transparent 60%),radial-gradient(900px 600px at 100% 110%,rgba(88,86,214,.16),transparent 60%),var(--fondo)}
-.ing-caja{position:relative;width:min(1000px,100%);height:min(620px,calc(100vh - 56px));min-height:560px;background:#fff;border-radius:34px;overflow:hidden;box-shadow:0 30px 80px rgba(0,0,0,.14),0 2px 6px rgba(0,0,0,.05)}
-.ing-form{position:absolute;top:0;height:100%;width:50%;display:flex;flex-direction:column;justify-content:center;padding:0 clamp(28px,5vw,64px);transition:transform .7s var(--ease),opacity .5s var(--ease)}
-.ing-form.entrar{left:0;z-index:2}
-.ing-form.pedir{left:0;opacity:0;z-index:1;pointer-events:none}
-.ing-caja.pide .ing-form.entrar{transform:translateX(100%);opacity:0;pointer-events:none}
-.ing-caja.pide .ing-form.pedir{transform:translateX(100%);opacity:1;z-index:5;pointer-events:auto}
-.ing-form h1{font-size:30px;line-height:1.1;letter-spacing:-.03em;margin-bottom:6px}
-.ing-form .sub{color:var(--g700);font-size:14px;margin-bottom:22px}
-.ing-form .field{margin-bottom:14px}
-.ing-form .btn{width:100%;padding:14px;margin-top:6px}
-.ing-form .ayuda{font-size:12px;color:var(--g500);text-align:center;margin-top:14px}
-.ing-form select{appearance:none}
-.ing-panel{position:absolute;top:0;left:50%;width:50%;height:100%;z-index:10;overflow:hidden;transition:transform .7s var(--ease);
-  background:linear-gradient(150deg,#1C1C1E 0%,#2B2B30 55%,#16345F 130%);color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:40px}
-.ing-caja.pide .ing-panel{transform:translateX(-100%)}
-.ing-panel{--c1:10,132,255;--c2:94,92,230;--c3:90,200,250;--ax:0px;--ay:0px;--bx:0px;--by:0px;--cx:0px;--cy:0px}
-.ing-panel:before{content:"";position:absolute;width:520px;height:520px;right:-180px;top:-160px;border-radius:50%;background:radial-gradient(circle,rgba(var(--c1),.55),transparent 65%);transform:translate(var(--ax),var(--ay));will-change:transform}
-.ing-panel:after{content:"";position:absolute;width:480px;height:480px;left:-200px;bottom:-200px;border-radius:50%;background:radial-gradient(circle,rgba(var(--c2),.45),transparent 65%);transform:translate(var(--bx),var(--by));will-change:transform}
-.ing-panel .luz3{position:absolute;width:360px;height:360px;left:30%;top:38%;border-radius:50%;background:radial-gradient(circle,rgba(var(--c3),.26),transparent 68%);transform:translate(var(--cx),var(--cy));will-change:transform;z-index:0}
-.ing-panel>*{position:relative;z-index:1}
-.ing-panel .og{height:44px;width:auto;margin-bottom:30px}
-.ing-panel h2{font-size:32px;letter-spacing:-.03em;line-height:1.1;margin-bottom:10px}
-.ing-panel p{color:rgba(255,255,255,.72);max-width:280px;margin:0 auto 26px;font-size:15px}
-.ing-panel .btn{background:rgba(255,255,255,.14);color:#fff;border:1px solid rgba(255,255,255,.35);backdrop-filter:blur(10px);padding:12px 34px}
-.ing-panel .btn:hover{background:#fff;color:#1C1C1E}
-.ing-panel .par{display:none}.ing-caja.pide .ing-panel .par-a{display:none}
-.ing-panel .par-b{display:none}.ing-caja.pide .ing-panel .par-b{display:block}.ing-caja:not(.pide) .ing-panel .par-a{display:block}
+.ingreso{--ing-rojo:#EF3B3A;--ing-rojo-press:#C9302F;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:28px;background:var(--fondo)}
+.ing-caja{position:relative;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);width:min(940px,100%);height:min(580px,calc(100vh - 56px));min-height:540px;
+  background:#fff;border-radius:10px;overflow:hidden;box-shadow:0 26px 60px -24px rgba(10,10,10,.35),0 2px 6px rgba(10,10,10,.08)}
+.ing-escena,.ing-tarjeta{transition:transform .65s var(--ease)}
+.ing-escena{position:relative;z-index:2;overflow:hidden;background:var(--ing-rojo)}
+.ing-caja.pide .ing-escena{transform:translateX(100%)}
+.ing-caja.pide .ing-tarjeta{transform:translateX(-100%)}
+.ing-escena .og{position:absolute;left:34px;top:32px;height:32px;width:auto}
+.esc-ilus{position:absolute;left:50%;bottom:9%;transform:translateX(-50%);width:min(430px,90%);height:auto;transition:opacity .45s ease}
+.esc-ilus.dos{bottom:4%;width:min(400px,86%);opacity:0}
+.ing-caja.pide .esc-ilus.uno{opacity:0}
+.ing-caja.pide .esc-ilus.dos{opacity:1}
+.ing-tarjeta{position:relative;background:#fff}
+.ing-form{position:absolute;inset:0;display:flex;flex-direction:column;padding:0 clamp(32px,6vw,76px);overflow:auto;transition:opacity .4s ease .12s}
+.ing-form.entrar{z-index:2}
+.ing-form.pedir{opacity:0;z-index:1;pointer-events:none}
+.ing-caja.pide .ing-form.entrar{opacity:0;pointer-events:none}
+.ing-caja.pide .ing-form.pedir{opacity:1;z-index:5;pointer-events:auto}
+.ing-cuerpo{flex:1;display:flex;flex-direction:column;justify-content:center;padding-top:8px}
+.ing-cuerpo.hide{display:none}
+.ing-pie{padding:0 0 28px;text-align:center}
+.ing-form h1{font-size:clamp(26px,2.8vw,32px);font-weight:700;letter-spacing:-.035em;line-height:1.1;text-align:center;margin-bottom:30px}
+.ing-form .lead{color:var(--g700);font-size:14px;margin:-16px auto 22px;line-height:1.5;text-align:center;max-width:330px}
+/* campos con línea abajo */
+.ing-form .field{margin:20px 0 0}
+.ing-form h1+.field,.ing-form .lead+.field{margin-top:0}
+.ing-form .field label{font-size:12.5px;font-weight:600;color:var(--g700);margin-bottom:0}
+.ing-form .field input{height:42px;padding:0 2px;border:0;border-bottom:2px solid rgba(110,106,99,.35);border-radius:0;background:transparent;box-shadow:none;font-size:15px;transition:border-color .2s}
+.ing-form .field input:focus{outline:none;border-bottom-color:var(--ing-rojo);box-shadow:none}
+.ing-form .clave-caja input{padding-right:40px}
+.ing-form .ojo{right:0}.ing-form .ojo.on{color:var(--ing-rojo-press)}
+.ing-form .err{text-align:center;margin:12px 0 0}
+.ing-form .btn.p{width:100%;height:50px;margin-top:26px;padding:0 18px;border-radius:10px;border:0;background:var(--ing-rojo);color:#fff;font-weight:700;font-size:15px}
+.ing-form .btn.p:hover:not(:disabled){background:var(--ing-rojo-press)}
+.ing-form .btn.p:focus-visible{outline:2px solid var(--ing-rojo);outline-offset:3px}
+.ing-pie .cambio{font-size:13.5px;color:var(--g700)}
+.ing-pie .cambio .lnk{border:none;background:none;padding:0;margin-left:5px;font:inherit;font-weight:700;color:var(--ing-rojo-press);cursor:pointer;border-radius:4px}
+.ing-pie .cambio .lnk:hover{text-decoration:underline;text-underline-offset:3px}
+.ing-pie .cambio .lnk:focus-visible{outline:2px solid var(--ing-rojo);outline-offset:3px}
+.ing-pie .pie{margin-top:8px;font-size:11px;color:var(--g500)}
 .ing-hecho{text-align:center}
 .ing-hecho .ok{width:64px;height:64px;border-radius:50%;background:#34C759;margin:0 auto 18px;display:flex;align-items:center;justify-content:center}
 .ing-hecho .ok svg{width:32px;height:32px;stroke:#fff;fill:none;stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round}
-@media(max-width:820px){
-  .ing-caja{height:auto;min-height:0;display:flex;flex-direction:column}
-  .ing-form,.ing-form.pedir{position:static;width:100%;height:auto;padding:36px 26px;transform:none!important;opacity:1;pointer-events:auto}
-  .ing-form.pedir{display:none}.ing-caja.pide .ing-form.entrar{display:none}.ing-caja.pide .ing-form.pedir{display:flex}
-  .ing-panel{position:relative;left:auto;width:100%;height:auto;padding:28px 26px;transform:none!important;order:-1;z-index:0}
-  .ing-panel .og{height:30px;margin-bottom:16px}.ing-panel h2{font-size:24px}.ing-panel p{margin-bottom:16px}
+@media(prefers-reduced-motion:reduce){.ing-form{transition:opacity .2s linear}.ing-escena,.ing-tarjeta{transition:none}.ing-caja.pide .ing-escena,.ing-caja.pide .ing-tarjeta{transform:none}}
+@media(max-width:760px){
+  .ingreso{padding:12px;align-items:flex-start}
+  .ing-caja{display:flex;flex-direction:column;height:auto;min-height:0}
+  .ing-escena{height:230px}
+  .ing-escena .og{left:22px;top:20px;height:26px}
+  .esc-ilus{width:min(250px,72%);bottom:0}
+  .esc-ilus.dos{width:auto;height:178px;bottom:0}
+  .ing-caja.pide .ing-escena,.ing-caja.pide .ing-tarjeta{transform:none}
+  .ing-tarjeta{min-height:420px}
+  .ing-form,.ing-form.pedir{position:static;padding:30px 24px 8px;transform:none!important;opacity:1;pointer-events:auto;overflow:visible}
+  .ing-form.pedir,.ing-caja.pide .ing-form.entrar{display:none}.ing-caja.pide .ing-form.pedir{display:flex}
+  .ing-cuerpo{padding-top:0}
+  .ing-pie{padding-top:22px}
 }
-@media (prefers-reduced-motion:reduce){.ing-form,.ing-panel{transition:none}}
 
 /* ---------- celular ---------- */
 @media(max-width:900px){
