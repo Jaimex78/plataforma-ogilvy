@@ -46,7 +46,7 @@ def test_clientes_iniciales_y_vista_del_admin(admin):
     yo = admin.get("/api/yo").json()
     slugs = [c["slug"] for c in yo["clientes"]]
     assert slugs == ["tarjeta", "jumbo", "metro", "puntos"]
-    assert [m["id"] for m in yo["clientes"][1]["modulos"]] == ["plan_medios"]   # Jumbo: su módulo es el plan de medios
+    assert [m["id"] for m in yo["clientes"][1]["modulos"]] == ["plan_medios", "cuadro_jumbo"]   # Jumbo: sus dinámicas y el cuadro de materiales (en proceso)
     assert [m["id"] for m in yo["clientes"][2]["modulos"]] == ["plan_medios"]   # Metro llegó después, con el mismo módulo
     assert [m["id"] for m in yo["clientes"][3]["modulos"]] == ["cuadro_materiales"]   # Puntos: su cuadro de materiales
     t = yo["clientes"][0]
@@ -166,3 +166,43 @@ def test_respaldos_de_la_base(admin):
     # solo administración
     pe = crear(admin, "rita", rol="usuario", acceso={"tarjeta": ["reportes"]})
     assert pe.get("/api/respaldos").status_code == 403 and pe.post("/api/respaldos", headers=H).status_code == 403
+
+
+def test_jumbo_llama_dinamicas_fds_a_su_plan_y_tiene_el_cuadro_en_proceso(admin):
+    por_slug = {c["slug"]: c for c in admin.get("/api/yo").json()["clientes"]}
+    jumbo = {m["id"]: m for m in por_slug["jumbo"]["modulos"]}
+    assert jumbo["plan_medios"]["nombre"] == "Dinámicas FDS" and jumbo["plan_medios"]["listo"] is True
+    assert jumbo["cuadro_jumbo"]["nombre"] == "Cuadro de materiales" and jumbo["cuadro_jumbo"]["listo"] is False
+    assert jumbo["cuadro_jumbo"]["vista"] == "#/m/cuadro_jumbo"
+    # el mismo módulo en Metro conserva su nombre, y Puntos tiene su propio cuadro de materiales
+    assert {m["id"]: m["nombre"] for m in por_slug["metro"]["modulos"]} == {"plan_medios": "Plan de medios"}
+    assert {m["id"]: m["nombre"] for m in por_slug["puntos"]["modulos"]} == {"cuadro_materiales": "Cuadro de materiales"}
+    # administración recibe el nombre propio para mostrarlo en Usuarios y Clientes
+    lista = {c["slug"]: c for c in admin.get("/api/clientes").json()}
+    assert lista["jumbo"]["nombres_modulos"] == {"plan_medios": "Dinámicas FDS"} and lista["metro"]["nombres_modulos"] == {}
+
+
+def test_el_equipo_de_jumbo_ve_dinamicas_fds_y_el_cuadro_solo_si_se_le_da(admin):
+    ana = crear(admin, "ana.jumbo", rol="usuario", acceso={"jumbo": ["plan_medios"]})
+    mods = [(m["id"], m["nombre"]) for m in ana.get("/api/yo").json()["clientes"][0]["modulos"]]
+    assert mods == [("plan_medios", "Dinámicas FDS")]
+    luis = crear(admin, "luis.jumbo", rol="usuario", acceso={"jumbo": ["plan_medios", "cuadro_jumbo"]})
+    assert [m["id"] for m in luis.get("/api/yo").json()["clientes"][0]["modulos"]] == ["plan_medios", "cuadro_jumbo"]
+    # el plan sigue funcionando con el módulo de siempre
+    assert ana.get("/api/plan?cliente=jumbo").status_code == 200
+
+
+def test_el_cuadro_de_jumbo_se_agrega_una_sola_vez_a_una_base_que_ya_existia(admin):
+    from backend.clientes import sembrar
+    from backend.db.conexion import db
+    with db() as c:
+        c.execute("DELETE FROM ajuste WHERE clave='jumbo_cuadro_sembrado'")
+        c.execute("UPDATE cliente SET modulos='[\"plan_medios\"]' WHERE slug='jumbo'")
+        sembrar(c)
+        assert c.execute("SELECT modulos FROM cliente WHERE slug='jumbo'").fetchone()["modulos"] == '["plan_medios", "cuadro_jumbo"]'
+        # si administración lo quita después, un reinicio no lo vuelve a poner
+        c.execute("UPDATE cliente SET modulos='[\"plan_medios\"]' WHERE slug='jumbo'")
+        sembrar(c)
+        assert c.execute("SELECT modulos FROM cliente WHERE slug='jumbo'").fetchone()["modulos"] == '["plan_medios"]'
+        c.execute("UPDATE cliente SET modulos='[\"plan_medios\", \"cuadro_jumbo\"]' WHERE slug='jumbo'")
+

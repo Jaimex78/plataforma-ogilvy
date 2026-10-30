@@ -18,7 +18,17 @@ MODULOS = {
     "plan_medios":     {"nombre": "Plan de medios",     "grupo": "Generar",     "icono": "plan",      "vista": "#/plan",        "listo": True},
     "creativo":        {"nombre": "PNG finales y PPT",  "grupo": "Equipo Creativo", "icono": "plan",  "vista": "#/creativo",    "listo": True},
     "cuadro_materiales": {"nombre": "Cuadro de materiales", "grupo": "Generar", "icono": "plan",     "vista": "#/cuadro",      "listo": True},
+    # El cuadro de materiales de Jumbo todavía no existe: queda reservado (muestra «En proceso») hasta que se construya.
+    "cuadro_jumbo":    {"nombre": "Cuadro de materiales", "grupo": "Generar", "icono": "plan",     "vista": "#/m/cuadro_jumbo", "listo": False},
 }
+
+# Nombre propio de un módulo dentro de un cliente: el menú, las tarjetas y los accesos lo muestran así. El mismo módulo
+# puede llamarse distinto en otro cliente (Metro sigue con «Plan de medios»). Sin entrada vale el nombre del catálogo.
+NOMBRES_POR_CLIENTE = {"jumbo": {"plan_medios": "Dinámicas FDS"}}
+
+
+def nombre_modulo(cliente: str | None, modulo: str) -> str:
+    return NOMBRES_POR_CLIENTE.get(cliente or "", {}).get(modulo) or MODULOS.get(modulo, {}).get("nombre", modulo)
 
 # Quien se creó con un rol de las versiones anteriores conserva lo que veía.
 LEGADO = {"tarjeta": {"tarjeta": ["generar", "reportes", "historial"]},
@@ -28,7 +38,7 @@ CLIENTES_INICIALES = [
     {"slug": "tarjeta", "nombre": "Tarjeta Cencosud", "logo": "/assets/tc/logo-tarjeta-cencosud.png",
      "primario": "#EF7D00", "secundario": "#491F7B", "modulos": ["generar", "creativo", "reportes", "historial", "biblioteca"], "orden": 1},
     {"slug": "jumbo", "nombre": "Jumbo", "logo": "/assets/tc/logo-jumbo.png",
-     "primario": "#00A651", "secundario": "#8DC63F", "modulos": ["plan_medios"], "orden": 2},
+     "primario": "#00A651", "secundario": "#8DC63F", "modulos": ["plan_medios", "cuadro_jumbo"], "orden": 2},
     # Rojo EE3124 de la guía de identidad de Metro. El secundario es el rojo oscuro del «SÍ» de la firma y no el amarillo:
     # la interfaz pone texto blanco sobre el secundario (botones) y en amarillo no se leería.
     {"slug": "metro", "nombre": "Metro", "logo": "/assets/tc/logo-metro.png",
@@ -57,6 +67,14 @@ def sembrar(c):
         # Jumbo estaba «En proceso» sin módulos: desde que se definió el plan de medios, lo trae. Si alguien ya le puso
         # otros módulos, no se toca.
         c.execute("UPDATE cliente SET modulos='[\"plan_medios\"]' WHERE slug='jumbo' AND (modulos='[]' OR modulos LIKE '%tableros%')")
+        # El cuadro de materiales de Jumbo es un módulo nuevo (en proceso): se agrega una sola vez a lo que ya tenía.
+        if not c.execute("SELECT 1 FROM ajuste WHERE clave='jumbo_cuadro_sembrado'").fetchone():
+            r = c.execute("SELECT modulos FROM cliente WHERE slug='jumbo'").fetchone()
+            if r:
+                mods = json.loads(r["modulos"] or "[]")
+                if "cuadro_jumbo" not in mods:
+                    c.execute("UPDATE cliente SET modulos=? WHERE slug='jumbo'", (json.dumps(mods + ["cuadro_jumbo"]),))
+            c.execute("INSERT OR IGNORE INTO ajuste(clave,valor) VALUES('jumbo_cuadro_sembrado','1')")
         # El Equipo Creativo (PPT con el look) es un módulo nuevo de Tarjeta Cencosud: se agrega sin tocar lo que ya tenía.
         r = c.execute("SELECT modulos FROM cliente WHERE slug='tarjeta'").fetchone()
         if r and "creativo" not in json.loads(r["modulos"] or "[]"):
@@ -81,7 +99,7 @@ def _insertar(c, k: dict):
 def _cli(r) -> dict:
     return {"id": r["id"], "slug": r["slug"], "nombre": r["nombre"], "logo": r["logo"] or "",
             "primario": r["primario"], "secundario": r["secundario"], "modulos": json.loads(r["modulos"] or "[]"),
-            "activo": bool(r["activo"]), "orden": r["orden"]}
+            "activo": bool(r["activo"]), "orden": r["orden"], "nombres_modulos": NOMBRES_POR_CLIENTE.get(r["slug"], {})}
 
 
 def listar(solo_activos=True) -> list[dict]:
@@ -129,7 +147,7 @@ def vista_para(rol: str, acceso: dict[str, list[str]]) -> list[dict]:
         mods = acceso.get(k["slug"])
         if not mods and not (rol == "admin"):     # administración ve también los clientes aún sin módulos ("En proceso")
             continue
-        out.append({**k, "modulos": [{"id": m, **MODULOS[m]} for m in (mods or [])]})
+        out.append({**k, "modulos": [{"id": m, **MODULOS[m], "nombre": nombre_modulo(k["slug"], m)} for m in (mods or [])]})
     return out
 
 

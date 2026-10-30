@@ -74,6 +74,9 @@ const ORIGEN_V = { ia: 'IA', muestra: 'Ejemplo', editado: 'Editada por ti', dato
 // La marca del plan de medios que se está viendo: la del cliente activo en la lista, la del plan al abrir uno.
 let M = { slug: 'jumbo', nombre: 'Jumbo' };
 const otra = () => M.slug === 'metro' ? 'Jumbo' : 'Metro';
+// Cómo se llama este módulo en la marca que se ve: lo define el servidor (Jumbo: «Dinámicas FDS»; Metro: «Plan de medios»).
+const nomPlan = () => { const c = (X.yo().clientes || []).find(k => k.slug === M.slug), m = c && c.modulos.find(x => x.id === 'plan_medios'); return m ? m.nombre : 'Plan de medios'; };
+const tituloPlan = () => nomPlan() === 'Plan de medios' ? 'Plan de <b>medios</b>' : `<b>${X.esc(nomPlan())}</b>`;
 
 export function montar(ctx, h) {
   X = ctx;
@@ -110,7 +113,7 @@ const esDescuento = d => d.biblia === 'food' || (d.biblia === 'mes' && d.llamado
 async function vistaLista() {
   const items = await X.api('/plan?cliente=' + M.slug);
   const EST = { limpio: 'Por generar', generando: 'Escribiendo', listo: 'Con propuestas', error: 'Con error' };
-  X.shell(`${X.tit(X.esc(M.nombre), 'Plan de <b>medios</b>')}
+  X.shell(`${X.tit(X.esc(M.nombre), tituloPlan())}
     <ol class="pasos"><li>Sube el Excel de ${X.esc(M.nombre)}</li><li>Revisa y ajusta los textos</li><li>Da el check y baja la PPT</li></ol>
     <div class="biblias" role="radiogroup" aria-label="¿Qué Excel vas a subir?"><div class="cap">1. ¿Qué Excel vas a subir?</div>
       <div class="biblias-fila">${biblias().map(([k, b]) => `<button type="button" class="biblia" role="radio" aria-checked="false" data-biblia="${k}"><b>${b.nombre}</b><span>${b.desc}</span></button>`).join('')}</div></div>
@@ -176,7 +179,7 @@ function vigilar() {
 function pintar() {
   const t = esTarjeta();
   X.shell(`<a class="sm volver" href="${BASE()}">← ${t ? 'Todas las PPT de ofertas' : 'Todos los planes'}</a>
-    <div style="margin-top:12px">${X.tit(t ? 'Tarjeta Cencosud · PPT de ofertas' : `${X.esc(M.nombre)} · plan de medios`, X.esc(P.nombre))}</div>
+    <div style="margin-top:12px">${X.tit(t ? 'Tarjeta Cencosud · PPT de ofertas' : `${X.esc(M.nombre)} · ${X.esc(nomPlan() === 'Plan de medios' ? 'plan de medios' : nomPlan())}`, X.esc(P.nombre))}</div>
     ${pasos()}${t ? guiaTarjeta() : guia()}${t || P.estado === 'limpio' || P.estado === 'generando' ? '' : estiloDetalle()}${t ? resumenTarjeta() : resumen()}${listaPiezas()}`, t ? 'ppt' : 'm-plan_medios');
   enlazar();
 }

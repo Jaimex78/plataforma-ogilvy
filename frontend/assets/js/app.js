@@ -881,7 +881,7 @@ async function vistaReportes() {
 // Casillas de acceso: un bloque por cliente y, dentro, sus módulos.
 function casillasAcceso(clientes, marcado = {}, prefijo = 'ac') {
   return `<div class="acc-grid">${clientes.filter(c => c.activo !== false).map(c => {
-    const mods = c.modulos.map(m => (typeof m === 'string' ? { id: m, ...(MODS[m] || { nombre: m }) } : m));
+    const mods = c.modulos.map(m => (typeof m === 'string' ? { id: m, ...(MODS[m] || { nombre: m }), nombre: nomMod(c, m) } : m));
     const sel = marcado[c.slug] || [];
     return `<div class="acc-cli" data-slug="${esc(c.slug)}"><label class="cab"><input type="checkbox" data-todo="${esc(c.slug)}" ${!mods.length ? 'disabled' : ''} ${mods.length && mods.every(m => sel.includes(m.id)) ? 'checked' : ''}><i style="background:${esc(c.primario)}"></i>${esc(c.nombre)}</label>
       ${!mods.length ? '<div class="acc-mods"><span class="dev" style="font-size:12px">En proceso: todavía no tiene módulos para asignar.</span></div>' : ''}
@@ -898,6 +898,8 @@ function enlazarTodo(raiz) {
     raiz.querySelectorAll(`[data-mod^="${t.dataset.todo}:"]`).forEach(i => i.checked = t.checked));
 }
 let MODS = {};
+// Nombre de un módulo dentro de un cliente: el servidor puede darle uno propio (Jumbo: «Dinámicas FDS»); si no, el del catálogo.
+const nomMod = (c, id) => ((c && c.nombres_modulos) || {})[id] || (MODS[id] || {}).nombre || id;
 // Copiar al portapapeles. Fuera de https el navegador no deja usar la API, así que se cae al método de siempre.
 async function copiar(texto, campo) {
   try { if (navigator.clipboard && window.isSecureContext) { await navigator.clipboard.writeText(texto); return true; } } catch {}
@@ -928,10 +930,10 @@ function mostrarEnlace(u, inv, aviso) {
 async function vistaUsuarios() {
   const [us, cls, mods, sol] = await Promise.all([api('/usuarios'), api('/clientes'), api('/modulos'), api('/solicitudes')]);
   MODS = Object.fromEntries(mods.map(m => [m.id, m]));
-  const cl = cls.map(c => ({ ...c, modulos: c.modulos.map(id => ({ id, ...(MODS[id] || { nombre: id }) })) }));
+  const cl = cls.map(c => ({ ...c, modulos: c.modulos.map(id => ({ id, ...(MODS[id] || { nombre: id }), nombre: nomMod(c, id) })) }));
   const nuevas = sol.filter(x => x.estado === 'nueva');
   const resumen = u => u.rol === 'admin' ? '<span class="tag ok">Administración</span>' :
-    Object.entries(u.acceso || {}).map(([sl, ms]) => { const c = cl.find(k => k.slug === sl); return c ? `<div class="xs"><b>${esc(c.nombre)}</b> · ${ms.map(m => esc((MODS[m] || {}).nombre || m)).join(', ')}</div>` : ''; }).join('') || '<span class="muted xs">Sin acceso</span>';
+    Object.entries(u.acceso || {}).map(([sl, ms]) => { const c = cl.find(k => k.slug === sl); return c ? `<div class="xs"><b>${esc(c.nombre)}</b> · ${ms.map(m => esc(nomMod(c, m))).join(', ')}</div>` : ''; }).join('') || '<span class="muted xs">Sin acceso</span>';
   shell(`${tit('Administración', '<b>Usuarios</b>')}
     ${nuevas.length ? `<div class="panel" style="margin-top:20px"><h2>Solicitudes de acceso <span class="pill-n">${nuevas.length}</span></h2>
       ${nuevas.map(x => `<div class="sol"><b>${esc(x.nombre)}</b> · <span class="muted">${esc(x.correo)}</span>${x.cliente ? ` · pide <b>${esc(x.cliente)}</b>` : ''}
@@ -999,7 +1001,7 @@ async function vistaClientes() {
   const [cls, mods] = await Promise.all([api('/clientes'), api('/modulos')]);
   MODS = Object.fromEntries(mods.map(m => [m.id, m]));
   const fila = c => `<div class="cli-fila"><div class="lg">${c.logo ? `<img src="${esc(c.logo)}" alt="">` : '<span class="muted xs">sin logo</span>'}</div>
-    <div class="grow"><b>${esc(c.nombre)}</b>${c.activo ? '' : ' <span class="tag gris">inactivo</span>'}<div class="xs muted">${c.modulos.map(m => esc((MODS[m] || {}).nombre || m)).join(' · ') || 'Sin módulos'}</div></div>
+    <div class="grow"><b>${esc(c.nombre)}</b>${c.activo ? '' : ' <span class="tag gris">inactivo</span>'}<div class="xs muted">${c.modulos.map(m => esc(nomMod(c, m))).join(' · ') || 'Sin módulos'}</div></div>
     <div class="sw"><i style="background:${esc(c.primario)}"></i><i style="background:${esc(c.secundario)}"></i></div><button class="btn sm ghost" data-ec="${c.id}">Editar</button></div>`;
   shell(`${tit('Administración', '<b>Clientes</b>')}
     <div class="panel" style="margin-top:20px;max-width:900px"><div style="display:flex;justify-content:space-between;align-items:center"><h2>Clientes de la plataforma</h2><button class="btn p sm" id="nuevoCli">Nuevo cliente</button></div>

@@ -80,12 +80,12 @@ def dashboard(dias: int = 30, u: dict = Depends(ADMIN)):
         nombres_cli = {k["slug"]: k["nombre"] for k in clientes.listar(solo_activos=False)}
         con_plan = [k for k in clientes.listar() if "plan_medios" in k["modulos"]]
         planes = {str(r["id"]): r["cliente"] for r in c.execute("SELECT id, cliente FROM plan")}
-    nombres_area = {"campanas": AREAS_FIJAS["campanas"], **{f"plan_{k['slug']}": f"Plan de medios · {k['nombre']}" for k in con_plan},
+    nombres_area = {"campanas": AREAS_FIJAS["campanas"], **{f"plan_{k['slug']}": f"{clientes.nombre_modulo(k['slug'], 'plan_medios')} · {k['nombre']}" for k in con_plan},
                     "creativo": AREAS_FIJAS["creativo"], "matrices": AREAS_FIJAS["matrices"], "cuadro": AREAS_FIJAS["cuadro"], "descargas": AREAS_FIJAS["descargas"]}
     area = lambda f: area_de(f["accion"], f["objeto"], planes)
 
     def nombre_area(a: str) -> str:
-        return nombres_area.get(a) or ("Plan de medios · " + nombres_cli.get(a[5:], a[5:]) if a.startswith("plan_") else "Plan de medios")
+        return nombres_area.get(a) or (f"{clientes.nombre_modulo(a[5:], 'plan_medios')} · " + nombres_cli.get(a[5:], a[5:]) if a.startswith("plan_") else "Plan de medios")
 
     filas = [f for f in todas if f["ts"] >= desde]
     previas = [f for f in todas if f["ts"] < desde]
