@@ -166,6 +166,16 @@ def _columnas(fila) -> dict[str, int]:
     return cols
 
 
+def _oculta(ws, r_idx: int) -> bool:
+    """La fila está oculta en el Excel (a mano o por un filtro). Quien arma el archivo oculta lo que no debe tomarse: no se lee ni se muestra."""
+    d = ws.row_dimensions.get(r_idx)
+    return bool(d and d.hidden)
+
+
+def _aviso_ocultas(ws, n: int) -> str:
+    return f"«{ws.title}»: no tomé {n} fila{'s' if n != 1 else ''} porque {'están ocultas' if n != 1 else 'está oculta'} en el Excel del cliente."
+
+
 def _buscar_encabezado(ws) -> tuple[int, dict[str, int], list] | None:
     for r_idx, fila in enumerate(ws.iter_rows(min_row=1, max_row=40, values_only=True), 1):
         cols = _columnas(fila)
@@ -190,7 +200,7 @@ def leer_hoja(ws) -> dict | None:
     h_idx, cols, fila_enc = enc
     conocidas = set(cols.values())
     extras = {i: _t(c) for i, c in enumerate(fila_enc) if i not in conocidas and _t(c)}
-    filas = []
+    filas, ocultas = [], 0
     for r_idx, fila in enumerate(ws.iter_rows(min_row=h_idx + 1, values_only=True), h_idx + 1):
         get = lambda k: fila[cols[k]] if k in cols and cols[k] < len(fila) else None  # noqa: E731
         d = {k: get(k) for k, _ in CAMPOS}
@@ -205,9 +215,12 @@ def leer_hoja(ws) -> dict | None:
             or any(d[k] not in (None, "") for k in PRECIOS)
         if not util:
             continue
+        if _oculta(ws, r_idx):
+            ocultas += 1
+            continue
         d["fila_origen"] = r_idx
         filas.append(d)
-    return {"filas": filas}
+    return {"filas": filas, "ocultas": ocultas}
 
 
 def _es_llamado(d: dict) -> bool:
@@ -273,6 +286,8 @@ def limpiar(ruta: Path, marca: str = PM.DEFECTO) -> dict:
             ignoradas.append(ws.title)
             continue
         filas = leida["filas"]
+        if leida["ocultas"]:
+            avisos.append(_aviso_ocultas(ws, leida["ocultas"]))
         etiquetas = [d["agrupado"] for d in filas if d["agrupado"]]
         # Encabezado de la hoja sin ninguna fila útil: se muestra vacía, no se pierde.
         # Filas de apoyo heredan la marca de la fila anterior antes de filtrar.
@@ -389,10 +404,14 @@ def limpiar_food(ruta: Path, marca: str = PM.DEFECTO) -> dict:
             continue
         leidas = True
         h_idx, cols = enc
+        ocultas = 0
         for r_idx, fila in enumerate(ws.iter_rows(min_row=h_idx + 1, values_only=True), h_idx + 1):
             get = lambda k: _t(fila[cols[k]]) if k in cols and cols[k] < len(fila) else ""  # noqa: E731
             desc = get("desc")
             if not desc:
+                continue
+            if _oculta(ws, r_idx):
+                ocultas += 1
                 continue
             bandera = get("bandera")
             # En Metro los medios los dicen las tres columnas del cliente (MASIVOS, DIGITAL y DIRECTOS); la «Propuesta Planificación» no cuenta.
@@ -422,6 +441,8 @@ def limpiar_food(ruta: Path, marca: str = PM.DEFECTO) -> dict:
                 d["extras"] = dict(base["extras"])
                 d["no"] = str(len(por_canal[c]) + 1)
                 por_canal[c].append([d])
+        if ocultas:
+            avisos.append(_aviso_ocultas(ws, ocultas))
     if not leidas:
         raise ValueError("No encontré la tabla de la biblia de Food (columnas Bandera, Descripción, Fecha vigencia y Propuesta Planificación). ¿Es el archivo correcto?")
     if sin_medio:
@@ -599,12 +620,15 @@ def limpiar_mes(ruta: Path, marca: str = PM.DEFECTO, desde: date | None = None, 
         if not mes_hoja:
             avisos.append(f"No pude saber de qué mes es la hoja «{ws.title}»: la conservé completa, sin filtrar por día.")
         anio, mes = mes_hoja or (desde.year, None)
-        antes = despues = 0
+        antes = despues = ocultas = 0
         for r_idx, fila in enumerate(ws.iter_rows(min_row=h_idx + 1, values_only=True), h_idx + 1):
             get = lambda k: fila[cols[k]] if k in cols and cols[k] < len(fila) else None  # noqa: E731
             desc = _t(get("desc"))
             medio = re.sub(r"\s+", " ", _t(get("medio"))).strip()
             if not desc and not medio:
+                continue
+            if _oculta(ws, r_idx):
+                ocultas += 1
                 continue
             medio_n = norm(medio)
             cabeza = re.split(r"\bsale\b", medio_n)[0]
@@ -658,6 +682,8 @@ def limpiar_mes(ruta: Path, marca: str = PM.DEFECTO, desde: date | None = None, 
             h["jumbo"] += 1
             base["no"] = str(len(h["dinamicas"]) + 1)
             h["dinamicas"].append([base])
+        if ocultas:
+            avisos.append(_aviso_ocultas(ws, ocultas))
         if antes:
             avisos.append(f"«{ws.title}»: dejé fuera {antes} fila{'s' if antes != 1 else ''} que salen antes del {_fecha_larga(desde)}.")
         if despues:

@@ -1506,6 +1506,74 @@ def test_subir_un_calendario_con_estilos_inflados_da_el_mismo_plan(admin):
     assert forma(pesado) == forma(normal) and len(forma(pesado)) == 4
 
 
+def _ocultar(contenido: bytes, hoja: str, filas: list[int]) -> bytes:
+    """El mismo libro con filas ocultas en el Excel (a mano o por un filtro: es lo que hace el cliente con lo que no debe tomarse)."""
+    wb = openpyxl.load_workbook(io.BytesIO(contenido))
+    for f in filas:
+        wb[hoja].row_dimensions[f].hidden = True
+    b = io.BytesIO()
+    wb.save(b)
+    return b.getvalue()
+
+
+def _origenes(r, hoja: str) -> set:
+    """Las filas del Excel que entraron de una hoja (los números de fila se repiten entre hojas)."""
+    return {d["fila_origen"] for h in r["hojas"] if h["nombre"].lower().startswith(hoja.lower()) for g in h["dinamicas"] for d in g}
+
+
+def test_las_filas_ocultas_del_excel_no_se_toman_en_electro(tmp_path):
+    ruta, oculto = tmp_path / "a.xlsx", tmp_path / "b.xlsx"
+    ruta.write_bytes(_libro())
+    oculto.write_bytes(_ocultar(_libro(), "Comercial", [9, 10]))           # el televisor y la barra de sonido de Jumbo
+    todas, visibles = X.limpiar(ruta, "jumbo"), X.limpiar(oculto, "jumbo")
+    assert {9, 10} <= _origenes(todas, "Comercial")                          # antes de ocultarlas sí entraban
+    assert not ({9, 10} & _origenes(visibles, "Comercial")) and _origenes(visibles, "Comercial") == _origenes(todas, "Comercial") - {9, 10}
+    assert "«Comercial»: no tomé 2 filas porque están ocultas en el Excel del cliente." in visibles["avisos"]
+    assert not any("ocultas en el Excel" in a for a in todas["avisos"])
+    # una sola fila oculta se dice en singular
+    una = tmp_path / "c.xlsx"
+    una.write_bytes(_ocultar(_libro(), "Comercial", [10]))
+    assert "«Comercial»: no tomé 1 fila porque está oculta en el Excel del cliente." in X.limpiar(una, "jumbo")["avisos"]
+
+
+def test_las_filas_ocultas_del_excel_no_se_toman_en_food(tmp_path):
+    ruta, oculto = tmp_path / "a.xlsx", tmp_path / "b.xlsx"
+    ruta.write_bytes(_libro_food())
+    oculto.write_bytes(_ocultar(_libro_food(), "Propuesta Dinamica FDS  ", [5]))   # «40% DTO TMC O GRUPO AVAL… LACTEOS»
+    todas, visibles = X.limpiar_food(ruta, "jumbo"), X.limpiar_food(oculto, "jumbo")
+    textos = lambda r: {d["desc_sistema"] for h in r["hojas"] for g in h["dinamicas"] for d in g}  # noqa: E731
+    assert any("LACTEOS" in t for t in textos(todas)) and not any("LACTEOS" in t for t in textos(visibles))
+    assert textos(visibles) == {t for t in textos(todas) if "LACTEOS" not in t}
+    assert "«Propuesta Dinamica FDS  »: no tomé 1 fila porque está oculta en el Excel del cliente." in visibles["avisos"]
+    # lo oculto tampoco cuenta en los totales de cada medio
+    assert sum(h["total"] for h in visibles["hojas"]) < sum(h["total"] for h in todas["hojas"])
+
+
+def test_las_filas_ocultas_del_calendario_no_se_toman(tmp_path):
+    from datetime import date
+    ruta, oculto = tmp_path / "a.xlsx", tmp_path / "b.xlsx"
+    ruta.write_bytes(_calendario())
+    oculto.write_bytes(_ocultar(_calendario(), "OCTUBRE 2026", [4]))               # la del 15 de octubre (TV nacional)
+    todas, visibles = X.limpiar_mes(ruta, "metro", date(2026, 10, 1)), X.limpiar_mes(oculto, "metro", date(2026, 10, 1))
+    assert _origenes(todas, "Octubre") - _origenes(visibles, "Octubre") == {4}
+    assert "«OCTUBRE 2026»: no tomé 1 fila porque está oculta en el Excel del cliente." in visibles["avisos"]
+    # si la oculta es la única de un medio, ese medio ni aparece
+    solo = _ocultar(_calendario(), "OCTUBRE 2026", [5])                          # la única TV digital de octubre
+    p2 = tmp_path / "c.xlsx"
+    p2.write_bytes(solo)
+    assert ("Octubre 2026 · TV digital" in [h["nombre"] for h in X.limpiar_mes(ruta, "metro", date(2026, 10, 1))["hojas"]]
+            and "Octubre 2026 · TV digital" not in [h["nombre"] for h in X.limpiar_mes(p2, "metro", date(2026, 10, 1))["hojas"]])
+
+
+def test_subir_un_excel_con_filas_ocultas_solo_arma_las_visibles(admin):
+    c = _usuario(admin, "plan46", {"jumbo": ["plan_medios"]})
+    sub = lambda datos: c.post("/api/plan", files={"archivo": ("b.xlsx", datos, "application/octet-stream")}, data={"biblia": "food"}, headers=H)  # noqa: E731
+    todas, visibles = sub(_libro_food()).json(), sub(_ocultar(_libro_food(), "Propuesta Dinamica FDS  ", [4, 5])).json()
+    assert len(visibles["piezas"]) < len(todas["piezas"])
+    assert not any("LACTEOS" in str(p["filas"]) for p in visibles.get("piezas", []) if "filas" in p)
+    assert any("ocultas en el Excel" in a for a in visibles["avisos"])
+
+
 def test_el_calendario_se_lee_aunque_elijan_otra_biblia(tmp_path):
     from datetime import date
     ruta = tmp_path / "c.xlsx"

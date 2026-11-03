@@ -459,16 +459,22 @@ function resumen() {
     <td>${limpio ? `<select data-hoja="${X.esc(h.nombre)}" aria-label="Qué es la hoja ${X.esc(h.nombre)}">${Object.entries(P.tipos).map(([k, v]) => `<option value="${k}" ${k === h.tipo ? 'selected' : ''}>${X.esc(v)}</option>`).join('')}</select>` : X.esc(P.tipos[h.tipo] || h.tipo)}
       ${h.tipo !== h.tipo_detectado ? '<span class="xs muted"> (lo cambiaste)</span>' : ''}</td>
     <td>${h.total}</td><td><b>${h.jumbo}</b></td></tr>`).join('');
+  // Lo que no hace falta para seguir (qué se quitó y los avisos de la lectura) queda detrás de «Mostrar detalles» para que el resumen sea corto.
+  const nDetalles = (P.descartadas ? 1 : 0) + P.avisos.length + (P.ignoradas.length ? 1 : 0);
+  const avisos = [...P.avisos, ...(P.ignoradas.length ? [`Hay hojas sin la tabla del plan que no pude leer: ${P.ignoradas.join(', ')}.`] : [])];
+  const detalles = nDetalles ? `<details class="mas-detalles" data-d="detalles" ${abierto.detalles ? 'open' : ''}>
+      <summary class="btn sm ghost"><span class="md-mostrar">Mostrar detalles</span><span class="md-ocultar">Ocultar detalles</span><span class="md-n">${nDetalles}</span></summary>
+      <div class="mas-cuerpo">
+        ${P.descartadas ? `<p class="sm muted">${quitadas()}</p>
+          <div class="xs lista-quitadas">${P.descartadas_detalle.map(d => `<div>${X.esc(d.hoja)} · ${X.esc(d.agrupado)} · ${X.esc(d.detalle)}</div>`).join('')}${P.descartadas > P.descartadas_detalle.length ? '<div>…</div>' : ''}</div>` : ''}
+        ${avisos.length ? `<div class="aviso warn"><ul>${avisos.map(a => `<li>${X.esc(a)}</li>`).join('')}</ul></div>` : ''}
+      </div></details>` : '';
   const abre = abierto.resumen ?? limpio;
   return `<details class="panel resumen" data-d="resumen" ${abre ? 'open' : ''}><summary><h2>Lo que quedó de ${X.esc(M.nombre)}</h2>
       <span class="xs muted">${P.piezas.length} pieza${P.piezas.length === 1 ? '' : 's'} · ${P.descartadas} fila${P.descartadas === 1 ? '' : 's'} quitada${P.descartadas === 1 ? '' : 's'}</span></summary>
     <div class="resumen-cuerpo">
-    <p class="sm muted" style="margin-bottom:14px">${quitadas()}
-      ${P.descartadas ? `<details style="display:inline"><summary style="display:inline;cursor:pointer;color:var(--primario-ink);font-weight:700">Ver cuáles</summary>
-        <div class="xs" style="margin-top:8px;max-height:180px;overflow:auto">${P.descartadas_detalle.map(d => `<div>${X.esc(d.hoja)} · ${X.esc(d.agrupado)} · ${X.esc(d.detalle)}</div>`).join('')}${P.descartadas > P.descartadas_detalle.length ? '<div>…</div>' : ''}</div></details>` : ''}</p>
-    ${P.avisos.map(a => `<div class="aviso warn">${X.esc(a)}</div>`).join('')}
-    ${P.ignoradas.length ? `<div class="aviso warn">Hay hojas sin la tabla del plan que no pude leer: ${P.ignoradas.map(X.esc).join(', ')}.</div>` : ''}
-    <table class="t" style="margin-top:12px"><tr><th>Hoja del Excel</th><th>¿Qué es?</th><th>Filas en el archivo</th><th>Filas de ${X.esc(M.nombre)}</th></tr>${hojas}</table>
+    <table class="t"><tr><th>Hoja del Excel</th><th>¿Qué es?</th><th>Filas en el archivo</th><th>Filas de ${X.esc(M.nombre)}</th></tr>${hojas}</table>
+    ${detalles}
     ${limpio ? `<p class="xs muted" style="margin-top:8px">Los nombres de las hojas cambian de un cliente a otro. Si alguna quedó mal clasificada, cámbiala aquí antes de generar.</p>
       <div style="margin-top:18px;display:flex;gap:22px;flex-wrap:wrap">
         <div><label class="cap">¿Cuántos segundos dura el spot de TV?</label><input type="text" class="num-in" id="dSpot" value="${P.opciones.duracion_spot}" style="width:110px"></div>
@@ -852,6 +858,8 @@ function enlazar() {
   if (esTarjeta()) X.pintarEnlaces();
   const res = document.querySelector('details.resumen');
   if (res) res.addEventListener('toggle', () => { abierto.resumen = res.open; });
+  const masDet = document.querySelector('details.mas-detalles');
+  if (masDet) masDet.addEventListener('toggle', () => { abierto.detalles = masDet.open; });
   document.querySelectorAll('[data-hoja]').forEach(s => s.onchange = async () => {
     try { P = await X.api(`/plan/${P.id}/hojas`, { method: 'PUT', body: { hoja: s.dataset.hoja, tipo: s.value } }); abierto.resumen = true; pintar(); }
     catch (e) { X.toast(e.message, true); }

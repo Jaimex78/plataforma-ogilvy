@@ -474,6 +474,10 @@ input[type=checkbox]{width:18px;height:18px;accent-color:var(--primario);margin:
 .resumen>summary:after,.pz-chev{content:"";width:9px;height:9px;border-right:2px solid var(--g500);border-bottom:2px solid var(--g500);transform:rotate(45deg);flex:none;transition:transform var(--dur) var(--ease)}
 .resumen[open]>summary:after{transform:rotate(-135deg)}
 .resumen-cuerpo{padding:0 26px 24px}
+.mas-detalles{margin-top:14px}.mas-detalles>summary{list-style:none;cursor:pointer;display:inline-flex;align-items:center;gap:8px}.mas-detalles>summary::-webkit-details-marker{display:none}
+.mas-detalles .md-ocultar{display:none}.mas-detalles[open] .md-ocultar{display:inline}.mas-detalles[open] .md-mostrar{display:none}
+.mas-detalles .md-n{min-width:20px;padding:1px 6px;border-radius:99px;background:var(--g100,#F2F2F7);font-size:12px;font-weight:700;color:var(--g700,#48484A);text-align:center}
+.mas-cuerpo{margin-top:12px}.mas-cuerpo .lista-quitadas{max-height:180px;overflow:auto;margin:6px 0 14px}.mas-cuerpo .aviso ul{margin:0;padding-left:18px}.mas-cuerpo .aviso li+li{margin-top:6px}.mas-cuerpo .aviso{margin:0}
 /* piezas: cerradas hasta que se abren */
 .piezas-cab{display:flex;justify-content:space-between;align-items:baseline;margin:28px 0 2px}
 .hoja-t{font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--g500);margin:22px 0 10px}
