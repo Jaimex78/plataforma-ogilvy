@@ -1373,6 +1373,31 @@ def test_el_calendario_del_mes_toma_desde_el_dia(tmp_path):
         X.limpiar_biblia(ruta, "mes", "metro", date(2026, 11, 20))
 
 
+def test_el_calendario_se_toma_entre_dos_fechas_tambien_de_un_mes_pasado(tmp_path):
+    from datetime import date
+    ruta = tmp_path / "c.xlsx"
+    ruta.write_bytes(_calendario())
+    # del 1 al 15 de octubre: el 8 y el 15 de TV nacional; el 16 (digital) y el 22 (cuña) ya quedan después
+    r = X.limpiar_biblia(ruta, "mes", "metro", date(2026, 10, 1), date(2026, 10, 15))
+    assert r["desde"] == "2026-10-01" and r["hasta"] == "2026-10-15"
+    assert [(h["nombre"], h["tipo"], len(h["dinamicas"])) for h in r["hojas"]] == [("Octubre 2026 · TV nacional", "spot", 2)]
+    av = " ".join(r["avisos"])
+    assert "AGOSTO 2026" in av and "anterior al 1 de octubre" in av and "NOVIEMBRE 2026" in av and "posterior al 15 de octubre" in av
+    assert "después del 15 de octubre" in av
+    assert {d["agrupado"] for d in r["descartadas"]} == {"Después del 15 de octubre", "Medios de Jumbo"}
+    # un mes pasado completo (agosto), sin importar el día de hoy
+    ra = X.limpiar_biblia(ruta, "mes", "metro", date(2026, 8, 1), date(2026, 8, 31))
+    assert [(h["nombre"], h["tipo"]) for h in ra["hojas"]] == [("Agosto 2026 · TV nacional", "spot")]
+    # sin «hasta» sigue tomando hasta el final, como antes
+    assert X.limpiar_biblia(ruta, "mes", "metro", date(2026, 10, 15))["hasta"] is None
+    # el rango se cuenta de punta a punta: el último día entra
+    assert len(X.limpiar_biblia(ruta, "mes", "metro", date(2026, 10, 8), date(2026, 10, 8))["hojas"][0]["dinamicas"]) == 1
+    with pytest.raises(ValueError, match="entre el 1 de diciembre y el 31 de diciembre"):
+        X.limpiar_biblia(ruta, "mes", "metro", date(2026, 12, 1), date(2026, 12, 31))
+    with pytest.raises(ValueError, match="no puede ser antes"):
+        X.limpiar_biblia(ruta, "mes", "metro", date(2026, 10, 15), date(2026, 10, 1))
+
+
 def test_el_calendario_se_lee_aunque_elijan_otra_biblia(tmp_path):
     from datetime import date
     ruta = tmp_path / "c.xlsx"
@@ -1386,6 +1411,25 @@ def test_el_calendario_se_lee_aunque_elijan_otra_biblia(tmp_path):
     with pytest.raises(ValueError, match="parece la biblia de Food, y elegiste Calendario del mes"):
         X.limpiar_biblia(f, "mes", "jumbo")
     assert X.limpiar_biblia(f, "food", "jumbo")["biblia"] == "food"
+
+
+def test_subir_el_calendario_con_desde_y_hasta_los_guarda_y_los_conserva(admin):
+    c = _usuario(admin, "plan42", {"metro": ["plan_medios"]})
+    sub = lambda **d: c.post("/api/plan?cliente=metro", files={"archivo": ("c.xlsx", _calendario(), "application/octet-stream")}, data={"biblia": "mes", **d}, headers=H)  # noqa: E731
+    assert sub(desde="2026-10-01", hasta="pronto").status_code == 422
+    assert "hasta el que se toma" in sub(desde="2026-10-01", hasta="pronto").json()["detail"]
+    assert "no puede ser antes" in sub(desde="2026-10-15", hasta="2026-10-01").json()["detail"]
+    r = sub(desde="2026-10-01", hasta="2026-10-15")
+    assert r.status_code == 200, r.text
+    d = r.json()
+    assert d["desde"] == "2026-10-01" and d["hasta"] == "2026-10-15" and d["descartadas_despues"] == 2 and d["descartadas_antes"] == 0
+    assert {(p["tipo"], p["hoja"]) for p in d["piezas"]} == {("spot", "Octubre 2026 · TV nacional")} and len(d["piezas"]) == 2   # el 8 y el 15
+    # al releer (cambiar el tipo de una hoja) el rango no se pierde
+    d2 = c.put(f"/api/plan/{d['id']}/hojas", json={"hoja": "Octubre 2026 · TV nacional", "tipo": "cuna"}, headers=H)
+    assert d2.status_code == 200, d2.text
+    assert d2.json()["desde"] == "2026-10-01" and d2.json()["hasta"] == "2026-10-15"
+    # sin «hasta» el plan queda abierto por el final, como antes
+    assert sub(desde="2026-10-15").json()["hasta"] is None
 
 
 def test_subir_el_calendario_guarda_el_dia_y_las_duraciones(admin):

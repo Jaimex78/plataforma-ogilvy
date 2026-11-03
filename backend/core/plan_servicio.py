@@ -189,7 +189,8 @@ def detalle(pid: int) -> dict:
             "progreso": p["progreso"], "mensaje": p["mensaje"], "archivo_export": bool(p["archivo_export"]), "exportado_en": p["exportado_en"],
             "archivado_en": p["archivado_en"],
             "cliente": p["cliente"], "generaciones": m.get("generaciones", []),
-            "biblia": m.get("biblia", "electro"), "biblias": X.BIBLIAS, "desde": m.get("desde"), "aprobado": aprobado, "hojas": m.get("hojas", []), "descartadas": len(m.get("descartadas", [])), "descartadas_antes": sum(1 for d in m.get("descartadas", []) if str(d.get("agrupado", "")).startswith("Antes del")), "descartadas_detalle": m.get("descartadas", [])[:60],
+            "biblia": m.get("biblia", "electro"), "biblias": X.BIBLIAS, "desde": m.get("desde"), "hasta": m.get("hasta"), "aprobado": aprobado, "hojas": m.get("hojas", []), "descartadas": len(m.get("descartadas", [])), "descartadas_antes": sum(1 for d in m.get("descartadas", []) if str(d.get("agrupado", "")).startswith("Antes del")),
+            "descartadas_despues": sum(1 for d in m.get("descartadas", []) if str(d.get("agrupado", "")).startswith("Después del")), "descartadas_detalle": m.get("descartadas", [])[:60],
             "avisos": m.get("avisos", []), "ignoradas": m.get("ignoradas", []), "opciones": {**OPCIONES_DEFECTO, **m.get("opciones", {})},
             "marca": PM.de(p["cliente"])["nombre"] if p["cliente"] in PM.MARCAS else "", "tonos": IA.tonos(p["cliente"]), "max_copys": MAX_COPYS, "branding": _branding_publico(m), "referencias": _referencias_publicas(m), "referencias_max": RF.MAX_ARCHIVOS, "ia_activa": bool(IA.clave()),
             "tipos": {k: v for k, v in X.TIPOS.items() if k not in PT.TIPOS}, "piezas": piezas}
@@ -231,8 +232,16 @@ def _desde_de(meta: dict) -> date | None:
         return None
 
 
-def _leer_con_tipos(ruta: Path, tipos: dict, biblia: str = "electro", marca: str = PM.DEFECTO, desde: date | None = None) -> tuple[dict, list[dict]]:
-    r = X.limpiar_biblia(ruta, biblia, marca, desde)
+def _hasta_de(meta: dict) -> date | None:
+    """El día hasta el que se tomó un calendario del mes (si se puso; queda guardado igual que el «desde»)."""
+    try:
+        return date.fromisoformat(meta.get("hasta") or "")
+    except ValueError:
+        return None
+
+
+def _leer_con_tipos(ruta: Path, tipos: dict, biblia: str = "electro", marca: str = PM.DEFECTO, desde: date | None = None, hasta: date | None = None) -> tuple[dict, list[dict]]:
+    r = X.limpiar_biblia(ruta, biblia, marca, desde, hasta)
     for h in r["hojas"]:
         if h["nombre"] in tipos and tipos[h["nombre"]] in X.TIPOS:
             h["tipo"] = tipos[h["nombre"]]
@@ -244,10 +253,12 @@ def _meta_de(r: dict, tipos: dict, opciones: dict, biblia: str = "electro") -> d
             "descartadas": r["descartadas"], "avisos": r["avisos"], "ignoradas": r["ignoradas"], "tipos": tipos, "opciones": opciones}
     if r.get("desde"):
         meta["desde"] = r["desde"]
+    if r.get("hasta"):
+        meta["hasta"] = r["hasta"]
     return meta
 
 
-def crear(nombre: str, contenido: bytes, usuario_id: int, biblia: str = "electro", cliente: str = PM.DEFECTO, desde: str = "") -> int:
+def crear(nombre: str, contenido: bytes, usuario_id: int, biblia: str = "electro", cliente: str = PM.DEFECTO, desde: str = "", hasta: str = "") -> int:
     if cliente not in PM.MARCAS:
         raise ErrorPlan("Ese cliente no tiene plan de medios.")
     if biblia not in X.BIBLIAS:
@@ -256,6 +267,10 @@ def crear(nombre: str, contenido: bytes, usuario_id: int, biblia: str = "electro
         desde_d = date.fromisoformat(desde) if desde else None       # sin día, un calendario del mes toma desde hoy
     except ValueError:
         raise ErrorPlan("El día desde el que se toma el calendario no es una fecha válida.")
+    try:
+        hasta_d = date.fromisoformat(hasta) if hasta else None       # sin día, toma hasta el final del calendario
+    except ValueError:
+        raise ErrorPlan("El día hasta el que se toma el calendario no es una fecha válida.")
     if not contenido[:4] == b"PK\x03\x04":
         raise ErrorPlan("Ese archivo no es un Excel .xlsx. Si es un .xls antiguo, ábrelo en Excel y guárdalo como .xlsx.")
     if len(contenido) > LIMITE_MB * 1024 * 1024:
@@ -274,7 +289,7 @@ def crear(nombre: str, contenido: bytes, usuario_id: int, biblia: str = "electro
     ruta = carpeta / f"{int(time.time())}-{seguro}"
     ruta.write_bytes(contenido)
     try:
-        r, piezas = _leer_con_tipos(ruta, {}, biblia, cliente, desde_d)
+        r, piezas = _leer_con_tipos(ruta, {}, biblia, cliente, desde_d, hasta_d)
     except ValueError as e:
         ruta.unlink(missing_ok=True)
         raise ErrorPlan(str(e))
@@ -364,7 +379,7 @@ def cambiar_tipo(pid: int, hoja: str, tipo: str):
             raise ErrorPlan("El tipo de hoja solo se cambia antes de generar. Sube el archivo de nuevo si necesitas otro.", 409)
         m = _meta(p)
         tipos = {**m.get("tipos", {}), hoja: tipo}
-        r, piezas = _leer_con_tipos(Path(p["ruta"]), tipos, m.get("biblia", "electro"), p["cliente"], _desde_de(m))
+        r, piezas = _leer_con_tipos(Path(p["ruta"]), tipos, m.get("biblia", "electro"), p["cliente"], _desde_de(m), _hasta_de(m))
         if hoja not in {h["nombre"] for h in r["hojas"]}:
             raise ErrorPlan("Esa hoja no existe en el archivo.", 404)
         nuevo = _meta_de(r, tipos, m.get("opciones", dict(OPCIONES_DEFECTO)), m.get("biblia", "electro"))

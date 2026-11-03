@@ -437,7 +437,8 @@ def limpiar_food(ruta: Path, marca: str = PM.DEFECTO) -> dict:
 # ---------------------------------------------------------------------------- calendario del mes (Metro)
 # Metro manda un calendario con todo lo del mes: una hoja por mes y una fila por pieza. La columna MEDIO dice qué es y de qué marca
 # («TV DIGITAL METRO SALE A PARTIR DEL JUEVES EN LA NOCHE (HASTA EL PROXIMO MIERCOLES EN METRO) PAGA POR METRO») y FECHA, el día que sale.
-# Solo se toma desde el día que se elija (por defecto, hoy): lo anterior ya salió.
+# Se toma lo que sale entre el día «desde» (por defecto, hoy) y el día «hasta» (si no se pone, hasta el final): quien sube el archivo
+# elige las fechas, también las de un mes que ya pasó.
 _ENCABEZADOS_MES = [
     ("fecha", r"^fecha$"), ("dia", r"^dia$"), ("medio", r"^medio"), ("desc", r"^descripcion"), ("duracion", r"^duracion"),
     ("vigencia", r"vigencia"), ("regular", r"precio regular"), ("directo", r"^directo"), ("tmc", r"^tmc"), ("puntos", r"precio puntos"),
@@ -555,14 +556,17 @@ def _precio_mes(v, avisos: list[str], donde: str) -> int | None:
     return val
 
 
-def limpiar_mes(ruta: Path, marca: str = PM.DEFECTO, desde: date | None = None) -> dict:
+def limpiar_mes(ruta: Path, marca: str = PM.DEFECTO, desde: date | None = None, hasta: date | None = None) -> dict:
     """Misma salida que `limpiar`, para el calendario del mes. Una «hoja» por mes y medio (TV nacional, TV digital, cuña...), con una pieza
-    por fila. Solo entra lo de la marca y lo que sale desde `desde` (hoy por defecto): los meses que ya pasaron y los días anteriores quedan fuera."""
+    por fila. Solo entra lo de la marca y lo que sale desde `desde` (hoy por defecto) hasta `hasta` (sin tope si no se da): los meses y los
+    días fuera de ese rango quedan fuera."""
     try:
         wb = openpyxl.load_workbook(ruta, data_only=True)
     except Exception as e:
         raise ValueError("No pude abrir el Excel. Guárdalo como .xlsx (Libro de Excel) y vuelve a subirlo.") from e
     desde = desde or hoy_bogota()
+    if hasta and hasta < desde:
+        raise ValueError(f"El día «hasta» ({_fecha_larga(hasta)}) no puede ser antes del día «desde» ({_fecha_larga(desde)}).")
     nom, nom_otra = PM.de(marca)["nombre"], PM.MARCAS[PM.de(marca)["otra"]]["nombre"]
     otra = PM.de(marca)["otra"]
     avisos, descartadas, ignoradas = [], [], []
@@ -585,12 +589,16 @@ def limpiar_mes(ruta: Path, marca: str = PM.DEFECTO, desde: date | None = None) 
         mes_hoja = _mes_de_hoja(ws.title, desde.year)
         if mes_hoja and mes_hoja < (desde.year, desde.month):
             n = sum(1 for f in ws.iter_rows(min_row=h_idx + 1, values_only=True) if cols["desc"] < len(f) and _t(f[cols["desc"]]))
-            avisos.append(f"«{ws.title}» es de un mes que ya pasó ({n} fila{'s' if n != 1 else ''}): no la incluí.")
+            avisos.append(f"«{ws.title}» es de un mes anterior al {_fecha_larga(desde)} ({n} fila{'s' if n != 1 else ''}): no la incluí.")
+            continue
+        if mes_hoja and hasta and mes_hoja > (hasta.year, hasta.month):
+            n = sum(1 for f in ws.iter_rows(min_row=h_idx + 1, values_only=True) if cols["desc"] < len(f) and _t(f[cols["desc"]]))
+            avisos.append(f"«{ws.title}» es de un mes posterior al {_fecha_larga(hasta)} ({n} fila{'s' if n != 1 else ''}): no la incluí.")
             continue
         if not mes_hoja:
             avisos.append(f"No pude saber de qué mes es la hoja «{ws.title}»: la conservé completa, sin filtrar por día.")
         anio, mes = mes_hoja or (desde.year, None)
-        antes = 0
+        antes = despues = 0
         for r_idx, fila in enumerate(ws.iter_rows(min_row=h_idx + 1, values_only=True), h_idx + 1):
             get = lambda k: fila[cols[k]] if k in cols and cols[k] < len(fila) else None  # noqa: E731
             desc = _t(get("desc"))
@@ -612,6 +620,10 @@ def limpiar_mes(ruta: Path, marca: str = PM.DEFECTO, desde: date | None = None) 
             elif fecha < desde:
                 antes += 1
                 descartadas.append({"hoja": ws.title, "agrupado": f"Antes del {_fecha_larga(desde)}", "detalle": f"Sale el {fecha.day}: " + (desc or medio)[:80]})
+                continue
+            elif hasta and fecha > hasta:
+                despues += 1
+                descartadas.append({"hoja": ws.title, "agrupado": f"Después del {_fecha_larga(hasta)}", "detalle": f"Sale el {fecha.day}: " + (desc or medio)[:80]})
                 continue
             canal = _canal_de_medio(cabeza)
             if canal is None:
@@ -647,6 +659,8 @@ def limpiar_mes(ruta: Path, marca: str = PM.DEFECTO, desde: date | None = None) 
             h["dinamicas"].append([base])
         if antes:
             avisos.append(f"«{ws.title}»: dejé fuera {antes} fila{'s' if antes != 1 else ''} que salen antes del {_fecha_larga(desde)}.")
+        if despues:
+            avisos.append(f"«{ws.title}»: dejé fuera {despues} fila{'s' if despues != 1 else ''} que salen después del {_fecha_larga(hasta)}.")
     if not leidas:
         raise NoEsCalendario("No encontré la tabla del calendario del mes (columnas FECHA, MEDIO y Descripción). ¿Es el archivo correcto?")
     if sin_marca:
@@ -654,13 +668,15 @@ def limpiar_mes(ruta: Path, marca: str = PM.DEFECTO, desde: date | None = None) 
     if sin_fecha:
         avisos.append(f"{sin_fecha} fila(s) no tienen un día de salida que pueda leer: las conservé sin filtrar por día.")
     if not hojas:
-        raise ValueError(f"En este calendario no hay nada de {nom} desde el {_fecha_larga(desde)} en adelante. "
-                         "Cambia el día de inicio o revisa que sea el calendario del mes correcto.")
+        rango = f"entre el {_fecha_larga(desde)} y el {_fecha_larga(hasta)}" if hasta else f"desde el {_fecha_larga(desde)} en adelante"
+        raise ValueError(f"En este calendario no hay nada de {nom} {rango}. "
+                         "Cambia las fechas o revisa que sea el calendario del mes correcto.")
     orden = list(_CANAL_MES)
     lista = [hojas[k] for k in sorted(hojas, key=lambda k: (k[0], orden.index(k[1])))]
     # si todas las piezas de un medio dicen la misma duración («10 segundos»), esa es la del plan
     unicas = {c: next(iter(v)) for c, v in duraciones.items() if len(v) == 1 and c in ("spot", "cuna")}
-    return {"hojas": lista, "descartadas": descartadas, "avisos": avisos, "ignoradas": ignoradas, "desde": desde.isoformat(), "duraciones": unicas}
+    return {"hojas": lista, "descartadas": descartadas, "avisos": avisos, "ignoradas": ignoradas, "desde": desde.isoformat(),
+            "hasta": hasta.isoformat() if hasta else None, "duraciones": unicas}
 
 
 def _fechas_vigencia(vigencia: str, anio: int) -> tuple[date | None, date | None]:
@@ -669,12 +685,12 @@ def _fechas_vigencia(vigencia: str, anio: int) -> tuple[date | None, date | None
     return fechas_de(vigencia, anio)
 
 
-def limpiar_biblia(ruta: Path, biblia: str = "electro", marca: str = PM.DEFECTO, desde: date | None = None) -> dict:
+def limpiar_biblia(ruta: Path, biblia: str = "electro", marca: str = PM.DEFECTO, desde: date | None = None, hasta: date | None = None) -> dict:
     """Lee el Excel que eligió la persona. Si es de otra biblia lo dice en vez de leerlo mal. El calendario del mes no se parece a las
     otras dos, así que si eligieron Electro o Food y el archivo es el calendario, se lee como lo que es. El resultado trae la `biblia` con la que se leyó."""
     if biblia not in BIBLIAS:
         raise ValueError("Elige si el Excel es de Electro, de Food o el calendario del mes.")
-    lector = {"electro": lambda: limpiar(ruta, marca), "food": lambda: limpiar_food(ruta, marca), "mes": lambda: limpiar_mes(ruta, marca, desde)}
+    lector = {"electro": lambda: limpiar(ruta, marca), "food": lambda: limpiar_food(ruta, marca), "mes": lambda: limpiar_mes(ruta, marca, desde, hasta)}
     usada, aviso = biblia, ""
     try:
         r = lector[biblia]()

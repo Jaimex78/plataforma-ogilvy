@@ -89,14 +89,14 @@ def crear_tarjeta(d: PlanTarjeta, u: dict = Depends(TARJETA)):
 
 
 @router.post("/api/plan", dependencies=CSRF)
-async def subir(archivo: UploadFile = File(...), biblia: str = Form("electro"), desde: str = Form(""), cliente: str = "jumbo", u: dict = Depends(PLAN)):
+async def subir(archivo: UploadFile = File(...), biblia: str = Form("electro"), desde: str = Form(""), hasta: str = Form(""), cliente: str = "jumbo", u: dict = Depends(PLAN)):
     # `cliente` va en la URL (?cliente=metro): es el mismo valor con el que PLAN revisó el permiso
     datos = await archivo.read()
     try:
-        pid = await run_in_threadpool(S.crear, archivo.filename or "plan.xlsx", datos, u["id"], biblia, cliente, desde)
+        pid = await run_in_threadpool(S.crear, archivo.filename or "plan.xlsx", datos, u["id"], biblia, cliente, desde, hasta)
     except S.ErrorPlan as e:
         _err(e)
-    seg.auditar(u, "plan_subir", str(pid), f"{cliente} {biblia}: " + (archivo.filename or ""))
+    seg.auditar(u, "plan_subir", str(pid), f"{cliente} {biblia}: " + (archivo.filename or "") + (f" ({desde or 'hoy'} a {hasta or 'el final'})" if biblia == "mes" else ""))
     return S.detalle(pid)
 
 
