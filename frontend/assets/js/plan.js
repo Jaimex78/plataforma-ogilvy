@@ -82,6 +82,7 @@ export function montar(ctx, h) {
   X = ctx;
   const c = X.cliente();
   if (c && c.slug !== 'tarjeta') M = { slug: c.slug, nombre: c.nombre };
+  if (h.startsWith('#/plan/bitacora')) return vistaBitacora();
   const m = h.match(/^#\/(?:plan|ppt)\/(\d+)/);
   if (m) return vistaDetalle(+m[1]);
   return h.startsWith('#/ppt') ? vistaListaTarjeta() : vistaLista();
@@ -154,10 +155,13 @@ const esDescuento = d => d.biblia === 'food' || (d.biblia === 'mes' && d.llamado
 async function vistaLista() {
   const items = await X.api('/plan?cliente=' + M.slug);
   const EST = { limpio: 'Por generar', generando: 'Escribiendo', listo: 'Con propuestas', error: 'Con error' };
+  const conPlantillas = (X.yo().clientes || []).some(k => k.slug === M.slug && k.modulos.some(m => m.id === 'plantillas'));
   X.shell(`${X.tit(X.esc(M.nombre), tituloPlan())}
+    <div class="bit-acceso"><a class="btn sm ghost" href="#/plan/bitacora">Bitácora de aprendizaje</a></div>
     <ol class="pasos"><li>Sube el Excel de ${X.esc(M.nombre)}</li><li>Revisa y ajusta los textos</li><li>Da el check y baja la PPT</li></ol>
     <div class="biblias" role="radiogroup" aria-label="¿Qué Excel vas a subir?"><div class="cap">1. ¿Qué Excel vas a subir?</div>
-      <div class="biblias-fila">${biblias().map(([k, b]) => `<button type="button" class="biblia" role="radio" aria-checked="false" data-biblia="${k}"><b>${b.nombre}</b><span>${b.desc}</span></button>`).join('')}</div></div>
+      <div class="biblias-fila">${biblias().map(([k, b]) => `<button type="button" class="biblia" role="radio" aria-checked="false" data-biblia="${k}"><b>${b.nombre}</b><span>${b.desc}</span></button>`).join('')}</div>
+      ${conPlantillas ? '<p class="sm muted" style="margin-top:10px">¿El Excel del cliente viene con otra estructura? <a href="#/plantillas">Baja la plantilla</a> y pasa ahí sus filas.</p>' : ''}</div>
     <div class="fechas" id="lDesde" hidden><div class="cap">¿Qué fechas quieres armar?</div>${fechasHtml('fechasSubida', hoyISO(), '')}</div>
     <label class="zona bloqueada" id="zPlan"><strong>2. Elige qué Excel es</strong><span class="sm muted" id="zAyuda">${biblias().map(([, b]) => b.nombre).join(', ').replace(/, ([^,]*)$/, ' o $1')}, y aquí subes el Excel.</span><input type="file" accept=".xlsx" disabled></label>
     <div class="continuar" id="cCont" hidden><div class="arch"><b id="cNombre"></b><span class="sm muted" id="cInfo"></span></div>
@@ -999,6 +1003,107 @@ export async function panelBackup(ctx, el) {
 }
 
 
+// ---------------------------------------------------------------- bitácora de aprendizaje
+// Lo que el equipo aprueba, cambia a mano y le pide ajustar a la IA, a la vista de todos. La IA lo usa al redactar; quien no quiera que se aprenda algo lo quita
+// (deja de usarse, pero se conserva en «Quitados» y se puede volver a poner).
+const VISTAS_BIT = [['todo', 'Todo'], ['aprobado', 'Aprobados'], ['editado', 'Cambios a mano'], ['ajuste', 'Ajustes con IA'], ['quitado', 'Quitados']];
+const CLASE_BIT = { aprobado: ['ok', 'Aprobado'], editado: ['azul', 'Cambio a mano'], ajuste: ['rev', 'Ajuste con IA'] };
+const VACIO_BIT = {
+  todo: 'Todavía no hay nada. Se llena cuando den el check a un plan, cambien un texto a mano o le pidan un ajuste a la IA.',
+  aprobado: 'Todavía no hay textos aprobados. Se guardan al dar el check a un plan o al descargar su Excel.',
+  editado: 'Todavía no hay cambios a mano. Aparecen cuando alguien corrige un texto que escribió la IA.',
+  ajuste: 'Todavía no hay ajustes con IA. Aparecen cuando alguien le pide a la IA un cambio concreto, como «más corto».',
+  quitado: 'No has quitado nada: todo lo que hay en la bitácora se está usando.',
+};
+
+async function vistaBitacora() {
+  let vista = 'todo', tipo = '', B = null;
+  const abiertas = new Set();
+  const cargar = async (mas = false) => {
+    const q = new URLSearchParams({ cliente: M.slug, clase: vista, desplazar: mas ? B.entradas.length : 0 });
+    if (tipo) q.set('tipo', tipo);
+    const d = await X.api('/plan-bitacora?' + q);
+    B = mas ? { ...d, entradas: [...B.entradas, ...d.entradas] } : d;
+  };
+  await cargar();
+  const total = c => c.aprobado + c.editado + c.ajuste;
+  const cuentaDe = k => k === 'todo' ? total(B.cuenta) : B.cuenta[k];
+  X.shell(`<a class="sm volver bit-volver" href="#/plan">← ${X.esc(nomPlan())}</a>
+    ${X.tit(X.esc(M.nombre), 'Bitácora de <b>aprendizaje</b>')}
+    <p class="sm muted bit-intro">Aquí queda lo que aprueban y cambian en los textos de ${X.esc(M.nombre)}. La IA lo mira para escribir más parecido a lo que les gusta. Lo que no deba aprender, quítalo: deja de usarse y no se pierde.</p>
+    <div id="bitAviso"></div><div id="bitBarra"></div><div id="bitLista"></div><div id="bitDiag"></div>`, 'm-plan_medios');
+  const detalleEntrada = e => {
+    const nota = (e.activo ? '' : `<p class="xs muted">${e.quitado_por ? X.esc(e.quitado_por) + ' lo quitó' : 'Se quitó'} el ${X.fecha(e.quitado_en, true)}. No se usa al escribir.</p>`)
+      + `<div class="botones" style="margin-top:14px"><button type="button" class="btn sm ghost" data-poner="${e.id}" data-accion="${e.activo ? 'quitar' : 'poner'}">${e.activo ? 'Quitar de lo que aprende' : 'Volver a poner'}</button></div>`;
+    const plan = e.plan_id ? `<a href="#/plan/${e.plan_id}">${X.esc(e.plan_nombre || 'Abrir el plan')}</a>` : X.esc(e.plan_nombre || '');
+    const meta = `<p class="sm muted">Plan ${plan}${e.campana ? ` · campaña «${X.esc(e.campana)}»` : ''}${e.tono ? ` · tono: ${X.esc(e.tono)}` : ''}</p>`;
+    if (e.clase === 'aprobado') {
+      return `${meta}<dl class="bit-campos">${(e.campos || []).map(c => `<dt>${X.esc(c.etiqueta)}</dt><dd>${X.esc(c.texto)}</dd>`).join('')}</dl>
+        <p class="xs muted" style="margin-top:12px">${e.origen === 'editado' ? 'Se aprobó con cambios hechos por el equipo.' : 'Se aprobó como lo propuso la IA.'}</p>${nota}`;
+    }
+    return `${meta}${e.indicacion ? `<p class="bit-pidio"><b>Pidieron:</b> «${X.esc(e.indicacion)}»</p>` : ''}
+      ${e.cambios.map(c => `<div class="bit-par"><div><span class="cap">${X.esc(c.etiqueta)} · antes</span><p>${X.esc(c.antes)}</p></div><div><span class="cap">${X.esc(c.etiqueta)} · después</span><p>${X.esc(c.despues)}</p></div></div>`).join('')}${nota}`;
+  };
+  const entrada = e => {
+    const [cls, nom] = CLASE_BIT[e.clase];
+    const prev = e.clase === 'aprobado' ? (e.campos || []).map(c => c.texto).join(' · ')
+      : e.clase === 'ajuste' ? `Pidieron «${e.indicacion}»` : `«${e.cambios[0].antes}» → «${e.cambios[0].despues}»`;
+    return `<details class="pz bit${e.activo ? '' : ' quitada'}" data-id="${e.id}" ${abiertas.has(e.id) ? 'open' : ''}>
+      <summary><span class="pz-ico"><svg viewBox="0 0 24 24">${ICONO[e.tipo] || ICONO.otro}</svg></span>
+        <span class="pz-tit"><b>${X.esc(corto(e.titulo.startsWith(e.tipo_nombre) ? e.titulo : `${e.tipo_nombre} · ${e.titulo}`, 80))}</b>
+          <span class="pz-sub"><span class="bit-clase">${nom} · </span>${e.por ? X.esc(e.por) + ' · ' : ''}${X.fecha(e.ts, true)}${e.tono ? ' · ' + X.esc(e.tono) : ''}</span>
+          <span class="pz-prev">${X.esc(corto(prev, 150))}</span></span>
+        <span class="pz-est"><span class="tag ${cls}">${nom}</span><button type="button" class="btn sm ghost" data-poner="${e.id}" data-accion="${e.activo ? 'quitar' : 'poner'}">${e.activo ? 'Quitar' : 'Volver a poner'}</button></span><i class="pz-chev"></i></summary>
+      <div class="pz-cuerpo">${detalleEntrada(e)}</div></details>`;
+  };
+  const pintar = () => {
+    const c = B.cuenta, hayAlgo = total(c) + c.quitado > 0;
+    X.$('bitAviso').innerHTML = B.hay_llave ? '' : '<div class="aviso warn">Sin la llave de OpenAI los textos son de ejemplo y no se aprende de ellos. Cuando la administración la pegue en Configuración, la bitácora empezará a llenarse.</div>';
+    X.$('bitBarra').innerHTML = !hayAlgo ? '' : `<div class="bit-barra"><div class="bit-tabs" role="tablist" aria-label="Qué ver en la bitácora">${VISTAS_BIT.map(([k, t]) => `<button type="button" class="bit-tab${k === vista ? ' on' : ''}" role="tab" aria-selected="${k === vista}" data-vista="${k}">${t}<span>${cuentaDe(k)}</span></button>`).join('')}</div>
+      <select id="bitTipo" aria-label="Tipo de pieza"><option value="">Todas las piezas</option>${Object.entries({ spot: 'Spot de TV', cuna: 'Cuña de radio', digital: 'Digital', social: 'Redes sociales', whatsapp: 'WhatsApp', mail: 'Mail' }).map(([k, t]) => `<option value="${k}" ${k === tipo ? 'selected' : ''}>${t}${B.tipos[k] ? ` (${B.tipos[k]})` : ''}</option>`).join('')}</select></div>
+      ${(vista === 'todo' || vista === 'aprobado') && B.tonos.length ? `<p class="sm muted bit-tonos">Tonos que más aprueban: ${B.tonos.map(t => `<b>${X.esc(t.tono)}</b> (${t.n})`).join(' · ')}</p>` : ''}`;
+    X.$('bitLista').innerHTML = B.entradas.length ? B.entradas.map(entrada).join('') + (B.hay_mas ? '<div class="bit-mas"><button type="button" class="btn ghost" id="bitMas">Ver más</button></div>' : '')
+      : `<div class="vacio" style="margin-top:12px"><p>${X.esc(tipo && hayAlgo ? 'No hay nada de ese tipo de pieza en esta vista.' : VACIO_BIT[vista])}</p></div>`;
+    X.$('bitDiag').innerHTML = !B.diagramaciones.length || vista === 'quitado' ? '' : `<details class="panel resumen" style="margin-top:22px"><summary><h2>Diagramaciones que prefieren</h2><span class="tag gris">${B.diagramaciones.length}</span></summary>
+      <div class="resumen-cuerpo"><p class="sm muted" style="margin-bottom:10px">La plataforma propone primero la que más se deja para cada tipo de campaña. Quita la que no quieras que siga proponiendo.</p>
+      <div class="t-scroll"><table class="t apila"><tr><th>Pieza</th><th>Tipo de campaña</th><th>Diagramación</th><th>Veces</th><th></th></tr>
+      ${B.diagramaciones.map((d, i) => `<tr><td>${d.tipo === 'mail' ? 'Mail' : 'Digital'}</td><td data-l="Campaña">${X.esc(d.campana || 'Sin tipo de campaña')}</td><td data-l="Diagramación">${X.esc(d.nombre)}</td><td data-l="Veces">${d.veces}</td><td class="der"><button type="button" class="btn sm ghost" data-diag="${i}">Quitar</button></td></tr>`).join('')}</table></div></div></details>`;
+    enlazar();
+  };
+  const enlazar = () => {
+    document.querySelectorAll('[data-vista]').forEach(b => b.onclick = async () => { vista = b.dataset.vista; try { await cargar(); pintar(); } catch (x) { X.toast(x.message, true); } });
+    const sel = X.$('bitTipo');
+    if (sel) sel.onchange = async () => { tipo = sel.value; try { await cargar(); pintar(); } catch (x) { X.toast(x.message, true); } };
+    const mas = X.$('bitMas');
+    if (mas) mas.onclick = async () => { mas.disabled = true; try { await cargar(true); pintar(); } catch (x) { X.toast(x.message, true); mas.disabled = false; } };
+    document.querySelectorAll('details.bit').forEach(d => d.ontoggle = () => { d.open ? abiertas.add(+d.dataset.id) : abiertas.delete(+d.dataset.id); });
+    document.querySelectorAll('[data-poner]').forEach(b => b.onclick = async ev => {
+      ev.preventDefault(); ev.stopPropagation();
+      const id = +b.dataset.poner, poner = b.dataset.accion === 'poner';
+      b.disabled = true;
+      try {
+        await X.api(`/plan-bitacora/${id}?cliente=${M.slug}`, { method: 'PUT', body: { activo: poner } });
+        const e = B.entradas.find(x => x.id === id);
+        B.entradas = B.entradas.filter(x => x.id !== id);
+        B.cuenta[e.clase] += poner ? 1 : -1; B.cuenta.quitado += poner ? -1 : 1;
+        X.toast(poner ? 'Listo: vuelve a contar.' : 'Listo: ya no lo aprende. Sigue en «Quitados» por si te arrepientes.');
+        pintar();
+      } catch (x) { X.toast(x.message, true); b.disabled = false; }
+    });
+    document.querySelectorAll('[data-diag]').forEach(b => b.onclick = async () => {
+      const d = B.diagramaciones[+b.dataset.diag];
+      b.disabled = true;
+      try {
+        await X.api(`/plan-bitacora/diagramacion/olvidar?cliente=${M.slug}`, { method: 'POST', body: { tipo: d.tipo, campana: d.campana, diag: d.diag } });
+        B.diagramaciones.splice(+b.dataset.diag, 1);
+        X.toast('Listo: ya no la prefiere para ese tipo de campaña.');
+        pintar();
+      } catch (x) { X.toast(x.message, true); b.disabled = false; }
+    });
+  };
+  pintar();
+}
+
 // Lo que la plataforma ha aprendido de cómo le gustan las cosas al cliente (solo administración).
 export async function panelAprendizaje(ctx, el, cliente = 'jumbo') {
   X = ctx;
@@ -1006,7 +1111,7 @@ export async function panelAprendizaje(ctx, el, cliente = 'jumbo') {
   const NOM = { spot: 'spots', cuna: 'cuñas', digital: 'digitales', social: 'redes sociales', whatsapp: 'WhatsApp', mail: 'mails' };
   const total = Object.values(d.copys_aprobados).reduce((a, b) => a + b, 0);
   el.innerHTML = `<div class="panel"><h2>Lo que ha aprendido el plan de medios</h2>
-    <p class="sm muted" style="margin-bottom:14px">Cada vez que alguien descarga un Excel, la plataforma recuerda dos cosas: qué diagramación dejó para cada tipo de campaña y los copys que quedaron en el plan. Así propone primero la diagramación que más se ha dejado y le muestra a la IA ejemplos de textos que ya pasaron. Los textos de ejemplo (sin llave de OpenAI) nunca se aprenden.</p>
+    <p class="sm muted" style="margin-bottom:14px">La plataforma recuerda qué diagramación dejan para cada tipo de campaña, los copys que aprueban (al dar el check o descargar el Excel) y lo que cambian a mano o le piden ajustar a la IA. Así propone primero la diagramación que más se deja y le muestra a la IA ejemplos y correcciones del equipo. Los textos de ejemplo (sin llave de OpenAI) nunca se aprenden. El equipo ve todo esto en la <a href="#/plan/bitacora">Bitácora de aprendizaje</a> y puede quitar lo que no quiera que se aprenda.</p>
     <h3 style="font-size:14px;margin:8px 0">Diagramaciones que más se dejan</h3>
     ${d.diagramaciones.length ? `<table class="t"><tr><th>Pieza</th><th>Tipo de campaña</th><th>Diagramación</th><th>Veces</th></tr>${d.diagramaciones.map(x => `<tr><td>${x.tipo === 'mail' ? 'Mail' : 'Digital'}</td><td>${X.esc(x.campana || 'Sin tipo de campaña')}</td><td>${X.esc(x.nombre)}</td><td>${x.veces}</td></tr>`).join('')}</table>` : '<p class="muted sm">Todavía no hay nada. Se llena cuando se descargan los primeros Excel.</p>'}
     <h3 style="font-size:14px;margin:18px 0 8px">Copys guardados como ejemplo</h3>
@@ -1014,7 +1119,7 @@ export async function panelAprendizaje(ctx, el, cliente = 'jumbo') {
     <div class="botones"><button class="btn sm ghost" id="apOlvida" ${d.diagramaciones.length || total ? '' : 'disabled'}>Borrar lo aprendido</button></div>
     <p class="xs muted" style="margin-top:8px">Borrarlo no toca ningún plan: solo vuelve a empezar la memoria. Las diagramaciones vuelven a variar según la campaña.</p></div>`;
   X.$('apOlvida').onclick = async () => {
-    if (!confirm('Se borra lo que la plataforma ha aprendido de diagramaciones y copys. Los planes no cambian. ¿Continuar?')) return;
+    if (!confirm('Se borra TODO lo que la plataforma ha aprendido, incluida la bitácora del equipo (aprobados, cambios y ajustes, también lo que quitaron). Los planes no cambian. ¿Continuar?')) return;
     try { await X.api('/plan-aprendizaje?cliente=' + cliente, { method: 'DELETE' }); X.toast('Listo: empieza de cero.'); panelAprendizaje(ctx, el, cliente); } catch (e) { X.toast(e.message, true); }
   };
 }

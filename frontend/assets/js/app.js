@@ -141,6 +141,7 @@ const IC = {
   reportes: '<path d="M4 20V11M10 20V4M16 20v-7M22 20H2"/>',
   historial: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
   plan: '<path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/><path d="M9 12h6M9 16h4"/>',
+  plantillas: '<path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/><path d="M12 11v6M9 14.5l3 3 3-3"/>',
   dashboard: '<rect x="3" y="3" width="8" height="10" rx="2"/><rect x="13" y="3" width="8" height="6" rx="2"/><rect x="13" y="11" width="8" height="10" rx="2"/><rect x="3" y="15" width="8" height="6" rx="2"/>',
   clientes: '<path d="M4 21V8l8-5 8 5v13"/><path d="M9 21v-6h6v6M8 11h.01M12 11h.01M16 11h.01"/>',
 };
@@ -1058,6 +1059,7 @@ const ACC = { respaldo_manual: 'Hizo un respaldo', respaldo_descargado: 'Descarg
   biblioteca_quitar: 'Quitó una matriz', crear_usuario: 'Creó un usuario', invitacion_creada: 'Creó un enlace para crear una contraseña', invitacion_aceptada: 'Creó su contraseña con un enlace', restablecer_clave: 'Restableció una contraseña', activar_usuario: 'Activó un usuario', desactivar_usuario: 'Desactivó un usuario',
   configuracion: 'Cambió la configuración', retencion_manual: 'Borró archivos antiguos', retencion_automatica: 'Borrado automático de archivos', exportar_actividad: 'Exportó la actividad',
   plan_subir: 'Subió un plan de medios', plan_tipo_hoja: 'Cambió el tipo de una hoja del plan', plan_fechas: 'Cambió las fechas del calendario del plan', plan_generar: 'Generó los copys del plan', plan_editar: 'Editó un copy del plan', plan_regenerar: 'Pidió otra propuesta de un copy', plan_restaurar: 'Volvió a una versión anterior de un copy', plan_excel: 'Armó el Excel del plan', plan_opciones_copy: 'Definió cuántas opciones de copy por categoría', plan_opcion: 'Eligió una opción de copy', plan_ajustar: 'Ajustó un texto con IA', plan_diagramacion: 'Cambió la diagramación de un boceto', plan_aprobar: 'Dio el check a un plan', plan_tarjeta_crear: 'Armó una PPT de ofertas de Tarjeta', iniciar_campana: 'Inició una campaña de Jumbo y Metro', creativo_look: 'Subió el look de una PPT', creativo_look_quitado: 'Quitó el look de una PPT', creativo_arte: 'Subió PNG finales de una PPT', creativo_arte_quitado: 'Quitó un PNG final', creativo_armado: 'Ajustó cómo se arma la PPT del cliente', enlace_json_creado: 'Creó un enlace .json para Illustrator', enlace_json_renovado: 'Renovó un enlace .json', enlace_json_quitado: 'Quitó un enlace .json', plan_aprobar_quitado: 'Quitó el check de un plan', plan_referencia: 'Adjuntó material de referencia a un plan', plan_referencia_quitada: 'Quitó material de referencia de un plan',
+  plan_bitacora_quitar: 'Quitó algo de la bitácora de aprendizaje', plan_bitacora_poner: 'Volvió a poner algo en la bitácora de aprendizaje',
   plan_estilo: 'Cambió el tono o las instrucciones de un plan', plan_ocultar: 'Ocultó una pieza de un plan', biblioteca_libro: 'Subió un libro de matrices', cuadro_subir: 'Subió una pauta para el cuadro de materiales',
   plan_backup_manual: 'Pasó Excel del plan al backup', plan_backup_automatico: 'Pasó Excel del plan al backup (automático)' };
 const GRUPOS = [['', 'Todas'], ['login', 'Ingresos'], ['subir', 'Subidas'], ['generar', 'Generaciones'], ['descargar', 'Descargas'], ['biblioteca', 'Biblioteca'], ['verificar', 'Verificaciones'], ['configuracion', 'Configuración']];
@@ -1121,6 +1123,13 @@ async function route() {
       if (!(yo.clientes || []).some(c => c.slug === 'puntos' && c.modulos.some(x => x.id === 'cuadro_materiales'))) return go('#/');
       if (clienteSlug !== 'puntos') elegirCliente('puntos');
       return (await import('./puntos.js' + V)).montar(ctxModulo(), h);
+    }
+    if (h.startsWith('#/plantillas')) {
+      // las plantillas de Excel son de la marca que las tenga: se queda en el cliente activo si las tiene; si no, el primero que las tenga
+      const conPlantillas = (yo.clientes || []).filter(c => c.modulos.some(x => x.id === 'plantillas'));
+      if (!conPlantillas.length) return go('#/');
+      if (!conPlantillas.some(c => c.slug === clienteSlug)) elegirCliente(conPlantillas[0].slug);
+      return (await import('./plantillas.js' + V)).montar(ctxModulo());
     }
     if (h.startsWith('#/ppt')) { if (!tengo('generar')) return go('#/'); enTarjeta(); return (await import('./plan.js' + V)).montar(ctxModulo(), h); }
     if (h.startsWith('#/plan')) {

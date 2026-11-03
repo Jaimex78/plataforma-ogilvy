@@ -74,6 +74,14 @@ def tonos(marca: str = PM.DEFECTO) -> list[dict]:
     return [{"clave": k, "nombre": v["nombre"].replace("la marca", nom), "desc": v["desc"]} for k, v in TONOS.items()]
 
 
+def etiqueta_tono(opciones: dict) -> str:
+    """El tono del plan como se lee en la bitácora: el nombre de la opción, o lo que escribió la persona si eligió «Otro»."""
+    tono = opciones.get("tono") or "defecto"
+    if tono == "otro":
+        return re.sub(r"\s+", " ", (opciones.get("tono_texto") or "").strip())[:60] or "Otro"
+    return TONOS.get(tono, TONOS["defecto"])["nombre"].replace("la marca", PM.de(opciones.get("marca"))["nombre"])
+
+
 def estilo(opciones: dict) -> str:
     """El bloque de «cómo escribir» de este plan: tono, instrucciones y documento de branding. Vacío si no hay nada que decir.
     Va después de los datos de la pieza y siempre queda por debajo de ellos: el estilo nunca cambia una cifra, una marca ni una condición."""
@@ -394,6 +402,14 @@ def _bloque_ejemplos(ejemplos: list[dict] | None) -> str:
             "no copies sus datos, precios, marcas ni fechas; los datos de esta pieza son los de abajo.\n" + lineas)
 
 
+def _bloque_lecciones(lecciones: list[str] | None) -> str:
+    """Cambios que el equipo hizo a textos anteriores: muestran qué corrigen y qué prefieren, sin darles datos nuevos."""
+    if not lecciones:
+        return ""
+    return ("\n\nCambios que el equipo hizo a textos anteriores de este mismo tipo. Muestran qué corrigen y qué prefieren (largo, tono, palabras, forma): aplica esa preferencia al escribir. "
+            "Son ejemplos de estilo: no copies sus datos, precios, marcas ni fechas, y nunca cambies los datos de esta pieza.\n" + "\n".join(f"- {l}" for l in lecciones[:6]))
+
+
 def _bloque_previas(previas: list[dict] | None) -> str:
     if not previas:
         return ""
@@ -403,12 +419,12 @@ def _bloque_previas(previas: list[dict] | None) -> str:
 
 
 def _prompt(tipo: str, dinamicas: list[list[dict]], opciones: dict, indicacion: str, actual: dict | None = None,
-            previas: list[dict] | None = None, ejemplos: list[dict] | None = None) -> tuple[str, list[str]]:
+            previas: list[dict] | None = None, ejemplos: list[dict] | None = None, lecciones: list[str] | None = None) -> tuple[str, list[str]]:
     M = PM.de(opciones.get("marca"))
     ref = _refs()
     de_otra = M["slug"] != "jumbo"     # las referencias son piezas reales de Jumbo: a Metro solo le sirven de estructura y largo
     quien = f"de cómo escribe {M['nombre']}" if not de_otra else "de estructura y largo (son piezas de Jumbo, otra marca del grupo: no copies su voz, sus frases, su nombre ni sus datos)"
-    extra = estilo(opciones) + _bloque_ejemplos(ejemplos) + _bloque_previas(previas)
+    extra = estilo(opciones) + _bloque_ejemplos(ejemplos) + _bloque_lecciones(lecciones) + _bloque_previas(previas)
     if indicacion.strip():
         if actual:   # pidió cambiar algo concreto: se parte de lo que hay y se cambia solo eso
             extra += (f"\n\nTexto actual de esta pieza, que la persona quiere cambiar:\n{_json(actual)}\n"
@@ -538,7 +554,7 @@ def _sin_llave(opciones: dict) -> str:
 
 
 def generar(tipo: str, dinamicas: list[list[dict]], opciones: dict, indicacion: str = "", actual: dict | None = None,
-            previas: list[dict] | None = None, ejemplos: list[dict] | None = None) -> tuple[dict, str]:
+            previas: list[dict] | None = None, ejemplos: list[dict] | None = None, lecciones: list[str] | None = None) -> tuple[dict, str]:
     """Devuelve (copy, origen). origen: 'ia' con llave, 'muestra' sin llave, 'datos' en Tarjeta (sale de la matriz)."""
     if tipo not in X.CON_COPY:
         return {}, "sin_copy"
@@ -551,7 +567,7 @@ def generar(tipo: str, dinamicas: list[list[dict]], opciones: dict, indicacion: 
         if indicacion.strip():   # un texto de ejemplo no puede obedecer una instrucción: mejor decirlo que devolver lo mismo
             raise ErrorIA("Sin la llave de OpenAI no puedo aplicar tus instrucciones: los textos son de ejemplo. " + _sin_llave(opciones))
         return muestra(tipo, dinamicas, opciones), "muestra"
-    usuario, campos = _prompt(tipo, dinamicas, opciones, indicacion, actual, previas, ejemplos)
+    usuario, campos = _prompt(tipo, dinamicas, opciones, indicacion, actual, previas, ejemplos, lecciones)
     copy = _llamar_ia(_guia(opciones) + "\n\nResponde solo con el JSON pedido.", usuario, campos)
     # Spots y cuñas: si se pasa de largo, un solo reintento pidiendo recortar.
     if tipo in ("spot", "cuna"):
@@ -563,7 +579,7 @@ def generar(tipo: str, dinamicas: list[list[dict]], opciones: dict, indicacion: 
 
 
 def ajustar_campo(tipo: str, dinamicas: list[list[dict]], opciones: dict, copy: dict, campo: str, indicacion: str,
-                  ejemplos: list[dict] | None = None) -> str:
+                  ejemplos: list[dict] | None = None, lecciones: list[str] | None = None) -> str:
     """Reescribe UN solo campo de la pieza con lo que pide la persona. Los demás campos no se tocan."""
     n_bl = len(dinamicas) if tipo == "mail" else 0
     etiqueta = next((f["etiqueta"] for f in campos_de(tipo, n_bl) if f["clave"] == campo), None)
@@ -573,7 +589,7 @@ def ajustar_campo(tipo: str, dinamicas: list[list[dict]], opciones: dict, copy: 
         raise ErrorIA("En la PPT de Tarjeta no se usa IA: el texto sale de la matriz. Edítalo a mano si hace falta.")
     if not clave():
         raise ErrorIA("Sin la llave de OpenAI no puedo ajustar el texto con IA: los textos son de ejemplo. " + _sin_llave(opciones))
-    base, _ = _prompt(tipo, dinamicas, opciones, "", None, None, ejemplos)
+    base, _ = _prompt(tipo, dinamicas, opciones, "", None, None, ejemplos, lecciones)
     usuario = (base + f"\n\nTexto actual de la pieza:\n{_json(copy)}\n\n"
                f"Vas a reescribir SOLO el campo «{etiqueta}» ({campo}). Los demás campos no cambian: no los devuelvas. "
                f"Cambio que pide la persona, aplícalo exactamente y deja igual lo que no menciona: {indicacion.strip()}\n"

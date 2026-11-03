@@ -166,6 +166,11 @@ def _columnas(fila) -> dict[str, int]:
     return cols
 
 
+def _es_instrucciones(ws) -> bool:
+    """La hoja «Instrucciones» de las plantillas de la plataforma explica cómo llenarlas: no es parte del plan y no se avisa de ella."""
+    return norm(ws.title).strip() == "instrucciones"
+
+
 def _oculta(ws, r_idx: int) -> bool:
     """La fila está oculta en el Excel (a mano o por un filtro). Quien arma el archivo oculta lo que no debe tomarse: no se lee ni se muestra."""
     d = ws.row_dimensions.get(r_idx)
@@ -280,6 +285,8 @@ def limpiar(ruta: Path, marca: str = PM.DEFECTO) -> dict:
     for ws in wb.worksheets:
         if ws.sheet_state != "visible":
             avisos.append(f"La hoja «{ws.title}» está oculta en el Excel del cliente: no la incluí.")
+            continue
+        if _es_instrucciones(ws):
             continue
         leida = leer_hoja(ws)
         if leida is None:
@@ -397,6 +404,8 @@ def limpiar_food(ruta: Path, marca: str = PM.DEFECTO) -> dict:
     for ws in wb.worksheets:
         if ws.sheet_state != "visible":
             avisos.append(f"La hoja «{ws.title}» está oculta en el Excel del cliente: no la incluí.")
+            continue
+        if _es_instrucciones(ws):
             continue
         enc = _buscar_encabezado_food(ws)
         if not enc:
@@ -600,6 +609,8 @@ def limpiar_mes(ruta: Path, marca: str = PM.DEFECTO, desde: date | None = None, 
     for ws in wb.worksheets:
         if ws.sheet_state != "visible":
             avisos.append(f"La hoja «{ws.title}» está oculta en el Excel del cliente: no la incluí.")
+            continue
+        if _es_instrucciones(ws):
             continue
         enc = _buscar_encabezado_mes(ws)
         if not enc:

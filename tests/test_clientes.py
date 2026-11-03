@@ -47,7 +47,7 @@ def test_clientes_iniciales_y_vista_del_admin(admin):
     slugs = [c["slug"] for c in yo["clientes"]]
     assert slugs == ["tarjeta", "jumbo", "metro", "puntos"]
     assert [m["id"] for m in yo["clientes"][1]["modulos"]] == ["plan_medios", "cuadro_jumbo"]   # Jumbo: sus dinámicas y el cuadro de materiales (en proceso)
-    assert [m["id"] for m in yo["clientes"][2]["modulos"]] == ["plan_medios"]   # Metro llegó después, con el mismo módulo
+    assert [m["id"] for m in yo["clientes"][2]["modulos"]] == ["plan_medios", "plantillas"]   # Metro llegó después, con el mismo módulo y sus plantillas de Excel
     assert [m["id"] for m in yo["clientes"][3]["modulos"]] == ["cuadro_materiales"]   # Puntos: su cuadro de materiales
     t = yo["clientes"][0]
     assert t["primario"] == "#EF7D00" and t["logo"] and {m["id"] for m in t["modulos"]} >= {"generar", "reportes", "historial", "biblioteca"}
@@ -175,7 +175,7 @@ def test_jumbo_llama_dinamicas_fds_a_su_plan_y_tiene_el_cuadro_en_proceso(admin)
     assert jumbo["cuadro_jumbo"]["nombre"] == "Cuadro de materiales" and jumbo["cuadro_jumbo"]["listo"] is False
     assert jumbo["cuadro_jumbo"]["vista"] == "#/m/cuadro_jumbo"
     # el mismo módulo en Metro conserva su nombre, y Puntos tiene su propio cuadro de materiales
-    assert {m["id"]: m["nombre"] for m in por_slug["metro"]["modulos"]} == {"plan_medios": "Plan de medios"}
+    assert {m["id"]: m["nombre"] for m in por_slug["metro"]["modulos"]} == {"plan_medios": "Plan de medios", "plantillas": "Plantillas"}
     assert {m["id"]: m["nombre"] for m in por_slug["puntos"]["modulos"]} == {"cuadro_materiales": "Cuadro de materiales"}
     # administración recibe el nombre propio para mostrarlo en Usuarios y Clientes
     lista = {c["slug"]: c for c in admin.get("/api/clientes").json()}

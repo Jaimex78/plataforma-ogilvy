@@ -16,6 +16,8 @@ MODULOS = {
     "historial":       {"nombre": "Historial",          "grupo": "Seguimiento", "icono": "historial", "vista": "#/historial",   "listo": True},
     "biblioteca":      {"nombre": "Matrices aprobadas", "grupo": "Biblioteca",  "icono": "matrices",  "vista": "#/matrices",    "listo": True},
     "plan_medios":     {"nombre": "Plan de medios",     "grupo": "Generar",     "icono": "plan",      "vista": "#/plan",        "listo": True},
+    # Los Excel que la plataforma sabe leer (Electro, Food y calendario del mes), listos para bajar y llenar.
+    "plantillas":      {"nombre": "Plantillas",         "grupo": "Generar",     "icono": "plantillas", "vista": "#/plantillas", "listo": True},
     "creativo":        {"nombre": "PNG finales y PPT",  "grupo": "Equipo Creativo", "icono": "plan",  "vista": "#/creativo",    "listo": True},
     "cuadro_materiales": {"nombre": "Cuadro de materiales", "grupo": "Generar", "icono": "plan",     "vista": "#/cuadro",      "listo": True},
     # El cuadro de materiales de Jumbo todavía no existe: queda reservado (muestra «En proceso») hasta que se construya.
@@ -42,7 +44,7 @@ CLIENTES_INICIALES = [
     # Rojo EE3124 de la guía de identidad de Metro. El secundario es el rojo oscuro del «SÍ» de la firma y no el amarillo:
     # la interfaz pone texto blanco sobre el secundario (botones) y en amarillo no se leería.
     {"slug": "metro", "nombre": "Metro", "logo": "/assets/tc/logo-metro.png",
-     "primario": "#EE3124", "secundario": "#CA202B", "modulos": ["plan_medios"], "orden": 3},
+     "primario": "#EE3124", "secundario": "#CA202B", "modulos": ["plan_medios", "plantillas"], "orden": 3},
     # Morado del círculo de Puntos (#873894, de su logo). El secundario es un turquesa oscuro, el de «Mi promo» pero con el contraste
     # que pide el texto blanco de los botones.
     {"slug": "puntos", "nombre": "Puntos", "logo": "/assets/tc/logo-puntos.png",
@@ -86,9 +88,31 @@ def sembrar(c):
         # Puntos llegó con el cuadro de materiales: igual, se crea una sola vez y después manda lo que deje administración.
         if not c.execute("SELECT 1 FROM cliente WHERE slug='puntos'").fetchone():
             _insertar(c, next(k for k in CLIENTES_INICIALES if k["slug"] == "puntos"))
+        # Las plantillas de Excel llegaron después a Metro: se agregan una sola vez a sus módulos y a quienes ya tenían su plan de medios
+        # (después, quien administra decide a quién se las da o se las quita).
+        if not c.execute("SELECT 1 FROM ajuste WHERE clave='metro_plantillas_sembrado'").fetchone():
+            _sembrar_plantillas_metro(c)
         return
     for k in CLIENTES_INICIALES:
         _insertar(c, k)
+    c.execute("INSERT OR IGNORE INTO ajuste(clave,valor) VALUES('metro_plantillas_sembrado','1')")      # una base nueva ya nace con ellas
+
+
+def _sembrar_plantillas_metro(c):
+    r = c.execute("SELECT modulos FROM cliente WHERE slug='metro'").fetchone()
+    if r:
+        mods = json.loads(r["modulos"] or "[]")
+        if "plantillas" not in mods:
+            c.execute("UPDATE cliente SET modulos=? WHERE slug='metro'", (json.dumps(mods + ["plantillas"]),))
+        for u in c.execute("SELECT id, acceso FROM usuario WHERE acceso IS NOT NULL AND rol!='admin'").fetchall():
+            try:
+                acceso = json.loads(u["acceso"])
+            except ValueError:
+                continue
+            if "plan_medios" in acceso.get("metro", []) and "plantillas" not in acceso["metro"]:
+                acceso["metro"] = acceso["metro"] + ["plantillas"]
+                c.execute("UPDATE usuario SET acceso=? WHERE id=?", (json.dumps(acceso), u["id"]))
+    c.execute("INSERT OR IGNORE INTO ajuste(clave,valor) VALUES('metro_plantillas_sembrado','1')")
 
 
 def _insertar(c, k: dict):

@@ -53,6 +53,31 @@ def al_arrancar(c):
     c.execute("UPDATE plan SET estado='error', progreso=1, mensaje='La redacción se interrumpió porque el servidor se reinició. Pulsa Reintentar.' WHERE estado='generando'")
     # WhatsApp pasó a llevar copy: las piezas de planes anteriores esperan su propuesta en vez de quedar «sin copy»
     c.execute("UPDATE plan_pieza SET estado='pendiente' WHERE tipo='whatsapp' AND estado='sin_copy'")
+    _traer_aprobados(c)
+
+
+def _traer_aprobados(c):
+    """Los copys que se aprobaron antes de que existiera la bitácora (tabla plan_aprobado) pasan a ella, una sola vez, para que el equipo los vea y los pueda quitar.
+    Una fila rara se salta (con el nombre de la hoja de título): esto corre al arrancar y no puede tumbar el servidor."""
+    if c.execute("SELECT 1 FROM ajuste WHERE clave='conocimiento_migrado'").fetchone():
+        return
+    for a in c.execute("SELECT a.plan_id, a.zid, a.tipo, a.copy, a.ts, p.cliente, p.nombre, p.meta, z.hoja, z.filas, z.origen FROM plan_aprobado a "
+                       "JOIN plan p ON p.id=a.plan_id LEFT JOIN plan_pieza z ON z.id=a.zid").fetchall():
+        if a["cliente"] not in PM.MARCAS or c.execute("SELECT 1 FROM plan_conocimiento WHERE clase='aprobado' AND plan_id=? AND zid=?", (a["plan_id"], a["zid"])).fetchone():
+            continue
+        try:
+            m = json.loads(a["meta"] or "{}")
+            op = {**OPCIONES_DEFECTO, **m.get("opciones", {}), "marca": a["cliente"]}
+            try:
+                titulo = _titulo(json.loads(a["filas"]), a["tipo"], a["hoja"] or "")
+            except Exception:
+                titulo = a["hoja"] or ""
+            c.execute("INSERT INTO plan_conocimiento(cliente, plan_id, plan_nombre, zid, titulo, tipo, clase, copy, origen, tono, campana, por, ts) VALUES(?,?,?,?,?,?,'aprobado',?,?,?,?,?,?)",
+                      (a["cliente"], a["plan_id"], a["nombre"], a["zid"], titulo, a["tipo"], a["copy"], a["origen"] or "ia", IA.etiqueta_tono(op), op["campana"],
+                       (m.get("aprobado") or {}).get("por", ""), a["ts"]))
+        except Exception:
+            continue
+    c.execute("INSERT OR IGNORE INTO ajuste(clave, valor) VALUES('conocimiento_migrado', '1')")
 
 
 # ---------------------------------------------------------------------------- lectura
@@ -580,6 +605,48 @@ def _referencias_para_ppt(pid: int, m: dict) -> list[dict]:
 
 
 # ---------------------------------------------------------------------------- redacción
+def _contexto(c, pid: int) -> dict | None:
+    """Lo que la bitácora anota de un plan: su marca, su nombre, el tono y la campaña. None si el plan no aprende (Tarjeta saca el texto de la matriz)."""
+    p = _plan_row(c, pid)
+    if p["cliente"] not in PM.MARCAS:
+        return None
+    op = {**OPCIONES_DEFECTO, **_meta(p).get("opciones", {}), "marca": p["cliente"]}
+    return {"cliente": p["cliente"], "pid": pid, "plan_nombre": p["nombre"], "tono": IA.etiqueta_tono(op), "campana": op["campana"]}
+
+
+def _se_aprende(r) -> bool:
+    """Un texto de ejemplo (sin llave de OpenAI) no enseña nada: solo lo que escribió la IA o una persona."""
+    return bool(r["copy"]) and r["origen"] not in (None, "muestra", "datos", "sin_copy")
+
+
+def _bloques_de(tipo: str, copy: dict) -> int:
+    """Cuántos bloques tiene un mail, según los campos que trae su copy (b1_titular, b2_texto...)."""
+    return max([int(m.group(1)) for k in copy for m in [re.match(r"^b(\d+)_", k)] if m] or [0]) if tipo == "mail" else 0
+
+
+def _etiquetas(tipo: str, copy: dict) -> dict:
+    return {f["clave"]: f["etiqueta"] for f in IA.campos_de(tipo, _bloques_de(tipo, copy))}
+
+
+def _anotar_cambios(c, r, antes: dict, despues: dict, por: str, indicacion: str = "", campo: str | None = None):
+    """Deja en la bitácora lo que cambió en una pieza: a mano (una entrada por campo) o con una indicación a la IA (una entrada con todos los cambios)."""
+    ctx = _contexto(c, r["plan_id"])
+    if not ctx or not _se_aprende(r):
+        return
+    din = json.loads(r["filas"])
+    etiquetas = _etiquetas(r["tipo"], {**antes, **despues})
+    titulo = _titulo(din, r["tipo"], r["hoja"])
+    claves = [campo] if campo else [k for k in despues if k in etiquetas]
+    cambios = [{"campo": k, "etiqueta": etiquetas.get(k, k), "antes": str(antes.get(k, "") or ""), "despues": str(despues.get(k, "") or "")} for k in claves]
+    if indicacion.strip():
+        AP.anotar_ajuste(c, cliente=ctx["cliente"], pid=ctx["pid"], plan_nombre=ctx["plan_nombre"], zid=r["id"], titulo=titulo, tipo=r["tipo"],
+                         indicacion=indicacion, cambios=cambios, por=por, tono=ctx["tono"], campana=ctx["campana"])
+    else:
+        for x in cambios:
+            AP.anotar_edicion(c, cliente=ctx["cliente"], pid=ctx["pid"], plan_nombre=ctx["plan_nombre"], zid=r["id"], titulo=titulo, tipo=r["tipo"],
+                              campo=x["campo"], etiqueta=x["etiqueta"], antes=x["antes"], despues=x["despues"], por=por, tono=ctx["tono"], campana=ctx["campana"])
+
+
 def _opciones(c, pid: int) -> dict:
     """Lo que la redacción necesita: las opciones del plan y, aparte, el texto del documento de branding si hay uno."""
     p = _plan_row(c, pid)
@@ -588,7 +655,7 @@ def _opciones(c, pid: int) -> dict:
             "referencias": RF.texto_para_ia(m.get("referencias", []))}
 
 
-def _redactar(pid: int, zid: int, indicacion: str = "", todas: bool = False):
+def _redactar(pid: int, zid: int, indicacion: str = "", todas: bool = False, por: str = ""):
     """Redacta una pieza y guarda el resultado. Con `todas` escribe las N opciones que pidió el plan (la primera queda elegida);
     si no, vuelve a escribir solo la opción elegida (con `indicacion`, a partir de ella). Deja el error en la pieza si falla."""
     with db() as c:
@@ -597,6 +664,7 @@ def _redactar(pid: int, zid: int, indicacion: str = "", todas: bool = False):
             raise ErrorPlan("No encuentro esa pieza.", 404)
         opciones = _opciones(c, pid)
         ejemplos = AP.ejemplos(c, r["tipo"], pid)
+        lecciones = AP.lecciones(c, r["tipo"], pid, zid)
     din = json.loads(r["filas"])
     alts = _alternativas(r)
     slot = min(r["slot"] or 0, max(len(alts) - 1, 0))
@@ -604,14 +672,14 @@ def _redactar(pid: int, zid: int, indicacion: str = "", todas: bool = False):
     try:
         if todas:
             for _ in range(_n_copys(opciones, r["tipo"])):
-                copy, origen = IA.generar(r["tipo"], din, opciones, ejemplos=ejemplos, previas=[x["copy"] for x in nuevas] or None)
+                copy, origen = IA.generar(r["tipo"], din, opciones, ejemplos=ejemplos, previas=[x["copy"] for x in nuevas] or None, lecciones=lecciones)
                 nuevas.append({"copy": copy, "origen": origen, "avisos": IA.validar(r["tipo"], copy, din, opciones)})
                 if origen in ("muestra", "datos"):
                     break      # sin llave todas saldrían iguales: una sola, y el plan lo dice
         else:
             actual = json.loads(r["copy"]) if (indicacion.strip() and r["copy"]) else None
             otras = [x["copy"] for i, x in enumerate(alts) if i != slot]
-            copy, origen = IA.generar(r["tipo"], din, opciones, indicacion, actual, otras or None, ejemplos)
+            copy, origen = IA.generar(r["tipo"], din, opciones, indicacion, actual, otras or None, ejemplos, lecciones)
             nuevas.append({"copy": copy, "origen": origen, "avisos": IA.validar(r["tipo"], copy, din, opciones, indicacion)})
         estado, msg = "listo", ""
     except IA.ErrorIA as e:
@@ -628,13 +696,15 @@ def _redactar(pid: int, zid: int, indicacion: str = "", todas: bool = False):
             c.execute("UPDATE plan_pieza SET copy=?, origen=?, avisos=?, alternativas=?, slot=?, versiones=?, estado='listo', mensaje='', actualizado=? WHERE id=?",
                       (json.dumps(el["copy"], ensure_ascii=False), el["origen"], json.dumps(el["avisos"], ensure_ascii=False),
                        json.dumps(lista, ensure_ascii=False), slot, json.dumps(versiones, ensure_ascii=False), time.time(), zid))
+            if indicacion.strip() and r["copy"] and not todas:      # pidió un cambio concreto: queda lo que pidió y cómo cambió el texto
+                _anotar_cambios(c, r, json.loads(r["copy"]), el["copy"], por, indicacion)
         elif not r["copy"]:   # si ya había un copy, un intento fallido no lo esconde: solo se avisa
             c.execute("UPDATE plan_pieza SET estado='error', mensaje=?, actualizado=? WHERE id=?", (msg, time.time(), zid))
     if estado == "error":
         raise IA.ErrorIA(msg)
 
 
-def regenerar(pid: int, zid: int, indicacion: str = "") -> dict:
+def regenerar(pid: int, zid: int, indicacion: str = "", por: str = "") -> dict:
     """Otra versión de la opción elegida (sola, o a partir de lo que pide la persona). Las otras opciones de la pieza no se tocan."""
     indicacion = (indicacion or "").strip()
     if len(indicacion) > IA.LIMITE_INDICACION:
@@ -642,7 +712,7 @@ def regenerar(pid: int, zid: int, indicacion: str = "") -> dict:
     with db() as c:
         _sin_ia(c, pid)
     try:
-        _redactar(pid, zid, indicacion)
+        _redactar(pid, zid, indicacion, por=por)
     except IA.ErrorIA as e:
         raise ErrorPlan(str(e), 502)
     with db() as c:
@@ -680,7 +750,7 @@ def elegir_opcion(pid: int, zid: int, slot: int) -> dict:
         return _pieza(c, pid, zid)
 
 
-def ajustar_campo(pid: int, zid: int, campo: str, indicacion: str) -> dict:
+def ajustar_campo(pid: int, zid: int, campo: str, indicacion: str, por: str = "") -> dict:
     """Reescribe con IA un solo campo del copy elegido. Lo anterior queda en las versiones."""
     indicacion = (indicacion or "").strip()
     if not indicacion:
@@ -694,10 +764,11 @@ def ajustar_campo(pid: int, zid: int, campo: str, indicacion: str) -> dict:
             raise ErrorPlan("Esta pieza todavía no tiene un texto que ajustar.")
         opciones = _opciones(c, pid)
         ejemplos = AP.ejemplos(c, r["tipo"], pid)
+        lecciones = AP.lecciones(c, r["tipo"], pid, zid)
     din = json.loads(r["filas"])
     copy = json.loads(r["copy"])
     try:
-        nuevo = IA.ajustar_campo(r["tipo"], din, opciones, copy, campo, indicacion, ejemplos)
+        nuevo = IA.ajustar_campo(r["tipo"], din, opciones, copy, campo, indicacion, ejemplos, lecciones)
     except IA.ErrorIA as e:
         raise ErrorPlan(str(e), 502)
     copy[campo] = nuevo
@@ -706,8 +777,10 @@ def ajustar_campo(pid: int, zid: int, campo: str, indicacion: str) -> dict:
         r = _pieza_para_editar(c, pid, zid)   # por si cambió mientras la IA escribía
         versiones = _archivar(r, json.loads(r["versiones"] or "[]"))
         actual = json.loads(r["copy"]) if r["copy"] else {}
+        antes = dict(actual)
         actual[campo] = nuevo
         _poner_en_slot(c, r, actual, "ia", avisos, versiones)
+        _anotar_cambios(c, r, antes, actual, por, indicacion, campo)
         return _pieza(c, pid, zid)
 
 
@@ -792,7 +865,7 @@ def estado(pid: int) -> dict:
 
 
 # ---------------------------------------------------------------------------- edición
-def guardar_copy(pid: int, zid: int, nuevo: dict) -> dict:
+def guardar_copy(pid: int, zid: int, nuevo: dict, por: str = "") -> dict:
     with db() as c:
         _plan_row(c, pid)
         r = c.execute("SELECT * FROM plan_pieza WHERE id=? AND plan_id=?", (zid, pid)).fetchone()
@@ -804,6 +877,7 @@ def guardar_copy(pid: int, zid: int, nuevo: dict) -> dict:
             raise ErrorPlan("Esta pieza no lleva copy.")
         actual = json.loads(r["copy"]) if r["copy"] else IA.vacio(r["tipo"], len(din) if r["tipo"] == "mail" else 0)
         cambio = False
+        antes = dict(actual)
         for k, v in (nuevo or {}).items():
             if k not in campos:
                 raise ErrorPlan(f"Campo desconocido: {k}")
@@ -818,6 +892,9 @@ def guardar_copy(pid: int, zid: int, nuevo: dict) -> dict:
         if cambio:
             _poner_en_slot(c, r, actual, "editado", avisos)
             c.execute("UPDATE plan SET estado='listo' WHERE id=? AND estado='limpio'", (pid,))
+            for k in (nuevo or {}):       # a mano: una entrada por campo que cambió
+                if antes.get(k, "") != actual.get(k, ""):
+                    _anotar_cambios(c, r, antes, actual, por, campo=k)
         return _pieza(c, pid, zid)
 
 
@@ -1003,17 +1080,18 @@ def _limpiar_cajas(pid: int):
 
 def _piezas_de_salida(filas, defectos: dict) -> list[dict]:
     """Las piezas tal como salen en el Excel y en la PPT: el copy elegido de cada una, con su boceto y sus opciones."""
-    return [{"id": r["id"], "hoja": r["hoja"], "tipo": r["tipo"], "dinamicas": json.loads(r["filas"]), "copy": json.loads(r["copy"]) if r["copy"] else None,
+    return [{"id": r["id"], "hoja": r["hoja"], "tipo": r["tipo"], "titulo": _titulo(json.loads(r["filas"]), r["tipo"], r["hoja"]), "dinamicas": json.loads(r["filas"]), "copy": json.loads(r["copy"]) if r["copy"] else None,
              "origen": r["origen"], "avisos": json.loads(r["avisos"] or "[]"), "slot": min(r["slot"] or 0, max(len(_alternativas(r)) - 1, 0)),
              "alternativas": _alternativas(r), "diag": _diag_de(r, defectos) if r["tipo"] in ("digital", "mail") else 0} for r in filas]
 
 
-def _aprender(pid: int, piezas: list[dict]):
-    """Lo que el equipo dejó (diagramaciones y copys) pasa a la memoria del plan. Un plan cuenta una sola vez por pieza."""
+def _aprender(pid: int, piezas: list[dict], por: str = ""):
+    """Lo que el equipo dejó (diagramaciones y copys) pasa a la memoria del plan y a la bitácora. Un plan cuenta una sola vez por pieza."""
     with db() as c:
         p = _plan_row(c, pid)
         m = _meta(p)
-        m["pref_contado"] = AP.registrar(c, p["cliente"], pid, piezas, {**OPCIONES_DEFECTO, **m.get("opciones", {})}["campana"], p["nombre"], m.get("pref_contado", {}))
+        op = {**OPCIONES_DEFECTO, **m.get("opciones", {}), "marca": p["cliente"]}
+        m["pref_contado"] = AP.registrar(c, p["cliente"], pid, piezas, op["campana"], p["nombre"], m.get("pref_contado", {}), por, IA.etiqueta_tono(op))
         c.execute("UPDATE plan SET meta=? WHERE id=?", (json.dumps(m, ensure_ascii=False, default=str), pid))
 
 
@@ -1042,7 +1120,7 @@ def mapa_mail(pid: int, zid: int) -> dict:
     return _mapas[clave]
 
 
-def exportar(pid: int) -> Path:
+def exportar(pid: int, por: str = "") -> Path:
     """Arma el Excel con el copy elegido de cada pieza tal como está ahora (incluidas las ediciones y los ajustes con IA)."""
     with db() as c:
         p = _plan_row(c, pid)
@@ -1057,7 +1135,7 @@ def exportar(pid: int) -> Path:
     XE.construir({"meta": _meta(p), "nombre": p["nombre"], "marca": p["cliente"]}, piezas, destino)
     with db() as c:
         c.execute("UPDATE plan SET archivo_export=?, exportado_en=? WHERE id=?", (destino.name, time.time(), pid))
-    _aprender(pid, piezas)
+    _aprender(pid, piezas, por)
     return destino
 
 
@@ -1082,7 +1160,7 @@ def aprobar(pid: int, nombre: str):
             raise ErrorPlan(f"Hay {len(faltan)} pieza(s) sin texto. Regenéralas antes de dar el check.", 409)
         defectos = _defectos(c, pid)
     piezas = _piezas_de_salida(filas, defectos)
-    _aprender(pid, piezas)
+    _aprender(pid, piezas, nombre)
     with db() as c:
         m = _meta(_plan_row(c, pid))
         m["aprobado"] = {"por": nombre, "en": time.time()}
@@ -1500,7 +1578,7 @@ def _excel_desactualizado(c, p) -> bool:
     return ult > (p["exportado_en"] or 0)
 
 
-def ruta_excel(pid: int) -> tuple[Path, str]:
+def ruta_excel(pid: int, por: str = "") -> tuple[Path, str]:
     with db() as c:
         p = _plan_row(c, pid)
     if _meta(p).get("biblia") == "tarjeta":
@@ -1508,18 +1586,43 @@ def ruta_excel(pid: int) -> tuple[Path, str]:
     with db() as c:
         viejo = bool(p["archivo_export"]) and _excel_desactualizado(c, p)
     if not p["archivo_export"]:
-        return exportar(pid), XE.nombre_descarga(p["nombre"], p["cliente"])      # nunca se armó (o pasó al backup): se arma ahora, con lo último
+        return exportar(pid, por), XE.nombre_descarga(p["nombre"], p["cliente"])      # nunca se armó (o pasó al backup): se arma ahora, con lo último
     ruta = config.EXPORTS / Path(p["archivo_export"]).name
     if viejo or not ruta.exists():
         # lo que se descarga siempre es lo último que se ve en pantalla: si algo cambió después de armarlo, se arma de nuevo
         if ruta.exists() or not p["archivado_en"]:
-            ruta = exportar(pid)
+            ruta = exportar(pid, por)
     return ruta, XE.nombre_descarga(p["nombre"], p["cliente"])
 
 
 def resumen_aprendizaje(cliente: str) -> dict:
     with db() as c:
         return AP.resumen(c, cliente)
+
+
+def bitacora(cliente: str, clase: str = "todo", tipo: str = "", desplazar: int = 0) -> dict:
+    """La bitácora de aprendizaje de una marca, lista para pintar: cada texto aprobado con sus campos con nombre."""
+    with db() as c:
+        d = AP.bitacora(c, cliente, clase, tipo, desplazar)
+    for e in d["entradas"]:
+        if e["copy"]:
+            e["campos"] = [{"etiqueta": f["etiqueta"], "texto": str(e["copy"].get(f["clave"], "")).strip()}
+                           for f in IA.campos_de(e["tipo"], _bloques_de(e["tipo"], e["copy"])) if str(e["copy"].get(f["clave"], "")).strip()]
+        e["tipo_nombre"] = X.TIPOS.get(e["tipo"], e["tipo"])
+    d["hay_llave"] = bool(IA.clave())
+    return d
+
+
+def bitacora_poner(cliente: str, eid: int, activo: bool, por: str):
+    with db() as c:
+        if not AP.poner_activo(c, cliente, eid, activo, por):
+            raise ErrorPlan("No encuentro esa entrada de la bitácora.", 404)
+
+
+def bitacora_olvidar_diag(cliente: str, tipo: str, campana: str, diag: int):
+    with db() as c:
+        if not AP.olvidar_diag(c, cliente, tipo, campana, diag):
+            raise ErrorPlan("Esa diagramación ya no está en la bitácora.", 404)
 
 
 def olvidar_aprendizaje(cliente: str):

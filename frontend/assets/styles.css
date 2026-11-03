@@ -762,3 +762,35 @@ table.t td.der{text-align:right}td.cuando{white-space:nowrap}
 .cm-img.mal .cm-falla{width:100%;height:96px;display:flex;align-items:center;justify-content:center;text-align:center;font-size:12px;color:#B02A2A;background:#FFF1F0;border:1px dashed #E0A5A0;border-radius:10px;padding:8px;box-sizing:border-box}
 .cm-leg{margin-top:8px}.cm-leg summary{cursor:pointer;font-size:12px;font-weight:700;color:var(--primario-ink)}
 .cm-leg p{margin-top:6px;max-width:70em}
+
+/* Plan de medios · bitácora de aprendizaje */
+.bit-volver{display:inline-block;margin-bottom:12px}
+.bit-acceso{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin:-6px 0 18px}
+.bit-intro{max-width:46em;margin:-8px 0 18px}
+.bit-barra{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;margin:0 0 6px}
+.bit-barra select{width:auto;min-width:170px}
+.bit-tabs{display:flex;flex-wrap:wrap;gap:6px}
+.bit-tab{display:inline-flex;align-items:center;gap:8px;border:1px solid var(--g150);background:#fff;border-radius:99px;padding:7px 14px;font:inherit;font-size:13px;font-weight:600;color:var(--g700);cursor:pointer;transition:all var(--dur) var(--ease)}
+.bit-tab:hover{border-color:var(--primario);color:var(--ink)}
+.bit-tab.on{border-color:var(--primario);background:var(--primario-bg);color:var(--primario-ink);box-shadow:inset 0 0 0 1px var(--primario)}
+.bit-tab span{min-width:18px;padding:0 6px;border-radius:99px;background:var(--g050);font-size:12px;text-align:center;color:var(--g700)}
+.bit-tonos{margin:12px 0 16px}
+.bit-pidio{margin:0 0 12px}
+.bit-par{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin:0 0 14px}
+.bit-par>div{background:var(--g050);border-radius:12px;padding:12px 14px}.bit-par>div+div{background:var(--primario-bg)}
+.bit-par p{margin:4px 0 0;white-space:pre-wrap;line-height:1.45}
+.bit-campos{margin:10px 0 0}.bit-campos dt{font-size:11px;letter-spacing:.06em;text-transform:uppercase;font-weight:700;color:var(--g500);margin-top:10px}.bit-campos dd{margin:3px 0 0;white-space:pre-wrap;line-height:1.45}
+.bit.quitada .pz-ico{opacity:.45}.bit.quitada .pz-tit b{text-decoration:line-through;text-decoration-color:var(--g300)}
+.bit .pz-est{align-items:center}.bit-clase{display:none}
+.bit-mas{display:flex;justify-content:center;margin:18px 0}
+@media(max-width:700px){.bit-par{grid-template-columns:1fr}.bit-barra select{width:100%}.bit .pz-est .tag{display:none}.bit-clase{display:inline}}
+/* Plantillas de Excel */
+.pl-intro{max-width:46em;margin:-8px 0 20px}
+.pl-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:18px;max-width:1040px}
+.pl-card{display:flex;flex-direction:column;gap:8px;background:#fff;border-radius:var(--r);padding:22px;box-shadow:var(--shadow)}
+.pl-card .ic{width:46px;height:46px;border-radius:14px;background:var(--primario);display:flex;align-items:center;justify-content:center;margin-bottom:4px}
+.pl-card .ic svg{width:24px;height:24px;stroke:#fff;fill:none;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+.pl-card h2{font-size:18px;margin:0;letter-spacing:-.01em}
+.pl-hojas{line-height:1.5}
+.pl-card .botones{display:flex;gap:10px;flex-wrap:wrap;margin-top:auto;padding-top:10px}
+.pl-nota{max-width:46em;margin-top:22px}

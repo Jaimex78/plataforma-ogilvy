@@ -10,7 +10,7 @@ from pydantic import BaseModel
 from .. import ajustes, clientes
 from ..auth import seguridad as seg
 from ..db.conexion import db
-from ..core import plan_ia as IA, plan_marca as PM, plan_servicio as S
+from ..core import plan_ia as IA, plan_marca as PM, plan_plantillas as PL, plan_servicio as S
 
 router = APIRouter()
 # Cada plan es de un cliente: el plan de medios es de Jumbo o de Metro y la PPT de ofertas es de Tarjeta Cencosud. Quien entra a un plan necesita
@@ -39,6 +39,11 @@ CSRF = [Depends(seg.anti_csrf)]
 
 def _err(e: S.ErrorPlan):
     raise HTTPException(e.codigo, str(e))
+
+
+def _quien(u: dict) -> str:
+    """Cómo se llama quien hace algo, para que la bitácora diga quién lo hizo."""
+    return u.get("nombre") or u.get("usuario") or ""
 
 
 class TipoHoja(BaseModel):
@@ -220,7 +225,7 @@ def estado(pid: int, u: dict = Depends(PLAN)):
 @router.put("/api/plan/{pid}/piezas/{zid}", dependencies=CSRF)
 def editar(pid: int, zid: int, d: Edicion, u: dict = Depends(PLAN)):
     try:
-        r = S.guardar_copy(pid, zid, d.campos)
+        r = S.guardar_copy(pid, zid, d.campos, _quien(u))
     except S.ErrorPlan as e:
         _err(e)
     seg.auditar(u, "plan_editar", f"{pid}/{zid}", ", ".join(d.campos.keys())[:200])
@@ -230,7 +235,7 @@ def editar(pid: int, zid: int, d: Edicion, u: dict = Depends(PLAN)):
 @router.post("/api/plan/{pid}/piezas/{zid}/regenerar", dependencies=CSRF)
 def regenerar(pid: int, zid: int, d: Regenerar | None = None, u: dict = Depends(PLAN)):
     try:
-        r = S.regenerar(pid, zid, d.indicacion if d else "")
+        r = S.regenerar(pid, zid, d.indicacion if d else "", _quien(u))
     except S.ErrorPlan as e:
         _err(e)
     seg.auditar(u, "plan_regenerar", f"{pid}/{zid}", (d.indicacion if d else "")[:200])
@@ -263,7 +268,7 @@ def elegir_opcion(pid: int, zid: int, d: Opcion, u: dict = Depends(PLAN)):
 @router.post("/api/plan/{pid}/piezas/{zid}/ajustar", dependencies=CSRF)
 def ajustar(pid: int, zid: int, d: AjusteCampo, u: dict = Depends(PLAN)):
     try:
-        r = S.ajustar_campo(pid, zid, d.campo, d.indicacion)
+        r = S.ajustar_campo(pid, zid, d.campo, d.indicacion, _quien(u))
     except S.ErrorPlan as e:
         _err(e)
     seg.auditar(u, "plan_ajustar", f"{pid}/{zid}", f"{d.campo}: {d.indicacion}"[:200])
@@ -327,7 +332,7 @@ def word(pid: int, zid: int, u: dict = Depends(PLAN)):
 @router.post("/api/plan/{pid}/exportar", dependencies=CSRF)
 def exportar(pid: int, u: dict = Depends(PLAN)):
     try:
-        ruta = S.exportar(pid)
+        ruta = S.exportar(pid, _quien(u))
     except S.ErrorPlan as e:
         _err(e)
     seg.auditar(u, "plan_excel", str(pid), ruta.name)
@@ -337,7 +342,7 @@ def exportar(pid: int, u: dict = Depends(PLAN)):
 @router.post("/api/plan/{pid}/aprobar", dependencies=CSRF)
 def aprobar(pid: int, u: dict = Depends(PLAN)):
     try:
-        S.aprobar(pid, u.get("nombre") or u.get("usuario") or "")
+        S.aprobar(pid, _quien(u))
     except S.ErrorPlan as e:
         _err(e)
     seg.auditar(u, "plan_aprobar", str(pid))
@@ -368,7 +373,7 @@ def ppt(pid: int, formatos: str = "historia,post", u: dict = Depends(PLAN)):
 @router.get("/api/plan/{pid}/excel")
 def excel(pid: int, u: dict = Depends(PLAN)):
     try:
-        ruta, nombre = S.ruta_excel(pid)
+        ruta, nombre = S.ruta_excel(pid, _quien(u))
     except S.ErrorPlan as e:
         _err(e)
     seg.auditar(u, "descargar", nombre)
@@ -452,6 +457,81 @@ def aprendizaje_olvidar(u: dict = Depends(ADMIN), cliente: str = "jumbo"):
     S.olvidar_aprendizaje(slug)
     seg.auditar(u, "configuracion", "", f"plan {slug}: se borró lo aprendido")
     return S.resumen_aprendizaje(slug)
+
+
+# ---------------------------------------------------------------- la bitácora de aprendizaje (todo el equipo de la marca)
+# Lo que se aprueba y se cambia en los textos queda a la vista del equipo; quien tiene el plan de medios de esa marca puede quitar lo que no quiere que se aprenda.
+CLASES_BITACORA = ("todo", "aprobado", "editado", "ajuste", "quitado")
+
+
+class EstadoEntrada(BaseModel):
+    activo: bool
+
+
+class DiagOlvidar(BaseModel):
+    tipo: str
+    campana: str = ""
+    diag: int
+
+
+@router.get("/api/plan-bitacora")
+def bitacora(cliente: str = "jumbo", clase: str = "todo", tipo: str = "", desplazar: int = 0, u: dict = Depends(PLAN)):
+    if cliente not in PM.MARCAS:
+        raise HTTPException(422, "Cliente no válido.")
+    if clase not in CLASES_BITACORA:
+        raise HTTPException(422, "Esa vista de la bitácora no existe.")
+    return S.bitacora(cliente, clase, tipo if tipo in S.TIPOS_COPY else "", desplazar)
+
+
+@router.put("/api/plan-bitacora/{eid}", dependencies=CSRF)
+def bitacora_estado(eid: int, d: EstadoEntrada, cliente: str = "jumbo", u: dict = Depends(PLAN)):
+    if cliente not in PM.MARCAS:
+        raise HTTPException(422, "Cliente no válido.")
+    try:
+        S.bitacora_poner(cliente, eid, d.activo, _quien(u))
+    except S.ErrorPlan as e:
+        _err(e)
+    seg.auditar(u, "plan_bitacora_poner" if d.activo else "plan_bitacora_quitar", str(eid), cliente)
+    return {"ok": True}
+
+
+@router.post("/api/plan-bitacora/diagramacion/olvidar", dependencies=CSRF)
+def bitacora_olvidar_diag(d: DiagOlvidar, cliente: str = "jumbo", u: dict = Depends(PLAN)):
+    if cliente not in PM.MARCAS:
+        raise HTTPException(422, "Cliente no válido.")
+    try:
+        S.bitacora_olvidar_diag(cliente, d.tipo, d.campana, d.diag)
+    except S.ErrorPlan as e:
+        _err(e)
+    seg.auditar(u, "plan_bitacora_quitar", f"{d.tipo}/{d.diag}", f"{cliente}: diagramación de «{d.campana or 'sin tipo de campaña'}»")
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------- plantillas de Excel (módulo «Plantillas» de la marca)
+def PLANTILLAS(request: Request, u: dict = Depends(seg.operador)) -> dict:
+    cliente = request.query_params.get("cliente", "metro")
+    if cliente not in PM.MARCAS:
+        raise HTTPException(422, "Cliente no válido.")
+    if u["admin"] or clientes.puede(u["acceso"], "plantillas", cliente):
+        return u
+    raise HTTPException(403, "No tienes permiso para esto.")
+
+
+@router.get("/api/plan-plantillas")
+def plantillas(cliente: str = "metro", u: dict = Depends(PLANTILLAS)):
+    return PL.disponibles(cliente)
+
+
+@router.get("/api/plan-plantillas/{clave}")
+def plantilla(clave: str, cliente: str = "metro", ejemplo: bool = False, u: dict = Depends(PLANTILLAS)):
+    try:
+        datos = PL.construir(clave, cliente, ejemplo)
+    except ValueError:
+        raise HTTPException(404, "Esa plantilla no existe.")
+    nombre = PL.nombre_archivo(clave, cliente, ejemplo)
+    seg.auditar(u, "descargar", nombre)
+    return Response(datos, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": "attachment; filename*=utf-8''" + quote(nombre)})
 
 
 # ---------------------------------------------------------------- backup de los Excel del plan (solo administración)
