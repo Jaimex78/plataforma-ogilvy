@@ -16,6 +16,7 @@ from pathlib import Path
 import openpyxl
 
 from . import plan_marca as PM
+from .excel_ligero import abrir as abrir_libro
 from .texto import norm
 
 # Campos de una fila, en el orden en que salen en el Excel de entrega: (clave, encabezado de salida).
@@ -259,7 +260,7 @@ def limpiar(ruta: Path, marca: str = PM.DEFECTO) -> dict:
     {hojas: [{nombre, tipo, tipo_detectado, total, jumbo, dinamicas: [[fila, ...], ...]}],
      descartadas: [{hoja, agrupado, detalle}], avisos: [...], ignoradas: [nombres de hojas sin tabla]}"""
     try:
-        wb = openpyxl.load_workbook(ruta, data_only=True)
+        wb = abrir_libro(ruta)
     except Exception as e:  # archivo dañado, protegido o no es xlsx
         raise ValueError("No pude abrir el Excel. Guárdalo como .xlsx (Libro de Excel) y vuelve a subirlo.") from e
     hojas, descartadas, avisos, ignoradas = [], [], [], []
@@ -370,7 +371,7 @@ def limpiar_food(ruta: Path, marca: str = PM.DEFECTO) -> dict:
     """Misma salida que `limpiar`, para la biblia de Food. Una «hoja» por medio de la marca (TV, cuña, digital...), con una
     dinámica por fila. Cada dinámica se guarda como un llamado: su texto es la descripción del descuento."""
     try:
-        wb = openpyxl.load_workbook(ruta, data_only=True)
+        wb = abrir_libro(ruta)
     except Exception as e:
         raise ValueError("No pude abrir el Excel. Guárdalo como .xlsx (Libro de Excel) y vuelve a subirlo.") from e
     nom, nom_otra = PM.de(marca)["nombre"], PM.MARCAS[PM.de(marca)["otra"]]["nombre"]
@@ -561,7 +562,7 @@ def limpiar_mes(ruta: Path, marca: str = PM.DEFECTO, desde: date | None = None, 
     por fila. Solo entra lo de la marca y lo que sale desde `desde` (hoy por defecto) hasta `hasta` (sin tope si no se da): los meses y los
     días fuera de ese rango quedan fuera."""
     try:
-        wb = openpyxl.load_workbook(ruta, data_only=True)
+        wb = abrir_libro(ruta)
     except Exception as e:
         raise ValueError("No pude abrir el Excel. Guárdalo como .xlsx (Libro de Excel) y vuelve a subirlo.") from e
     desde = desde or hoy_bogota()

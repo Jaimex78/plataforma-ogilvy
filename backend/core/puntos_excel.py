@@ -12,6 +12,8 @@ from dataclasses import dataclass, field
 
 import openpyxl
 
+from .excel_ligero import abrir as abrir_libro
+
 MAX_FILAS = 200
 MAX_LINKS_POR_FILA = 12
 MESES = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"]
@@ -106,7 +108,7 @@ def _es_link(v) -> bool:
 def leer(datos: bytes) -> tuple[list[Dinamica], list[str]]:
     """(dinámicas, avisos generales). Lanza ErrorExcel si no es un Excel de pauta."""
     try:
-        wb = openpyxl.load_workbook(io.BytesIO(datos), data_only=True)
+        wb = abrir_libro(datos)
     except Exception:
         raise ErrorExcel("No pude abrir el archivo. Tiene que ser el Excel (.xlsx) que manda el cliente.")
     filas: list[Dinamica] = []

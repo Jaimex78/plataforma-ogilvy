@@ -631,6 +631,9 @@ details.otra-d[open]>summary{margin-bottom:6px}
 .desde{display:flex;flex-wrap:wrap;align-items:flex-end;gap:10px 18px;margin:0}
 .desde label{display:flex;flex-direction:column;gap:4px}.desde label>span{font-weight:600;font-size:13px}.desde input[type=date]{font:inherit;padding:8px 10px;border:1px solid var(--g150);border-radius:8px;background:#fff;color:var(--ink)}
 .fechas p{margin:8px 0 0}
+.desde[hidden]{display:none}
+.continuar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px 18px;margin:14px 0 0;max-width:760px;padding:14px 16px;border:1px solid var(--g150);border-radius:14px;background:#fff}.continuar[hidden]{display:none}
+.continuar .arch{display:flex;flex-direction:column;gap:2px;min-width:0}.continuar .arch b{overflow-wrap:anywhere}.continuar .botones{display:flex;gap:8px;flex-wrap:wrap;margin:0}
 .cambiar-fechas{margin:14px 0 0;max-width:760px}.cambiar-fechas>summary{cursor:pointer;font-weight:600;font-size:14px;color:var(--primario)}.cambiar-fechas[open]>summary{margin-bottom:10px}.cambiar-fechas .fechas{margin-top:0}
 .biblia span{font-size:12.5px;color:var(--g700);line-height:1.4}
 .biblia:hover{border-color:var(--primario)}

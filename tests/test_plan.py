@@ -1436,6 +1436,76 @@ def test_cambiar_las_fechas_de_un_plan_ya_creado_solo_antes_de_generar(admin):
     assert ajeno.put(f"/api/plan/{otro}/fechas", json={"desde": "2026-10-01"}, headers=H).status_code in (403, 404)
 
 
+def _inflar_estilos(contenido: bytes, n: int = 30000) -> bytes:
+    """Un .xlsx como el que manda Metro: los «estilos con nombre» de styles.xml multiplicados (decenas de MB), con las mismas celdas."""
+    import re
+    import zipfile
+    src = zipfile.ZipFile(io.BytesIO(contenido))
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+        for i in src.infolist():
+            datos = src.read(i.filename)
+            if i.filename == "xl/styles.xml":
+                t = datos.decode("utf-8")
+                xfs = "".join(f'<xf numFmtId="0" fontId="0" fillId="0" borderId="0" applyFont="1" applyFill="1" applyBorder="1" xfId="{k}"/>' for k in range(n))
+                nombres = "".join(f'<cellStyle name="Estilo {k}" xfId="{k}" builtinId="{k}"/>' for k in range(n))
+                t = re.sub(r"<cellStyleXfs\b.*?</cellStyleXfs>", f'<cellStyleXfs count="{n}">{xfs}</cellStyleXfs>', t, flags=re.S)
+                t = re.sub(r"<cellStyles\b.*?</cellStyles>", f'<cellStyles count="{n}">{nombres}</cellStyles>', t, flags=re.S)
+                t = re.sub(r"(<cellXfs\b.*?</cellXfs>)", lambda m: re.sub(r'xfId="\d+"', f'xfId="{n - 1}"', m.group(1)), t, flags=re.S)
+                datos = t.encode("utf-8")
+            z.writestr(i, datos)
+    return out.getvalue()
+
+
+def test_un_excel_con_estilos_inflados_se_lee_igual_y_sin_cargar_los_estilos(tmp_path):
+    import zipfile
+    from backend.core import excel_ligero as L
+    normal = _calendario()
+    pesado = _inflar_estilos(normal)
+    assert zipfile.ZipFile(io.BytesIO(pesado)).getinfo("xl/styles.xml").file_size > L.LIMITE_ESTILOS > zipfile.ZipFile(io.BytesIO(normal)).getinfo("xl/styles.xml").file_size
+    valores = lambda wb: {ws.title: [[(type(c).__name__, c) for c in fila] for fila in ws.iter_rows(values_only=True)] for ws in wb.worksheets}  # noqa: E731
+    base = valores(openpyxl.load_workbook(io.BytesIO(normal), data_only=True))
+    assert valores(L.abrir(pesado)) == base                                 # por bytes
+    ruta = tmp_path / "pesado.xlsx"
+    ruta.write_bytes(pesado)
+    ligero = L.abrir(ruta)                                                  # por ruta
+    assert valores(ligero) == base
+    assert len(ligero._named_styles) <= 2                                   # los 30.000 estilos con nombre no se cargaron
+    # uno normal no se toca y uno que no es un .xlsx falla como siempre
+    assert valores(L.abrir(normal)) == base
+    with pytest.raises(Exception, match="zip|File is not"):
+        L.abrir(b"esto no es un excel")
+
+
+def test_las_lecturas_de_excel_se_hacen_de_a_una(monkeypatch):
+    import threading
+    from backend.core import excel_ligero as L
+    adentro, maximo, lock = [0], [0], threading.Lock()
+
+    def lenta(*a, **k):
+        with lock:
+            adentro[0] += 1
+            maximo[0] = max(maximo[0], adentro[0])
+        time.sleep(0.05)
+        with lock:
+            adentro[0] -= 1
+        return openpyxl.Workbook()
+    monkeypatch.setattr(L.openpyxl, "load_workbook", lenta)
+    hilos = [threading.Thread(target=L.abrir, args=(_calendario(),)) for _ in range(5)]
+    [h.start() for h in hilos]
+    [h.join() for h in hilos]
+    assert maximo[0] == 1                                                   # dos personas subiendo a la vez no suman sus picos de memoria
+
+
+def test_subir_un_calendario_con_estilos_inflados_da_el_mismo_plan(admin):
+    c = _usuario(admin, "plan45", {"metro": ["plan_medios"]})
+    sub = lambda datos: c.post("/api/plan?cliente=metro", files={"archivo": ("c.xlsx", datos, "application/octet-stream")}, data={"biblia": "mes", "desde": "2026-10-15"}, headers=H)  # noqa: E731
+    normal, pesado = sub(_calendario()), sub(_inflar_estilos(_calendario()))
+    assert normal.status_code == 200 and pesado.status_code == 200, pesado.text
+    forma = lambda r: [(p["tipo"], p["hoja"]) for p in r.json()["piezas"]]  # noqa: E731
+    assert forma(pesado) == forma(normal) and len(forma(pesado)) == 4
+
+
 def test_el_calendario_se_lee_aunque_elijan_otra_biblia(tmp_path):
     from datetime import date
     ruta = tmp_path / "c.xlsx"

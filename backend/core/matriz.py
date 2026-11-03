@@ -5,6 +5,7 @@ from pathlib import Path
 import openpyxl
 
 from . import ods
+from .excel_ligero import abrir as abrir_libro
 
 REQUERIDAS = {"nomenclatura", "producto"}
 
@@ -49,7 +50,7 @@ def hojas_de(ruta: str | Path) -> list:
     """Las hojas de un libro, sea .xlsx o .ods (se reconoce por el contenido, no por la extensión)."""
     if ods.es_ods(ruta):
         return ods.leer(ruta)
-    return list(openpyxl.load_workbook(ruta, data_only=True).worksheets)
+    return list(abrir_libro(ruta).worksheets)
 
 
 def leer_libro(ruta: str | Path) -> list[dict]:

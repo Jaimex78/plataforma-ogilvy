@@ -121,25 +121,30 @@ const rangoLargo = (d, h) => h ? `del ${diaLargo(d)} al ${diaLargo(h)}` : `desde
 // El selector de fechas del calendario del mes: lo usan la subida del archivo y, dentro de un plan, «Cambiar las fechas».
 const fechasHtml = (id, d, h, marcado = 'hoy') => `<div class="fechas" id="${id}" role="radiogroup" aria-label="¿Qué fechas quieres armar?">
   <div class="biblias-fila fechas-atajos">${ATAJOS.map(([k, t]) => `<button type="button" class="biblia chica${k === marcado ? ' on' : ''}" role="radio" aria-checked="${k === marcado}" data-atajo="${k}"><b>${t}</b></button>`).join('')}</div>
-  <div class="desde"><label><span>Desde el día</span><input type="date" data-f="desde" value="${d}"></label><label><span>Hasta el día</span><input type="date" data-f="hasta" value="${h || ''}"></label></div>
+  <div class="desde"${marcado === 'otras' ? '' : ' hidden'}><label><span>Desde el día</span><input type="date" data-f="desde" value="${d}"></label><label><span>Hasta el día</span><input type="date" data-f="hasta" value="${h || ''}"></label></div>
   <p class="sm muted" data-f="ayuda"></p></div>`;
 // Conecta los atajos y los campos de un selector; devuelve una función que da [desde, hasta] (hasta vacío = sin tope).
-function fechasEnlazar(raiz) {
-  const ini = raiz.querySelector('[data-f=desde]'), fin = raiz.querySelector('[data-f=hasta]'), ayuda = raiz.querySelector('[data-f=ayuda]');
+// Los campos de fecha solo se ven con «Elegir las fechas»: con un atajo ya hay fechas y mostrarlos sería contradictorio.
+function fechasEnlazar(raiz, alCambiar) {
+  const ini = raiz.querySelector('[data-f=desde]'), fin = raiz.querySelector('[data-f=hasta]'), ayuda = raiz.querySelector('[data-f=ayuda]'), campos = raiz.querySelector('.desde');
   const valores = () => [ini.value || hoyISO(), fin.value];
   const pintarAyuda = () => {
     const [d, h] = valores();
     ayuda.textContent = h && h < d ? 'El día «hasta» no puede ser antes del día «desde».' : h ? `Entra lo que sale ${rangoLargo(d, h)}. Lo de fuera de esas fechas queda fuera.` : `Entra lo que sale desde el ${diaLargo(d)} hasta el final del calendario. Lo de antes queda fuera.`;
     fin.min = d;
   };
-  const marcar = k => raiz.querySelectorAll('[data-atajo]').forEach(x => { const on = x.dataset.atajo === k; x.classList.toggle('on', on); x.setAttribute('aria-checked', String(on)); });
+  const marcar = k => {
+    raiz.querySelectorAll('[data-atajo]').forEach(x => { const on = x.dataset.atajo === k; x.classList.toggle('on', on); x.setAttribute('aria-checked', String(on)); });
+    campos.hidden = k !== 'otras';
+  };
   raiz.querySelectorAll('[data-atajo]').forEach(b => b.onclick = () => {
     const r = ATAJOS.find(a => a[0] === b.dataset.atajo)[2]();
     marcar(b.dataset.atajo);
     if (r) { ini.value = r[0]; fin.value = r[1]; } else ini.focus();
     pintarAyuda();
+    if (alCambiar) alCambiar();
   });
-  [ini, fin].forEach(i => i.oninput = () => { marcar('otras'); pintarAyuda(); });
+  [ini, fin].forEach(i => i.oninput = () => { marcar('otras'); pintarAyuda(); if (alCambiar) alCambiar(); });
   pintarAyuda();
   return valores;
 }
@@ -155,42 +160,73 @@ async function vistaLista() {
       <div class="biblias-fila">${biblias().map(([k, b]) => `<button type="button" class="biblia" role="radio" aria-checked="false" data-biblia="${k}"><b>${b.nombre}</b><span>${b.desc}</span></button>`).join('')}</div></div>
     <div class="fechas" id="lDesde" hidden><div class="cap">¿Qué fechas quieres armar?</div>${fechasHtml('fechasSubida', hoyISO(), '')}</div>
     <label class="zona bloqueada" id="zPlan"><strong>2. Elige qué Excel es</strong><span class="sm muted" id="zAyuda">${biblias().map(([, b]) => b.nombre).join(', ').replace(/, ([^,]*)$/, ' o $1')}, y aquí subes el Excel.</span><input type="file" accept=".xlsx" disabled></label>
+    <div class="continuar" id="cCont" hidden><div class="arch"><b id="cNombre"></b><span class="sm muted" id="cInfo"></span></div>
+      <div class="botones"><button type="button" class="btn p" id="continuar">Continuar</button><button type="button" class="btn ghost" id="cambiarArch">Cambiar archivo</button></div></div>
     <div style="display:flex;justify-content:space-between;align-items:baseline;margin:40px 0 12px"><h2 class="s" style="margin:0">Planes anteriores</h2></div>
     ${items.length ? `<div class="t-scroll"><table class="t apila"><tr><th>Cuándo</th><th>Archivo</th><th>Quién</th><th>Piezas</th><th>Estado</th><th></th></tr>
       ${items.map(p => `<tr><td class="xs">${X.fecha(p.creado_en, true)}</td><td><b>${X.esc(p.nombre)}</b> <span class="tag gris">${X.esc((BIBLIAS[p.biblia] || BIBLIAS.electro).nombre)}</span></td><td data-l="Quién">${X.esc(p.autor || '')}</td><td data-l="Piezas">${p.piezas}</td>
         <td data-l="Estado">${X.esc(EST[p.estado] || p.estado)}</td><td class="der" style="white-space:nowrap">${p.aprobado ? `<a class="btn sm ghost" href="/api/plan/${p.id}/ppt">Descargar PPT</a> ` : ''}<a class="btn sm ghost" href="#/plan/${p.id}">Abrir</a></td></tr>`).join('')}</table></div>`
       : '<p class="muted">Todavía no has subido ningún plan.</p>'}`, 'm-plan_medios');
   const z = X.$('zPlan'), inp = z.querySelector('input');
-  let biblia = '';
+  let biblia = '', archivo = null, leyendo = false;
+  const tam = n => n >= 1048576 ? (n / 1048576).toFixed(1).replace('.', ',') + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB';
+  const textoZona = () => `2. Arrastra aquí el Excel ${deQue(biblia)}`;
+  // el archivo elegido espera: no se lee nada hasta pulsar «Continuar» (leer un Excel pesado tarda y gasta memoria del servidor)
+  const pintarArchivo = () => {
+    X.$('cCont').hidden = !archivo;
+    if (!archivo) return;
+    X.$('cNombre').textContent = archivo.name;
+    const [d, h] = biblia === 'mes' ? fechasSubida() : [];
+    X.$('cInfo').textContent = `${tam(archivo.size)} · se leerá como ${BIBLIAS[biblia].nombre}${biblia === 'mes' ? ', ' + rangoLargo(d, h) : ''}`;
+  };
   document.querySelectorAll('[data-biblia]').forEach(b => b.onclick = () => {
+    if (leyendo) return;
     biblia = b.dataset.biblia;
     document.querySelectorAll('[data-biblia]').forEach(x => { const on = x === b; x.classList.toggle('on', on); x.setAttribute('aria-checked', String(on)); });
     z.classList.remove('bloqueada'); inp.disabled = false;
-    z.querySelector('strong').textContent = `2. Arrastra aquí el Excel ${deQue(biblia)}`;
-    X.$('zAyuda').textContent = BIBLIAS[biblia].zona;
+    if (!archivo) { z.querySelector('strong').textContent = textoZona(); X.$('zAyuda').textContent = BIBLIAS[biblia].zona; }
     X.$('lDesde').hidden = biblia !== 'mes';
+    pintarArchivo();
   });
-  const fechasSubida = fechasEnlazar(X.$('fechasSubida'));     // lo que se sube es el calendario del mes: se eligen sus fechas
-  const subir = async f => {
-    if (!f) return;
-    if (!biblia) return X.toast('Primero elige qué Excel vas a subir.', true);
-    if (!/\.xlsx$/i.test(f.name)) return X.toast('Sube un archivo .xlsx. Si es un .xls antiguo, ábrelo en Excel y guárdalo como .xlsx.', true);
-    z.classList.add('sobre'); z.querySelector('strong').textContent = 'Leyendo el Excel…';
+  const fechasSubida = fechasEnlazar(X.$('fechasSubida'), () => pintarArchivo());     // lo que se sube es el calendario del mes: se eligen sus fechas
+  const elegir = f => {
+    if (!f || leyendo) return;
+    if (!biblia) { inp.value = ''; return X.toast('Primero elige qué Excel vas a subir.', true); }
+    if (!/\.xlsx$/i.test(f.name)) { inp.value = ''; return X.toast('Sube un archivo .xlsx. Si es un .xls antiguo, ábrelo en Excel y guárdalo como .xlsx.', true); }
+    archivo = f;
+    z.querySelector('strong').textContent = 'Archivo listo';
+    X.$('zAyuda').textContent = 'Revisa lo de arriba y pulsa «Continuar». Hasta entonces no se lee nada.';
+    pintarArchivo();
+  };
+  X.$('continuar').onclick = async () => {
+    if (!archivo || leyendo) return;
+    const fd = new FormData(); fd.append('archivo', archivo); fd.append('biblia', biblia);
+    if (biblia === 'mes') {
+      const [d, h] = fechasSubida();
+      if (h && h < d) return X.toast('El día «hasta» no puede ser antes del día «desde».', true);
+      fd.append('desde', d); if (h) fd.append('hasta', h);
+    }
+    leyendo = true; inp.disabled = true; z.classList.add('sobre');
+    const b = X.$('continuar'); b.disabled = true; b.textContent = 'Leyendo el Excel…'; X.$('cambiarArch').disabled = true;
     try {
-      const fd = new FormData(); fd.append('archivo', f); fd.append('biblia', biblia);
-      if (biblia === 'mes') {
-        const [d, h] = fechasSubida();
-        if (h && h < d) { z.classList.remove('sobre'); z.querySelector('strong').textContent = `2. Arrastra aquí el Excel ${deQue(biblia)}`; inp.value = ''; return X.toast('El día «hasta» no puede ser antes del día «desde».', true); }
-        fd.append('desde', d); if (h) fd.append('hasta', h);
-      }
       const r = await X.api('/plan?cliente=' + M.slug, { method: 'POST', form: fd });
       X.go('#/plan/' + r.id);
-    } catch (e) { X.toast(e.message, true); z.classList.remove('sobre'); z.querySelector('strong').textContent = `2. Arrastra aquí el Excel ${deQue(biblia)}`; inp.value = ''; }
+    } catch (e) {
+      X.toast(e.message, true);
+      leyendo = false; inp.disabled = false; z.classList.remove('sobre');
+      b.disabled = false; b.textContent = 'Continuar'; X.$('cambiarArch').disabled = false;
+    }
   };
-  inp.onchange = () => subir(inp.files[0]);
-  ['dragover', 'dragenter'].forEach(ev => z.addEventListener(ev, e => { e.preventDefault(); if (biblia) z.classList.add('sobre'); }));
-  ['dragleave', 'drop'].forEach(ev => z.addEventListener(ev, e => { e.preventDefault(); z.classList.remove('sobre'); }));
-  z.addEventListener('drop', e => subir(e.dataTransfer.files[0]));
+  X.$('cambiarArch').onclick = () => {
+    if (leyendo) return;
+    archivo = null; inp.value = '';
+    z.querySelector('strong').textContent = textoZona(); X.$('zAyuda').textContent = BIBLIAS[biblia].zona;
+    pintarArchivo();
+  };
+  inp.onchange = () => elegir(inp.files[0]);
+  ['dragover', 'dragenter'].forEach(ev => z.addEventListener(ev, e => { e.preventDefault(); if (biblia && !leyendo) z.classList.add('sobre'); }));
+  ['dragleave', 'drop'].forEach(ev => z.addEventListener(ev, e => { e.preventDefault(); if (!leyendo) z.classList.remove('sobre'); }));
+  z.addEventListener('drop', e => elegir(e.dataTransfer.files[0]));
 }
 
 // ---------------------------------------------------------------- plan abierto
