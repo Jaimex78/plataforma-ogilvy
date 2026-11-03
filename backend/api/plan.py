@@ -46,6 +46,11 @@ class TipoHoja(BaseModel):
     tipo: str
 
 
+class Fechas(BaseModel):
+    desde: str = ""
+    hasta: str = ""
+
+
 class Opciones(BaseModel):
     duracion_spot: int
     duracion_cuna: int
@@ -116,6 +121,17 @@ def tipo_hoja(pid: int, d: TipoHoja, u: dict = Depends(PLAN)):
         _err(e)
     seg.auditar(u, "plan_tipo_hoja", str(pid), f"{d.hoja} -> {d.tipo}")
     return S.detalle(pid)
+
+
+@router.put("/api/plan/{pid}/fechas", dependencies=CSRF)
+def fechas(pid: int, d: Fechas, u: dict = Depends(PLAN)):
+    try:
+        S.cambiar_fechas(pid, d.desde, d.hasta)
+        det = S.detalle(pid)
+    except S.ErrorPlan as e:
+        _err(e)
+    seg.auditar(u, "plan_fechas", str(pid), f"{d.desde or 'hoy'} a {d.hasta or 'el final'}")
+    return det
 
 
 @router.put("/api/plan/{pid}/opciones", dependencies=CSRF)

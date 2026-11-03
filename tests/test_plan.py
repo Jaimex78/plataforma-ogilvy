@@ -1398,6 +1398,44 @@ def test_el_calendario_se_toma_entre_dos_fechas_tambien_de_un_mes_pasado(tmp_pat
         X.limpiar_biblia(ruta, "mes", "metro", date(2026, 10, 15), date(2026, 10, 1))
 
 
+def test_cambiar_las_fechas_de_un_plan_ya_creado_solo_antes_de_generar(admin):
+    c = _usuario(admin, "plan43", {"metro": ["plan_medios"]})
+    sub = lambda **d: c.post("/api/plan?cliente=metro", files={"archivo": ("c.xlsx", _calendario(), "application/octet-stream")}, data={"biblia": "mes", **d}, headers=H)  # noqa: E731
+    d = sub(desde="2026-10-15").json()
+    pid = d["id"]
+    assert [p["hoja"] for p in d["piezas"]] == ["Octubre 2026 · TV nacional", "Octubre 2026 · TV digital", "Octubre 2026 · Cuña digital", "Noviembre 2026 · TV digital"]
+    # lo que la persona ya había ajustado del plan (duración del spot) y el tipo de una hoja se conservan
+    assert c.put(f"/api/plan/{pid}/opciones", json={"duracion_spot": 20, "duracion_cuna": 10}, headers=H).status_code == 200
+    assert c.put(f"/api/plan/{pid}/hojas", json={"hoja": "Octubre 2026 · TV digital", "tipo": "cuna"}, headers=H).status_code == 200
+    cambio = lambda **b: c.put(f"/api/plan/{pid}/fechas", json=b, headers=H)  # noqa: E731
+    r = cambio(desde="2026-10-01", hasta="2026-10-15")
+    assert r.status_code == 200, r.text
+    n = r.json()
+    assert n["desde"] == "2026-10-01" and n["hasta"] == "2026-10-15" and n["estado"] == "limpio"
+    assert {(p["tipo"], p["hoja"]) for p in n["piezas"]} == {("spot", "Octubre 2026 · TV nacional")} and len(n["piezas"]) == 2
+    assert n["opciones"]["duracion_spot"] == 20 and n["descartadas_despues"] == 2
+    # el rango también se puede abrir hacia otro mes pasado y volver a «desde hoy sin tope»
+    assert {p["hoja"] for p in cambio(desde="2026-08-01", hasta="2026-08-31").json()["piezas"]} == {"Agosto 2026 · TV nacional"}
+    assert cambio(desde="2026-10-15").json()["hasta"] is None
+    # los errores dejan el plan como estaba
+    assert "no puede ser antes" in cambio(desde="2026-10-15", hasta="2026-10-01").json()["detail"]
+    assert "hasta el que se toma" in cambio(desde="2026-10-01", hasta="pronto").json()["detail"]
+    vacio = cambio(desde="2026-12-01", hasta="2026-12-31")
+    assert vacio.status_code == 422 and "no hay nada de Metro entre el 1 de diciembre y el 31 de diciembre" in vacio.json()["detail"]
+    assert c.get(f"/api/plan/{pid}").json()["desde"] == "2026-10-15"
+    # una vez generado ya no: se perderían los textos
+    assert c.post(f"/api/plan/{pid}/generar", json={}, headers=H).status_code == 200
+    _esperar(c, pid)
+    tarde = cambio(desde="2026-10-01", hasta="2026-10-15")
+    assert tarde.status_code == 409 and "antes de generar" in tarde.json()["detail"]
+    # otro plan del mismo cliente se cambia por separado
+    otro = c.post("/api/plan?cliente=metro", files={"archivo": ("c.xlsx", _calendario(), "application/octet-stream")}, data={"biblia": "mes", "desde": "2026-10-15"}, headers=H).json()["id"]
+    assert c.put(f"/api/plan/{otro}/fechas", json={"desde": "2026-10-01"}, headers=H).status_code == 200
+    # solo quien tiene el módulo del cliente entra
+    ajeno = _usuario(admin, "plan44", {"jumbo": ["plan_medios"]})
+    assert ajeno.put(f"/api/plan/{otro}/fechas", json={"desde": "2026-10-01"}, headers=H).status_code in (403, 404)
+
+
 def test_el_calendario_se_lee_aunque_elijan_otra_biblia(tmp_path):
     from datetime import date
     ruta = tmp_path / "c.xlsx"

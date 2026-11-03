@@ -118,6 +118,31 @@ const ATAJOS = [
 ];
 // «Del 1 al 31 de octubre», «desde el 3 de noviembre»: cómo se lee lo que se tomó del calendario.
 const rangoLargo = (d, h) => h ? `del ${diaLargo(d)} al ${diaLargo(h)}` : `desde el ${diaLargo(d)}`;
+// El selector de fechas del calendario del mes: lo usan la subida del archivo y, dentro de un plan, «Cambiar las fechas».
+const fechasHtml = (id, d, h, marcado = 'hoy') => `<div class="fechas" id="${id}" role="radiogroup" aria-label="¿Qué fechas quieres armar?">
+  <div class="biblias-fila fechas-atajos">${ATAJOS.map(([k, t]) => `<button type="button" class="biblia chica${k === marcado ? ' on' : ''}" role="radio" aria-checked="${k === marcado}" data-atajo="${k}"><b>${t}</b></button>`).join('')}</div>
+  <div class="desde"><label><span>Desde el día</span><input type="date" data-f="desde" value="${d}"></label><label><span>Hasta el día</span><input type="date" data-f="hasta" value="${h || ''}"></label></div>
+  <p class="sm muted" data-f="ayuda"></p></div>`;
+// Conecta los atajos y los campos de un selector; devuelve una función que da [desde, hasta] (hasta vacío = sin tope).
+function fechasEnlazar(raiz) {
+  const ini = raiz.querySelector('[data-f=desde]'), fin = raiz.querySelector('[data-f=hasta]'), ayuda = raiz.querySelector('[data-f=ayuda]');
+  const valores = () => [ini.value || hoyISO(), fin.value];
+  const pintarAyuda = () => {
+    const [d, h] = valores();
+    ayuda.textContent = h && h < d ? 'El día «hasta» no puede ser antes del día «desde».' : h ? `Entra lo que sale ${rangoLargo(d, h)}. Lo de fuera de esas fechas queda fuera.` : `Entra lo que sale desde el ${diaLargo(d)} hasta el final del calendario. Lo de antes queda fuera.`;
+    fin.min = d;
+  };
+  const marcar = k => raiz.querySelectorAll('[data-atajo]').forEach(x => { const on = x.dataset.atajo === k; x.classList.toggle('on', on); x.setAttribute('aria-checked', String(on)); });
+  raiz.querySelectorAll('[data-atajo]').forEach(b => b.onclick = () => {
+    const r = ATAJOS.find(a => a[0] === b.dataset.atajo)[2]();
+    marcar(b.dataset.atajo);
+    if (r) { ini.value = r[0]; fin.value = r[1]; } else ini.focus();
+    pintarAyuda();
+  });
+  [ini, fin].forEach(i => i.oninput = () => { marcar('otras'); pintarAyuda(); });
+  pintarAyuda();
+  return valores;
+}
 const biblias = () => Object.entries(BIBLIAS).filter(([, b]) => !b.soloMetro || M.slug === 'metro');
 // Cómo se llama lo que se redacta: en Food y en las dinámicas del calendario es un descuento; en un llamado, varias marcas.
 const esDescuento = d => d.biblia === 'food' || (d.biblia === 'mes' && d.llamado);
@@ -128,10 +153,7 @@ async function vistaLista() {
     <ol class="pasos"><li>Sube el Excel de ${X.esc(M.nombre)}</li><li>Revisa y ajusta los textos</li><li>Da el check y baja la PPT</li></ol>
     <div class="biblias" role="radiogroup" aria-label="¿Qué Excel vas a subir?"><div class="cap">1. ¿Qué Excel vas a subir?</div>
       <div class="biblias-fila">${biblias().map(([k, b]) => `<button type="button" class="biblia" role="radio" aria-checked="false" data-biblia="${k}"><b>${b.nombre}</b><span>${b.desc}</span></button>`).join('')}</div></div>
-    <div class="fechas" id="lDesde" hidden role="radiogroup" aria-label="¿Qué fechas quieres armar?"><div class="cap">¿Qué fechas quieres armar?</div>
-      <div class="biblias-fila fechas-atajos">${ATAJOS.map(([k, t]) => `<button type="button" class="biblia chica${k === 'hoy' ? ' on' : ''}" role="radio" aria-checked="${k === 'hoy'}" data-atajo="${k}"><b>${t}</b></button>`).join('')}</div>
-      <div class="desde"><label><span>Desde el día</span><input type="date" id="pDesde" value="${hoyISO()}"></label><label><span>Hasta el día</span><input type="date" id="pHasta"></label></div>
-      <p class="sm muted" id="fAyuda">Entra lo que sale desde hoy hasta el final del calendario. Lo de antes y los meses que ya pasaron quedan fuera.</p></div>
+    <div class="fechas" id="lDesde" hidden><div class="cap">¿Qué fechas quieres armar?</div>${fechasHtml('fechasSubida', hoyISO(), '')}</div>
     <label class="zona bloqueada" id="zPlan"><strong>2. Elige qué Excel es</strong><span class="sm muted" id="zAyuda">${biblias().map(([, b]) => b.nombre).join(', ').replace(/, ([^,]*)$/, ' o $1')}, y aquí subes el Excel.</span><input type="file" accept=".xlsx" disabled></label>
     <div style="display:flex;justify-content:space-between;align-items:baseline;margin:40px 0 12px"><h2 class="s" style="margin:0">Planes anteriores</h2></div>
     ${items.length ? `<div class="t-scroll"><table class="t apila"><tr><th>Cuándo</th><th>Archivo</th><th>Quién</th><th>Piezas</th><th>Estado</th><th></th></tr>
@@ -148,21 +170,7 @@ async function vistaLista() {
     X.$('zAyuda').textContent = BIBLIAS[biblia].zona;
     X.$('lDesde').hidden = biblia !== 'mes';
   });
-  // las fechas del calendario del mes: un atajo llena «desde» y «hasta»; tocar un campo pasa a «Elegir las fechas»
-  const pDesde = X.$('pDesde'), pHasta = X.$('pHasta');
-  const ayudaFechas = () => {
-    const d = pDesde.value || hoyISO(), h = pHasta.value;
-    X.$('fAyuda').textContent = h && h < d ? 'El día «hasta» no puede ser antes del día «desde».' : h ? `Entra lo que sale ${rangoLargo(d, h)}. Lo de fuera de esas fechas queda fuera.` : `Entra lo que sale desde el ${diaLargo(d)} hasta el final del calendario. Lo de antes queda fuera.`;
-    pHasta.min = d;
-  };
-  const marcarAtajo = k => document.querySelectorAll('[data-atajo]').forEach(x => { const on = x.dataset.atajo === k; x.classList.toggle('on', on); x.setAttribute('aria-checked', String(on)); });
-  document.querySelectorAll('[data-atajo]').forEach(b => b.onclick = () => {
-    const r = ATAJOS.find(a => a[0] === b.dataset.atajo)[2]();
-    marcarAtajo(b.dataset.atajo);
-    if (r) { pDesde.value = r[0]; pHasta.value = r[1]; } else pDesde.focus();
-    ayudaFechas();
-  });
-  [pDesde, pHasta].forEach(i => i.oninput = () => { marcarAtajo('otras'); ayudaFechas(); });
+  const fechasSubida = fechasEnlazar(X.$('fechasSubida'));     // lo que se sube es el calendario del mes: se eligen sus fechas
   const subir = async f => {
     if (!f) return;
     if (!biblia) return X.toast('Primero elige qué Excel vas a subir.', true);
@@ -171,7 +179,7 @@ async function vistaLista() {
     try {
       const fd = new FormData(); fd.append('archivo', f); fd.append('biblia', biblia);
       if (biblia === 'mes') {
-        const d = X.$('pDesde').value || hoyISO(), h = X.$('pHasta').value;
+        const [d, h] = fechasSubida();
         if (h && h < d) { z.classList.remove('sobre'); z.querySelector('strong').textContent = `2. Arrastra aquí el Excel ${deQue(biblia)}`; inp.value = ''; return X.toast('El día «hasta» no puede ser antes del día «desde».', true); }
         fd.append('desde', d); if (h) fd.append('hasta', h);
       }
@@ -245,6 +253,10 @@ function guia() {
   if (P.estado === 'limpio') {
     return `<div class="guia"><h2>Paso 2 de 5 · Revisa lo de ${X.esc(M.nombre)} y elige cómo quieren los textos</h2>
       <p>${P.biblia === 'mes' && P.desde ? `Tomé solo lo que sale ${rangoLargo(P.desde, P.hasta)}. ` : ''}Quité las filas de ${otra()} y de otras marcas. Todo lo de abajo es opcional.</p>
+      ${P.biblia === 'mes' && P.desde ? `<details class="cambiar-fechas"${abierto.fechas ? ' open' : ''}><summary>¿No son esas fechas? Cámbialas</summary>
+        ${fechasHtml('fechasPlan', P.desde, P.hasta, 'otras')}
+        <div class="guia-bot" style="margin-top:10px"><button class="btn" id="usarFechas">Usar estas fechas</button></div>
+        <p class="xs muted">Se vuelve a leer el Excel con esas fechas. Todavía no hay textos escritos, así que no se pierde nada.</p></details>` : ''}
       ${conCopy ? `<h3 class="est-t">Cómo quieren los textos</h3>${estiloCampos()}<div class="guia-bot"><button class="btn p" id="generar">Generar propuestas</button></div>`
         : '<div class="aviso warn" style="margin-top:12px">En este archivo no hay piezas de ' + X.esc(M.nombre) + ' que lleven texto (spot, cuña, digital o mail). Revisa el tipo de cada hoja en el resumen de abajo.</div>'}</div>`;
   }
@@ -265,6 +277,7 @@ function guia() {
     <p>Abre cada pieza de la lista para leer lo que escribió la IA. Si pediste varias opciones, elige cuál va en el plan. Cada texto tiene su botón <b>«Ajustar con IA»</b>, y los bocetos tienen otras propuestas de diagramación. Cuando todo esté bien, pulsa <b>«Dar el check»</b>: el plan queda aprobado y se arma la PPT para el cliente.</p>
     <div class="guia-bot"><button class="btn p" id="aprobar">Dar el check</button>
       <button class="btn ghost" id="regenTodo">${P.estado === 'error' ? 'Reintentar' : 'Volver a generar todo'}</button></div>
+    ${P.biblia === 'mes' && P.desde ? `<p class="xs muted" style="margin-top:10px">Este plan toma lo que sale ${rangoLargo(P.desde, P.hasta)}. Para otras fechas, sube el archivo de nuevo: ya hay textos escritos.</p>` : ''}
     <p class="xs muted" style="margin-top:10px">«Volver a generar todo» escribe propuestas nuevas para todas las piezas. Las que tienen ahora no se pierden: quedan en «Versiones anteriores» de cada pieza.</p>${viejo}${err}${arch}${avisoMuestra}</div>`;
 }
 
@@ -822,6 +835,18 @@ function enlazar() {
     catch (e) { X.toast(e.message, true); }
   };
   if (X.$('generar')) X.$('generar').onclick = lanzar;
+  if (X.$('usarFechas')) {
+    const fechasPlan = fechasEnlazar(X.$('fechasPlan'));
+    const detFechas = document.querySelector('details.cambiar-fechas');
+    detFechas.addEventListener('toggle', () => { abierto.fechas = detFechas.open; });
+    X.$('usarFechas').onclick = async e => {
+      const [d, h] = fechasPlan(), b = e.currentTarget;
+      if (h && h < d) return X.toast('El día «hasta» no puede ser antes del día «desde».', true);
+      b.disabled = true; b.textContent = 'Leyendo el Excel…';      // volver a leer un calendario grande tarda unos segundos
+      try { P = await X.api(`/plan/${P.id}/fechas`, { method: 'PUT', body: { desde: d, hasta: h } }); abierto.fechas = false; pintar(); X.toast(`Listo: ahora toma lo que sale ${rangoLargo(P.desde, P.hasta)}.`); }
+      catch (err) { X.toast(err.message, true); b.disabled = false; b.textContent = 'Usar estas fechas'; }
+    };
+  }
   if (X.$('regenTodo')) X.$('regenTodo').onclick = () => {
     if (P.estado === 'error' || confirm('Se escribirán propuestas nuevas para todas las piezas. Las que tienen ahora no se pierden: quedan en «Versiones anteriores» de cada pieza. ¿Continuar?')) lanzar();
   };

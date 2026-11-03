@@ -390,6 +390,38 @@ def cambiar_tipo(pid: int, hoja: str, tipo: str):
         _guardar_piezas(c, pid, piezas)
 
 
+def cambiar_fechas(pid: int, desde: str, hasta: str = ""):
+    """Vuelve a leer el calendario del mes con otras fechas. Solo antes de generar (como el tipo de hoja): después ya hay textos escritos
+    y se perderían; en ese caso se sube el archivo de nuevo. Lo demás del plan (tono, instrucciones, duraciones, branding y referencias) se conserva."""
+    try:
+        desde_d = date.fromisoformat(desde) if desde else None
+    except ValueError:
+        raise ErrorPlan("El día desde el que se toma el calendario no es una fecha válida.")
+    try:
+        hasta_d = date.fromisoformat(hasta) if hasta else None
+    except ValueError:
+        raise ErrorPlan("El día hasta el que se toma el calendario no es una fecha válida.")
+    with db() as c:
+        p = _plan_row(c, pid)
+        m = _meta(p)
+        if m.get("biblia") != "mes":
+            raise ErrorPlan("Las fechas solo se cambian en un plan que viene del calendario del mes.", 409)
+        if p["estado"] != "limpio":
+            raise ErrorPlan("Las fechas solo se cambian antes de generar los textos. Sube el archivo de nuevo si necesitas otras.", 409)
+        if not Path(p["ruta"]).exists():
+            raise ErrorPlan("El Excel de este plan ya pasó al backup. Sube el archivo de nuevo con las fechas que quieres.", 409)
+        try:
+            r, piezas = _leer_con_tipos(Path(p["ruta"]), m.get("tipos", {}), "mes", p["cliente"], desde_d, hasta_d)
+        except ValueError as e:
+            raise ErrorPlan(str(e))
+        nuevo = _meta_de(r, m.get("tipos", {}), m.get("opciones", dict(OPCIONES_DEFECTO)), "mes")
+        for k in ("branding", "referencias"):
+            if m.get(k):
+                nuevo[k] = m[k]
+        c.execute("UPDATE plan SET meta=? WHERE id=?", (json.dumps(nuevo, ensure_ascii=False, default=str), pid))
+        _guardar_piezas(c, pid, piezas)
+
+
 def cambiar_opciones(pid: int, spot: int, cuna: int, tono: str | None = None, tono_texto: str | None = None, instrucciones: str | None = None,
                      n_copys: dict | None = None, campana: str | None = None):
     for v, lo, hi, n in ((spot, 5, 60, "del spot"), (cuna, 5, 90, "de la cuña")):
