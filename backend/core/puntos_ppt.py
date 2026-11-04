@@ -8,7 +8,9 @@ Parte de la plantilla tal cual (portada, título, láminas por formato, divisore
 
 Las láminas de formatos que el Excel no define (Linkad 1080x1080, Story, Google, Imagen...) NO se incluyen: lo que no tiene información no se
 agrega, para que no queden láminas vacías. Solo se conservan la portada, el título y el cierre de la plantilla. No es el diseño: las piezas
-finales las hace el equipo creativo; esto les dice qué va y dónde."""
+finales las hace el equipo creativo; esto les dice qué va y dónde.
+
+Si hay KV, cada uno va de fondo en la pieza que le toca (la portada, las piezas y, si se le asignó uno, el cierre); sin KV, el fondo genérico."""
 from __future__ import annotations
 import copy
 import io
@@ -115,7 +117,7 @@ def _datos_de(d, resultados) -> list[bytes | None]:
     return [resultados[l.strip()].datos if (resultados.get(l.strip()) and resultados[l.strip()].ok) else None for l in d.links]
 
 
-def _nota_de(d, resultados, indice_nombres: dict) -> str:
+def _nota_de(d, resultados, indice_nombres: dict, kv_nombre: str = "") -> str:
     cuerpo = [f"{d.n:02d} · {d.sector}" + (f" · {d.seccion}" if d.seccion and d.seccion != d.sector else ""),
               f"Descuento: {'Hasta ' if d.hasta else ''}{d.porcentaje + '%' if d.porcentaje else '(sin porcentaje en la descripción)'}",
               f"Productos: {'En ' + d.productos if d.productos else d.descripcion}",
@@ -123,6 +125,8 @@ def _nota_de(d, resultados, indice_nombres: dict) -> str:
               f"Legales: {d.legales or '(vacío en el Excel)'}"]
     imgs = [f"{i} {indice_nombres.get((d.n, i), '(no se pudo descargar)')}" for i in range(1, len(d.links) + 1)]
     cuerpo.append("Imágenes (como en la carpeta del .zip): " + (" · ".join(imgs) if imgs else "ninguna"))
+    if kv_nombre:
+        cuerpo.append(f"KV de fondo: {kv_nombre}")
     if d.observaciones:
         cuerpo.append(f"Observaciones: {d.observaciones}")
     if d.avisos:
@@ -140,7 +144,23 @@ def mes_principal(dinamicas) -> str:
 
 
 # ---------------------------------------------------------------------------- armado
-def construir(dinamicas, resultados: dict, indice: list[dict], titulo: str = "") -> bytes:
+def construir(dinamicas, resultados: dict, indice: list[dict], titulo: str = "", kvs: dict | None = None) -> bytes:
+    """`kvs`: el KV de cada destino, {"portada": (bytes, nombre), "cierre": (bytes, nombre), n de la dinámica: (bytes, nombre)}. Lo que no tenga
+    queda con el fondo genérico. None o vacío = sin KV."""
+    kvs = kvs or {}
+    preparados: dict[int, object] = {}
+
+    def fondo(destino):
+        """El KV de ese destino, ya recortado al lienzo; el mismo KV usado en varias piezas se prepara una sola vez."""
+        if destino not in kvs:
+            return None
+        datos = kvs[destino][0]
+        if hash(datos) not in preparados:
+            preparados[hash(datos)] = W.fondo_kv(datos)
+        return preparados[hash(datos)]
+
+    def nombre(destino):
+        return kvs[destino][1] if destino in kvs else ""
     prs = Presentation(str(PLANTILLA))
     laminas = list(prs.slides)
     portada_marco, linkad_marco = laminas[2], laminas[3]
@@ -155,12 +175,13 @@ def construir(dinamicas, resultados: dict, indice: list[dict], titulo: str = "")
     todas = [b for d in dinamicas for b in _datos_de(d, resultados)]
     ok = [b for b in todas if b]
     s = portada_marco
-    _imagen(s, W.portada(ok, len(ok)), 600_000, 1_850_000, 5_400_000, int(5_400_000 * 566 / 1080))
-    _imagen(s, W.cierre(), 6_250_000, 1_850_000, 5_400_000, int(5_400_000 * 566 / 1080))
+    _imagen(s, W.portada(ok, len(ok), fondo("portada")), 600_000, 1_850_000, 5_400_000, int(5_400_000 * 566 / 1080))
+    _imagen(s, W.cierre(fondo("cierre")), 6_250_000, 1_850_000, 5_400_000, int(5_400_000 * 566 / 1080))
     _texto(s, 600_000, 1_850_000 + int(5_400_000 * 566 / 1080) + 60_000, 5_400_000, 300_000,
            f"Portada: poner los productos de todos los links ({len(ok)} imágenes; todas están en el .zip).", pt=9)
     _texto(s, 6_250_000, 1_850_000 + int(5_400_000 * 566 / 1080) + 60_000, 5_400_000, 300_000, "Cierre: texto y tiendas fijos.", pt=9)
-    _nota(s, "Portada: la persona con el celular y el podio con los productos de TODOS los links del Excel (están en el .zip, carpeta por dinámica).\n"
+    nota_kv = "".join(f"KV de {que} de fondo: {nombre(d)}\n" for d, que in (("portada", "la portada"), ("cierre", "el cierre")) if d in kvs)
+    _nota(s, nota_kv + "Portada: la persona con el celular y el podio con los productos de TODOS los links del Excel (están en el .zip, carpeta por dinámica).\n"
              "Cierre: «Encuentra estos y más cupones en la app», con las tiendas.")
 
     # Linkad 1080x565, de a cuatro
@@ -173,14 +194,14 @@ def construir(dinamicas, resultados: dict, indice: list[dict], titulo: str = "")
         notas = []
         for j, d in enumerate(grupo):
             x, y = COLS_X[j % 2], FILAS_Y[j // 2]
-            _imagen(s, W.pieza(d, _datos_de(d, resultados)), x, y, ANCHO_PIEZA, ALTO_PIEZA)
+            _imagen(s, W.pieza(d, _datos_de(d, resultados), fondo(d.n)), x, y, ANCHO_PIEZA, ALTO_PIEZA)
             fallan = sum(1 for l in d.links if not (resultados.get(l.strip()) and resultados[l.strip()].ok))
             pie = f"{d.n:02d} · {d.sector}" + (f" · {d.seccion}" if d.seccion and d.seccion != d.sector else "") + f" · {len(d.links)} imagen{'es' if len(d.links) != 1 else ''}"
             _texto(s, x, y + ALTO_PIEZA + 25_000, ANCHO_PIEZA, PIE, pie, pt=8.5)
             if fallan or d.avisos:
                 _texto(s, x, y + ALTO_PIEZA + 25_000, ANCHO_PIEZA, PIE,
                        (f"{fallan} sin descargar" if fallan else "revisar la nota"), pt=8.5, color=ROJO, negrita=True, alinea=PP_ALIGN.RIGHT)
-            notas.append(_nota_de(d, resultados, nombres))
+            notas.append(_nota_de(d, resultados, nombres, nombre(d.n)))
         _nota(s, "\n\n".join(notas))
 
     # lo que no tiene información no va: se quitan las láminas vacías de los otros formatos y se deja el cierre de la plantilla
