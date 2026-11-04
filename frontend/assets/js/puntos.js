@@ -1,9 +1,10 @@
 // Puntos · cuadro de materiales. Se carga solo al entrar a #/cuadro (cliente Puntos).
-// Entra el Excel del cliente; salen la PPT con los wireframes y el .zip con las imágenes de los links.
+// Entra el Excel del cliente, se pregunta si lleva KV (fondos limpios, en un .zip o en varias imágenes), se confirma a qué pieza va cada uno y salen la PPT con los wireframes y el .zip con las imágenes de los links.
 const V = new URL(import.meta.url).search;   // ?v=<huella de los archivos>: cada despliegue cambia la dirección y nada queda viejo en la caché
 let X = null;
 const ACTIVO = 'm-cuadro_materiales';
-const EST = { procesando: 'Armando', listo: 'Listo', error: 'Con error' };
+const KV_MB = 25, ZIP_MB = 100;
+const mb = b => (b / 1048576).toFixed(b < 10485760 ? 1 : 0).replace('.', ',') + ' MB';
 const pl = (n, uno, otros) => `${n} ${n === 1 ? uno : otros}`;
 
 export function montar(ctx, h) {
@@ -16,13 +17,13 @@ export function montar(ctx, h) {
 async function vistaLista() {
   const items = await X.api('/puntos/cuadros');
   X.shell(`${X.tit('Puntos', 'Cuadro de <b>materiales</b>')}
-    <ol class="pasos"><li>Sube el Excel del cliente</li><li>Revisa las dinámicas</li><li>Baja la PPT y el .zip</li></ol>
+    <ol class="pasos"><li>Sube el Excel del cliente</li><li>Elige si lleva KV</li><li>Revisa las dinámicas</li><li>Baja la PPT y el .zip</li></ol>
     <label class="zona" id="zCuadro"><strong>Arrastra aquí el Excel del cliente</strong><span class="sm muted">o haz clic para elegirlo (.xlsx)</span><input type="file" accept=".xlsx"></label>
     <div style="display:flex;justify-content:space-between;align-items:baseline;margin:40px 0 12px"><h2 class="s" style="margin:0">Cuadros anteriores</h2></div>
     ${items.length ? `<div class="t-scroll"><table class="t apila"><tr><th>Cuándo</th><th>Excel</th><th>Quién</th><th>Dinámicas</th><th>Imágenes</th><th>Estado</th><th></th></tr>
-      ${items.map(c => `<tr><td class="xs">${X.fecha(c.creado_en, true)}</td><td><b>${X.esc(c.nombre)}</b></td><td data-l="Quién">${X.esc(c.autor || '')}</td>
+      ${items.map(c => `<tr><td class="xs">${X.fecha(c.creado_en, true)}</td><td><b>${X.esc(c.nombre)}</b>${c.estado === 'listo' ? `<div class="xs muted">${c.kv ? 'Con KV' : 'Sin KV'}</div>` : ''}</td><td data-l="Quién">${X.esc(c.autor || '')}</td>
         <td data-l="Dinámicas">${c.resumen ? c.resumen.dinamicas : '—'}</td><td data-l="Imágenes">${c.resumen ? `${c.resumen.descargadas}${c.resumen.fallidas ? ` de ${c.resumen.imagenes}` : ''}` : '—'}</td>
-        <td data-l="Estado">${c.estado === 'error' ? `<span class="tag no">Con error</span>` : c.estado === 'procesando' ? `<span class="tag rev">Armando</span>` : 'Listo'}</td>
+        <td data-l="Estado">${c.estado === 'error' ? `<span class="tag no">Con error</span>` : c.estado === 'procesando' ? `<span class="tag rev">Armando</span>` : c.estado === 'kv' ? `<span class="tag rev">Falta el KV</span>` : c.estado === 'asignar' ? `<span class="tag rev">Falta asignar los KV</span>` : 'Listo'}</td>
         <td class="der" style="white-space:nowrap">${c.estado === 'listo' ? `<a class="btn sm ghost" href="/api/puntos/cuadros/${c.id}/ppt">PPT</a> <a class="btn sm ghost" href="/api/puntos/cuadros/${c.id}/zip">.zip</a> ` : ''}<a class="btn sm ghost" href="#/cuadro/${c.id}">Abrir</a></td></tr>`).join('')}</table></div>`
       : '<p class="muted">Todavía no has subido ningún Excel.</p>'}`, ACTIVO);
   const z = X.$('zCuadro'), inp = z.querySelector('input');
@@ -47,6 +48,26 @@ const imagen = (id, d, i) => i.ok
   ? `<figure class="cm-img"><img data-api-src="/api/puntos/cuadros/${id}/miniatura/${d.n}/${i.orden}" alt=""><figcaption><b>${i.orden}</b> ${X.esc(i.archivo.replace(/^\d+ /, ''))}</figcaption></figure>`
   : `<figure class="cm-img mal"><div class="cm-falla">No se pudo descargar</div><figcaption><b>${i.orden}</b> ${X.esc(i.error)}</figcaption></figure>`;
 
+// Un aviso que repiten varios KV sale una sola vez, con los nombres juntos («Todos los KV: ...»).
+function avisosAgrupados(kvs) {
+  const grupos = {};
+  kvs.forEach(k => k.avisos.forEach(a => (grupos[a] ||= []).push(k.nombre)));
+  return Object.entries(grupos).map(([a, ns]) => `${ns.length === kvs.length && ns.length > 1 ? 'Todos los KV' : ns.length > 3 ? `${ns.slice(0, 2).join(', ')} y ${ns.length - 2} más` : ns.join(', ')}: ${a}`);
+}
+
+// Los KV que de verdad se usaron, cada uno con las piezas en que va.
+function kvUsados(id, c) {
+  if (!c.con_kv || !c.asignacion) return '';
+  const donde = {};
+  const poner = (kid, texto) => { if (kid != null) (donde[kid] ||= []).push(texto); };
+  poner(c.asignacion.portada, 'Portada');
+  Object.entries(c.asignacion.dinamicas).forEach(([n, kid]) => poner(kid, String(n).padStart(2, '0')));
+  poner(c.asignacion.cierre, 'Cierre');
+  const usados = c.kvs.filter(k => donde[k.id]);
+  return `<div class="cm-kv-usados">${usados.map(k => `<div class="cm-kv-usado"><img data-api-src="/api/puntos/cuadros/${id}/kv/${k.id}" alt=""><div><b>${X.esc(k.nombre)}</b><div class="xs muted">${k.ancho} x ${k.alto} px · va en: ${donde[k.id].join(', ')}</div></div></div>`).join('')}</div>
+    ${avisosAgrupados(usados).map(a => `<div class="aviso warn">${X.esc(a)}</div>`).join('')}`;
+}
+
 function tarjeta(id, d) {
   const dto = d.porcentaje ? `${d.hasta ? 'Hasta ' : ''}${d.porcentaje}% dto` : 'Sin porcentaje';
   return `<article class="cm-din panel">
@@ -59,8 +80,89 @@ function tarjeta(id, d) {
   </article>`;
 }
 
+// ---------------------------------------------------------------- la pregunta del KV
+const cabecera = c => `<a class="sm" href="#/cuadro" style="font-weight:700;color:var(--primario-ink);text-decoration:none">← Cuadros</a>
+    <div style="margin-top:14px">${X.tit('Puntos', '<b>' + X.esc(c.nombre) + '</b>')}</div>`;
+
+function vistaKV(c) {
+  const l = c.lectura || { dinamicas: 0, imagenes: 0, mes: '' };
+  X.shell(`${cabecera(c)}
+    <p class="muted" style="margin:12px 0 18px">Leí ${pl(l.dinamicas, 'dinámica', 'dinámicas')} y ${pl(l.imagenes, 'link de imagen', 'links de imágenes')}${l.mes ? ' de ' + X.esc(l.mes) : ''}.</p>
+    <div class="panel cm-kvq">
+      <h2 style="margin:0 0 6px">¿Quieres agregar KV?</h2>
+      <p class="sm muted" style="margin:0 0 6px">El KV es el fondo de cada bodegón de la PPT: va detrás de la pieza y todo lo demás se dibuja encima. Tiene que ser un <b>fondo limpio</b>, sin textos, descuento, productos ni podio, y lo ideal es de 1080 x 565 px.</p>
+      <p class="sm muted" style="margin:0 0 16px">Sube un .zip o varias imágenes: uno por pieza, o uno solo para todas. Si eliges «Sin KV», la PPT sale con el fondo genérico de siempre.</p>
+      <label class="zona chica" id="zKV"><strong>Arrastra aquí los KV</strong><span class="sm muted">o haz clic para elegirlos (.zip o imágenes .jpg, .png, .webp)</span><input type="file" multiple accept=".zip,.jpg,.jpeg,.png,.webp,application/zip,image/jpeg,image/png,image/webp"></label>
+      <ul class="cm-kv-lista" id="kvLista" hidden></ul>
+      <div class="botones" style="margin-top:18px"><button type="button" class="btn p" id="kvCon" disabled>Subir los KV</button><button type="button" class="btn" id="kvSin">Sin KV</button></div>
+    </div>`, ACTIVO);
+  const z = X.$('zKV'), inp = z.querySelector('input'), lista = X.$('kvLista'), con = X.$('kvCon'), sin = X.$('kvSin');
+  let archivos = [];
+  const pintar = () => {
+    lista.hidden = !archivos.length;
+    lista.innerHTML = archivos.map((f, i) => `<li><span class="cm-kv-nom">${X.esc(f.name)}</span><span class="xs muted">${mb(f.size)}</span><button type="button" class="btn sm ghost" data-quitar="${i}">Quitar</button></li>`).join('');
+    lista.querySelectorAll('[data-quitar]').forEach(b => b.onclick = () => { archivos.splice(+b.dataset.quitar, 1); pintar(); });
+    con.disabled = !archivos.length;
+    con.textContent = archivos.length > 1 ? `Subir los ${archivos.length} archivos` : 'Subir el KV';
+  };
+  const agregar = fs => {
+    for (const f of [...fs]) {
+      const zip = /\.zip$/i.test(f.name);
+      if (!zip && !/\.(jpe?g|png|webp)$/i.test(f.name)) { X.toast(`«${f.name}» no sirve: sube un .zip o imágenes .jpg, .png o .webp.`, true); continue; }
+      if (f.size > (zip ? ZIP_MB : KV_MB) * 1048576) { X.toast(`«${f.name}» pesa ${mb(f.size)}. El máximo es ${zip ? ZIP_MB : KV_MB} MB.`, true); continue; }
+      if (!archivos.some(a => a.name === f.name && a.size === f.size)) archivos.push(f);
+    }
+    inp.value = ''; pintar();
+  };
+  const enviar = async (fd, alAcabar) => {
+    con.disabled = sin.disabled = true;
+    try { alAcabar(await X.api(`/puntos/cuadros/${c.id}/kv`, { method: 'POST', form: fd })); }
+    catch (e) { X.toast(e.message, true); sin.disabled = false; con.disabled = !archivos.length; }
+  };
+  inp.onchange = () => agregar(inp.files);
+  ['dragover', 'dragenter'].forEach(ev => z.addEventListener(ev, e => { e.preventDefault(); z.classList.add('sobre'); }));
+  ['dragleave', 'drop'].forEach(ev => z.addEventListener(ev, e => { e.preventDefault(); z.classList.remove('sobre'); }));
+  z.addEventListener('drop', e => agregar(e.dataTransfer.files));
+  con.onclick = () => { const fd = new FormData(); archivos.forEach(f => fd.append('kv', f)); enviar(fd, r => vistaAsignar(r)); };
+  sin.onclick = () => { const fd = new FormData(); fd.append('sin_kv', '1'); enviar(fd, () => vistaCuadro(c.id)); };
+}
+
+// ---------------------------------------------------------------- a qué pieza va cada KV
+const etiquetaDe = d => `${String(d.n).padStart(2, '0')} · ${d.sector}${d.seccion && d.seccion !== d.sector ? ' · ' + d.seccion : ''}`;
+
+function vistaAsignar(c) {
+  const kvs = c.kvs, asg = c.asignacion || { portada: null, cierre: null, dinamicas: {} }, lista = (c.lectura && c.lectura.lista) || [];
+  const avisos = [...(c.avisos_kv || []), ...avisosAgrupados(kvs)];
+  const opciones = sel => `<option value="">Sin KV (fondo genérico)</option>${kvs.map(k => `<option value="${k.id}"${sel === k.id ? ' selected' : ''}>${X.esc(k.nombre)}</option>`).join('')}`;
+  const fila = (clave, nombre, detalle, sel) => `<tr><td><b>${X.esc(nombre)}</b>${detalle ? `<div class="xs muted">${X.esc(detalle)}</div>` : ''}</td>
+    <td data-l="KV"><select data-destino="${clave}" aria-label="KV de ${X.esc(nombre)}">${opciones(sel)}</select></td></tr>`;
+  X.shell(`${cabecera(c)}
+    <p class="muted" style="margin:12px 0 18px">${pl(kvs.length, 'KV subido', 'KV subidos')}. Revisa a qué pieza va cada uno y confirma.</p>
+    ${avisos.length ? `<div class="aviso warn">${avisos.map(a => `<div>${X.esc(a)}</div>`).join('')}</div>` : ''}
+    <div class="cm-kvs">${kvs.map(k => `<figure class="cm-img"><img data-api-src="/api/puntos/cuadros/${c.id}/kv/${k.id}" alt=""><figcaption><b>${k.id}</b> ${X.esc(k.nombre)} <span class="xs muted">${k.ancho} x ${k.alto}</span></figcaption></figure>`).join('')}</div>
+    <div class="panel cm-asig"><div class="t-scroll"><table class="t apila"><tr><th>Pieza</th><th>KV de fondo</th></tr>
+      ${fila('portada', 'Portada', 'La portada con los productos de todos los links', asg.portada)}
+      ${lista.map(d => fila(d.n, etiquetaDe(d), d.productos, asg.dinamicas[String(d.n)] ?? null)).join('')}
+      ${fila('cierre', 'Cierre', 'No lleva productos: solo lleva KV si eliges uno', asg.cierre)}</table></div>
+      <p class="xs muted" style="margin:12px 0 0">Un mismo KV puede ir en varias piezas. Lo que quede en «Sin KV» lleva el fondo genérico de siempre.</p></div>
+    <div class="botones" style="margin-top:6px"><button type="button" class="btn p" id="kvArmar">Armar el cuadro</button><button type="button" class="btn" id="kvCambiar">Cambiar los KV</button><button type="button" class="btn ghost" id="kvSin">Sin KV</button></div>`, ACTIVO);
+  const botones = ['kvArmar', 'kvCambiar', 'kvSin'].map(x => X.$(x));
+  const bloquear = f => async () => { botones.forEach(b => b.disabled = true); try { await f(); } catch (e) { X.toast(e.message, true); botones.forEach(b => b.disabled = false); } };
+  X.$('kvArmar').onclick = bloquear(async () => {
+    const v = clave => { const x = document.querySelector(`[data-destino="${clave}"]`).value; return x ? +x : null; };
+    const dinamicas = Object.fromEntries(lista.map(d => [String(d.n), v(d.n)]));
+    await X.api(`/puntos/cuadros/${c.id}/kv/asignar`, { method: 'POST', body: { portada: v('portada'), cierre: v('cierre'), dinamicas } });
+    vistaCuadro(c.id);
+  });
+  X.$('kvCambiar').onclick = () => vistaKV(c);
+  X.$('kvSin').onclick = bloquear(async () => { const fd = new FormData(); fd.append('sin_kv', '1'); await X.api(`/puntos/cuadros/${c.id}/kv`, { method: 'POST', form: fd }); vistaCuadro(c.id); });
+}
+
+// ---------------------------------------------------------------- un cuadro
 async function vistaCuadro(id) {
   const c = await X.api('/puntos/cuadros/' + id);
+  if (c.estado === 'kv') return vistaKV(c);
+  if (c.estado === 'asignar') return vistaAsignar(c);
   if (c.estado === 'procesando') {
     X.shell(`<a class="sm" href="#/cuadro" style="font-weight:700;color:var(--primario-ink);text-decoration:none">← Cuadros</a>
       <div style="margin-top:14px">${X.tit('Puntos', '<b>' + X.esc(c.nombre) + '</b>')}</div>
@@ -84,7 +186,8 @@ async function vistaCuadro(id) {
   const r = c.resumen;
   X.shell(`<a class="sm" href="#/cuadro" style="font-weight:700;color:var(--primario-ink);text-decoration:none">← Cuadros</a>
     <div style="margin-top:14px">${X.tit('Puntos', '<b>' + X.esc(c.nombre) + '</b>')}</div>
-    <p class="muted" style="margin:12px 0 18px">${pl(r.dinamicas, 'dinámica', 'dinámicas')} · ${pl(r.descargadas, 'imagen descargada', 'imágenes descargadas')}${c.mes ? ' · ' + X.esc(c.mes) : ''}</p>
+    <p class="muted" style="margin:12px 0 18px">${pl(r.dinamicas, 'dinámica', 'dinámicas')} · ${pl(r.descargadas, 'imagen descargada', 'imágenes descargadas')}${c.mes ? ' · ' + X.esc(c.mes) : ''} · ${c.con_kv ? 'con KV' : 'sin KV'}</p>
+    ${kvUsados(id, c)}
     ${r.fallidas ? `<div class="aviso warn"><b>${pl(r.fallidas, 'imagen no se pudo descargar', 'imágenes no se pudieron descargar')}.</b> Están marcadas abajo con el motivo. El Excel no se modifica: pide el link correcto al cliente y vuelve a subirlo.</div>` : ''}
     <div class="botones" style="margin:6px 0 26px;gap:12px;flex-wrap:wrap">
       <a class="btn p" href="/api/puntos/cuadros/${id}/ppt">Descargar la PPT</a>

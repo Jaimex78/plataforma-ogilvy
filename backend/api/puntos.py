@@ -1,10 +1,11 @@
-"""Cuadro de materiales de Puntos Cencosud: sube el Excel del cliente y baja la PPT con los wireframes y el .zip con las imágenes."""
+"""Cuadro de materiales de Puntos Cencosud: sube el Excel del cliente, responde si lleva KV y baja la PPT con los wireframes y el .zip con las imágenes."""
 from __future__ import annotations
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse
+from pydantic import BaseModel
 
 from ..auth import seguridad as seg
 from ..core import puntos_servicio as S
@@ -33,6 +34,63 @@ async def subir(archivo: UploadFile = File(...), u: dict = Depends(PUNTOS)):
         _err(e)
     seg.auditar(u, "cuadro_subir", str(cid), (archivo.filename or "")[:120])
     return {"id": cid}
+
+
+class Asignacion(BaseModel):
+    """A qué pieza va cada KV. Los números son los ids de los KV subidos; null deja esa pieza con el fondo genérico."""
+    portada: int | None = None
+    cierre: int | None = None
+    dinamicas: dict[str, int | None] = {}
+
+
+@router.post("/api/puntos/cuadros/{cid}/kv", dependencies=CSRF)
+async def responder_kv(cid: int, kv: list[UploadFile] = File(default=[]), sin_kv: str = Form(""), u: dict = Depends(PUNTOS)):
+    """Responde la pregunta del KV que sigue a la subida del Excel. «Sin KV» arma de una vez con el fondo genérico. Con archivos (imágenes sueltas y/o
+    .zip) se validan y se devuelve el cuadro con la asignación propuesta, para confirmarla en `/kv/asignar`. Se puede volver a subir mientras se asigna."""
+    con_archivos = any(f.filename for f in kv)
+    if con_archivos == (sin_kv == "1"):
+        raise HTTPException(422, "Elige KV o marca «Sin KV», pero no las dos cosas." if con_archivos else "Sube los KV (imágenes o un .zip) o marca «Sin KV».")
+    if sin_kv == "1":
+        try:
+            await run_in_threadpool(S.sin_kv, cid)
+        except S.ErrorCuadro as e:
+            _err(e)
+        seg.auditar(u, "puntos_kv", str(cid), "sin KV")
+        return {"ok": True}
+    tope = max(S.LIMITE_KV_MB, S.LIMITE_ZIP_MB) * 1024 * 1024 + 1
+    archivos, total = [], 0
+    for f in kv:
+        if not f.filename:
+            continue
+        datos = await f.read(tope)
+        total += len(datos)
+        if total > 1.5 * S.LIMITE_ZIP_MB * 1024 * 1024:
+            raise HTTPException(422, "Lo que subiste pesa demasiado en total. Sube los KV de este cuadro nada más.")
+        archivos.append((f.filename, datos))
+    try:
+        await run_in_threadpool(S.subir_kvs, cid, archivos)
+    except S.ErrorCuadro as e:
+        _err(e)
+    seg.auditar(u, "puntos_kv", str(cid), f"{len(archivos)} archivo{'s' if len(archivos) != 1 else ''} de KV")
+    return S.ver(cid)
+
+
+@router.post("/api/puntos/cuadros/{cid}/kv/asignar", dependencies=CSRF)
+async def asignar_kv(cid: int, a: Asignacion, u: dict = Depends(PUNTOS)):
+    try:
+        await run_in_threadpool(S.asignar_kvs, cid, a.portada, a.cierre, a.dinamicas)
+    except S.ErrorCuadro as e:
+        _err(e)
+    seg.auditar(u, "puntos_kv", str(cid), "asignó los KV")
+    return {"ok": True}
+
+
+@router.get("/api/puntos/cuadros/{cid}/kv/{kid}")
+def ver_kv(cid: int, kid: int, u: dict = Depends(PUNTOS)):
+    try:
+        return Response(S.miniatura_kv(cid, kid), media_type="image/jpeg", headers={"Cache-Control": "private, max-age=3600", "X-Content-Type-Options": "nosniff"})
+    except S.ErrorCuadro as e:
+        _err(e)
 
 
 @router.get("/api/puntos/cuadros/{cid}")

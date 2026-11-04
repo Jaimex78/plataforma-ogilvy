@@ -1,5 +1,6 @@
 """Puntos Cencosud · cuadro de materiales: del Excel del cliente a la PPT con wireframes y el .zip con las imágenes.
 Sin red: las descargas se simulan. Lo que sí se prueba de verdad es que el servidor NO se deje usar para llegar a direcciones internas.
+Después de subir el Excel la plataforma pregunta si lleva KV (un KV de fondo en cada bodegón, o «Sin KV» y el fondo genérico de siempre).
   .venv/bin/python -m pytest tests/test_puntos.py"""
 import datetime as dt
 import io
@@ -321,9 +322,10 @@ def test_flujo_completo_con_una_imagen_caida(mundo, descargas_falsas):
     r = c.post("/api/puntos/cuadros", files={"archivo": ("Pauta Mi Promo Octubre 2026[58].xlsx", _excel(filas))}, headers=H)
     assert r.status_code == 200, r.text
     cid = r.json()["id"]
+    assert c.post(f"/api/puntos/cuadros/{cid}/kv", data={"sin_kv": "1"}, headers=H).status_code == 200
     assert _esperar(c, cid)["estado"] == "listo"
     d = c.get(f"/api/puntos/cuadros/{cid}").json()
-    assert d["nombre"] == "Pauta Mi Promo Octubre 2026" and d["mes"] == "Octubre 2026"
+    assert d["nombre"] == "Pauta Mi Promo Octubre 2026" and d["mes"] == "Octubre 2026" and d["con_kv"] is False and d["kvs"] == []
     assert d["resumen"] == {"dinamicas": 3, "imagenes": 5, "descargadas": 4, "fallidas": 1, "con_avisos": 0}
     caida = d["dinamicas"][2]["imagenes"][0]
     assert caida["ok"] is False and "404" in caida["error"] and d["dinamicas"][0]["imagenes"][0]["ok"] is True
@@ -342,6 +344,327 @@ def test_flujo_completo_con_una_imagen_caida(mundo, descargas_falsas):
     acc = [a["accion"] for a in mundo["admin"].get("/api/auditoria?usuario=luisa").json()]
     assert "cuadro_subir" in acc and "descargar" in acc
     assert DASH.area_de("cuadro_subir") == "cuadro"
+
+
+# ----------------------------------------------------------------------------- el KV
+# Los KV son fondos limpios: uno general, uno por dinámica y/o «Portada» y «Cierre». Se suben como imágenes sueltas o en un .zip, el servidor propone
+# a qué pieza va cada uno y la persona confirma. Los nombres de abajo son los de los KV reales de octubre, con sus dinámicas.
+DIN6 = [("Abarrotes", "Droguería", D1, D2, "Hasta 40% Dto en Suavizante Downy, Top Terra, Jabones en barra y Jabones Coco Varela", "L1.", ["https://cdn.example.com/a/1.jpg"]),
+        ("Abarrotes", "Droguería", D1, D2, "Hasta 40% Dto en Blancox, Binner, Limpiadores Beckmann y Limpiapisos Mon Ami", "L2.", ["https://cdn.example.com/a/2.jpg"]),
+        ("Abarrotes", "Rancho", D1, D2, "Hasta 25% Dto en Ybarra, San Jorge y Toning", "L3.", ["https://cdn.example.com/a/3.jpg"]),
+        ("Textil", "Textil", D1, D2, "Hasta 50% Dto en ropa exterior Levi's dama y caballero", "L4.", ["https://cdn.example.com/a/4.jpg"]),
+        ("Textil", "Halloween Pets", dt.datetime(2026, 10, 10), dt.datetime(2026, 10, 12), "Hasta 25% Dto en Disfraces para Mascotas", "L5.", ["https://cdn.example.com/a/5.jpg"]),
+        ("Textil", "Halloween", dt.datetime(2026, 10, 19), dt.datetime(2026, 10, 22), "Hasta 20% Dto en Disfraces de Halloween", "L6.", ["https://cdn.example.com/a/6.jpg"])]
+COLOR = {"Suavizantes": (200, 10, 10), "Detergentes": (10, 10, 200), "Aceite": (200, 200, 10), "Levi´s": (10, 200, 200), "Disfraces mascota": (200, 10, 200),
+         "Disfraces": (120, 60, 10), "Portada": (10, 120, 60), "Cierre": (250, 250, 250)}
+
+
+def _png(color=(10, 200, 10), tam=(1080, 566), modo="RGB") -> bytes:
+    b = io.BytesIO()
+    Image.new(modo, tam, color).save(b, "PNG")
+    return b.getvalue()
+
+
+def _zip(entradas: dict) -> bytes:
+    b = io.BytesIO()
+    with zipfile.ZipFile(b, "w") as z:
+        for nombre, datos in entradas.items():
+            z.writestr(nombre, datos)
+    return b.getvalue()
+
+
+def _subir(c, filas=FILAS[:3], nombre="Pauta.xlsx") -> int:
+    r = c.post("/api/puntos/cuadros", files={"archivo": (nombre, _excel(filas))}, headers=H)
+    assert r.status_code == 200, r.text
+    return r.json()["id"]
+
+
+def _kvs(c, cid, *archivos):
+    return c.post(f"/api/puntos/cuadros/{cid}/kv", files=[("kv", (n, b, "application/octet-stream")) for n, b in archivos], headers=H)
+
+
+def _sin(c, cid):
+    return c.post(f"/api/puntos/cuadros/{cid}/kv", data={"sin_kv": "1"}, headers=H)
+
+
+def _asignar(c, cid, portada=None, cierre=None, dinamicas=None):
+    return c.post(f"/api/puntos/cuadros/{cid}/kv/asignar", json={"portada": portada, "cierre": cierre, "dinamicas": dinamicas or {}}, headers=H)
+
+
+def _bodegones(ppt: bytes) -> dict:
+    """Las imágenes que arma la plataforma en la PPT: la portada y el cierre (lámina 3) y las piezas (láminas de Linkad)."""
+    prs = Presentation(io.BytesIO(ppt))
+    sal = {"portada": [], "piezas": []}
+    for sl in prs.slides:
+        for sh in sl.shapes:
+            if sh.shape_type == 13 and sh.width in (PP.Emu(5_400_000), PP.Emu(PP.ANCHO_PIEZA)):
+                sal["portada" if sh.width == 5_400_000 else "piezas"].append(Image.open(io.BytesIO(sh.image.blob)).convert("RGB"))
+    return sal
+
+
+def _cerca(px, rgb, tol=14):
+    return all(abs(a - b) <= tol for a, b in zip(px, rgb))
+
+
+def _franja(im):
+    """Un punto de la franja de arriba, que ningún elemento del wireframe tapa: ahí se ve el KV tal cual."""
+    return im.getpixel((540, 12))
+
+
+def test_al_subir_el_excel_pregunta_por_el_kv_y_no_arma_nada_todavia(mundo, monkeypatch):
+    llamadas = []
+    monkeypatch.setattr(PS.PI, "descargar_todas", lambda urls, avance=None: llamadas.append(urls) or {})
+    c = mundo["luisa"]
+    cid = _subir(c)
+    time.sleep(0.5)
+    assert llamadas == []                                                                       # no se descargó ni se armó nada
+    assert c.get(f"/api/puntos/cuadros/{cid}/estado").json()["estado"] == "kv"
+    d = c.get(f"/api/puntos/cuadros/{cid}").json()
+    assert d["estado"] == "kv" and d["con_kv"] is False and d["kvs"] == [] and d["asignacion"] is None and d["resumen"] is None and d["dinamicas"] == []
+    assert {k: d["lectura"][k] for k in ("dinamicas", "imagenes", "mes", "con_avisos")} == {"dinamicas": 3, "imagenes": 4, "mes": "Octubre 2026", "con_avisos": 0}
+    assert [x["n"] for x in d["lectura"]["lista"]] == [1, 2, 3] and d["lectura"]["lista"][0]["productos"] == "Suavizante Downy, Top Terra y Jabones"   # para la pantalla de asignar
+    assert c.get(f"/api/puntos/cuadros/{cid}/ppt").status_code == 409 and c.get(f"/api/puntos/cuadros/{cid}/zip").status_code == 409
+    assert c.get(f"/api/puntos/cuadros/{cid}/kv/1").status_code == 404                          # todavía no hay KV
+    assert next(x for x in c.get("/api/puntos/cuadros").json() if x["id"] == cid)["estado"] == "kv"
+    assert _asignar(c, cid).status_code == 409                                                  # no se puede asignar lo que no se ha subido
+
+
+def test_un_reinicio_no_toca_a_los_cuadros_que_esperan_el_kv_ni_la_asignacion(mundo):
+    uno, dos = _subir(mundo["luisa"]), _subir(mundo["luisa"])
+    assert _kvs(mundo["luisa"], dos, ("a.png", _png())).status_code == 200
+    with PS.db() as c:
+        PS.al_arrancar(c)
+    assert [mundo["luisa"].get(f"/api/puntos/cuadros/{x}/estado").json()["estado"] for x in (uno, dos)] == ["kv", "asignar"]
+
+
+def test_sin_kv_entrega_el_generico_de_siempre(mundo, descargas_falsas):
+    c = mundo["luisa"]
+    cid = _subir(c, FILAS[:4])
+    assert _sin(c, cid).status_code == 200
+    assert _esperar(c, cid)["estado"] == "listo"
+    d = c.get(f"/api/puntos/cuadros/{cid}").json()
+    assert d["con_kv"] is False and d["kvs"] == [] and d["asignacion"] is None and next(x for x in c.get("/api/puntos/cuadros").json() if x["id"] == cid)["kv"] is False
+    ppt = c.get(f"/api/puntos/cuadros/{cid}/ppt").content
+    # lo mismo que armaba antes de que existiera el KV: se construye por la vía de siempre y las imágenes salen idénticas
+    filas, _ = PE.leer(_excel(FILAS[:4]))
+    res = PS.PI.descargar_todas([l for x in filas for l in x.links])
+    antes = PP.construir(filas, res, PS.PI.armar_zip(filas, res, "Pauta")[1])
+    a, b = _bodegones(ppt), _bodegones(antes)
+    assert len(a["piezas"]) == 4 == len(b["piezas"]) and len(a["portada"]) == 2
+    assert all(x.tobytes() == y.tobytes() for x, y in zip(a["piezas"] + a["portada"], b["piezas"] + b["portada"]))
+    assert not any("KV" in sl.notes_slide.notes_text_frame.text for sl in Presentation(io.BytesIO(ppt)).slides if sl.has_notes_slide)
+
+
+def test_un_solo_kv_es_general_va_en_las_piezas_y_la_portada_pero_no_en_el_cierre(mundo, descargas_falsas):
+    c = mundo["luisa"]
+    cid = _subir(c, FILAS[:4])
+    r = _kvs(c, cid, ("Fondo limpio Mi Promo.png", _png((10, 200, 10))))
+    assert r.status_code == 200, r.text
+    d = r.json()
+    assert d["estado"] == "asignar" and [k["nombre"] for k in d["kvs"]] == ["Fondo limpio Mi Promo.png"] and d["kvs"][0]["ancho"] == 1080 and d["kvs"][0]["avisos"] == []
+    assert d["asignacion"] == {"portada": 1, "cierre": None, "dinamicas": {"1": 1, "2": 1, "3": 1, "4": 1}}                  # general: a todas las piezas y a la portada
+    assert c.get(f"/api/puntos/cuadros/{cid}/kv/1").headers["content-type"] == "image/jpeg"
+    assert _asignar(c, cid, **d["asignacion"]).status_code == 200
+    assert _esperar(c, cid)["estado"] == "listo"
+    d = c.get(f"/api/puntos/cuadros/{cid}").json()
+    assert d["con_kv"] is True and d["asignacion"]["portada"] == 1 and next(x for x in c.get("/api/puntos/cuadros").json() if x["id"] == cid)["kv"] is True
+    b = _bodegones(c.get(f"/api/puntos/cuadros/{cid}/ppt").content)
+    portada, cierre = b["portada"]
+    assert len(b["piezas"]) == 4
+    for im in [portada] + b["piezas"]:
+        assert im.size == (1080, 566) and _cerca(_franja(im), (10, 200, 10)) and _cerca(im.getpixel((1060, 12)), (10, 200, 10))
+    assert _cerca(_franja(cierre), (0x19, 0xB5, 0xC5))                                           # el cierre no es un bodegón: sigue turquesa
+    veo = portada.getpixel((20, 300))                                                           # la persona queda translúcida: el KV se ve a través
+    assert veo[1] > veo[0] + 60 and veo[1] > veo[2] + 60, veo
+    notas = [sl.notes_slide.notes_text_frame.text for sl in Presentation(io.BytesIO(c.get(f"/api/puntos/cuadros/{cid}/ppt").content)).slides if sl.has_notes_slide]
+    assert sum("KV de fondo: Fondo limpio Mi Promo.png" in n for n in notas) == 1 and sum("KV de la portada de fondo: Fondo limpio Mi Promo.png" in n for n in notas) == 1
+
+
+def test_un_zip_de_kv_se_empareja_por_nombre_y_la_persona_corrige_lo_que_falta(mundo, descargas_falsas):
+    c = mundo["luisa"]
+    cid = _subir(c, DIN6)
+    entradas = {f"1080x1080px/{n}.jpg": _png(col, (1080, 1080)) for n, col in COLOR.items()}
+    entradas.update({"__MACOSX/1080x1080px/._Aceite.jpg": b"basura", "1080x1080px/.DS_Store": b"x", "1080x1080px/LEEME.txt": b"hola", "../../fuera.jpg": _png((1, 2, 3))})
+    r = _kvs(c, cid, ("1080x1080px.zip", _zip(entradas)))
+    assert r.status_code == 200, r.text
+    d = r.json()
+    nombres = {k["nombre"]: k["id"] for k in d["kvs"]}
+    assert len(nombres) == 9 and "Levi´s.jpg" in nombres and "fuera.jpg" in nombres                  # el nombre raro no estorba; «../../» se queda en el nombre, no en una ruta
+    assert [a for a in d["avisos_kv"] if "ignoré 1 archivo" in a] and not any("Aceite" in a for a in d["avisos_kv"])   # LEEME.txt sí avisa; lo de __MACOSX y .DS_Store, no
+    a = d["asignacion"]
+    id_ = lambda n: nombres[n + ".jpg"]
+    assert (a["portada"], a["cierre"]) == (id_("Portada"), id_("Cierre"))
+    assert a["dinamicas"] == {"1": id_("Suavizantes"), "2": None, "3": None, "4": id_("Levi´s"), "5": id_("Disfraces mascota"), "6": id_("Disfraces")}   # sin repetir «Disfraces»
+    # la persona completa las dos que el nombre no deja saber
+    a["dinamicas"]["2"], a["dinamicas"]["3"] = id_("Detergentes"), id_("Aceite")
+    assert _asignar(c, cid, **a).status_code == 200 and _esperar(c, cid)["estado"] == "listo"
+    b = _bodegones(c.get(f"/api/puntos/cuadros/{cid}/ppt").content)
+    portada, cierre = b["portada"]
+    for im, nombre in zip(b["piezas"], ["Suavizantes", "Detergentes", "Aceite", "Levi´s", "Disfraces mascota", "Disfraces"]):
+        assert _cerca(_franja(im), COLOR[nombre]), (nombre, _franja(im))
+    assert _cerca(_franja(portada), COLOR["Portada"]) and _cerca(_franja(cierre), COLOR["Cierre"])             # con «Cierre» el cierre sí lleva KV
+    assert c.get(f"/api/puntos/cuadros/{cid}").json()["asignacion"] == a
+
+
+def test_varias_imagenes_sueltas_y_un_zip_a_la_vez_y_subir_otra_vez_reemplaza(mundo, descargas_falsas):
+    c = mundo["luisa"]
+    cid = _subir(c)
+    r = _kvs(c, cid, ("uno.png", _png((9, 9, 9))), ("dos.jpg", _png((8, 8, 8))), ("kvs.zip", _zip({"x/tres.png": _png((7, 7, 7)), "x/cuatro.png": _png((6, 6, 6))})))
+    assert r.status_code == 200 and [k["nombre"] for k in r.json()["kvs"]] == ["uno.png", "dos.jpg", "tres.png", "cuatro.png"] and [k["id"] for k in r.json()["kvs"]] == [1, 2, 3, 4]
+    carpeta = Path(PS.RAIZ / str(cid) / "kv")
+    assert sorted(f.name for f in carpeta.iterdir()) == sorted(f"{i}{s}.jpg" for i in (1, 2, 3, 4) for s in ("", "-min"))
+    r = _kvs(c, cid, ("nuevo.png", _png((5, 5, 5))))                                            # otra tanda: reemplaza a la anterior
+    assert r.status_code == 200 and [k["nombre"] for k in r.json()["kvs"]] == ["nuevo.png"] and sorted(f.name for f in carpeta.iterdir()) == ["1-min.jpg", "1.jpg"]
+    assert c.get(f"/api/puntos/cuadros/{cid}/kv/4").status_code == 404
+    assert _sin(c, cid).status_code == 200 and _esperar(c, cid)["estado"] == "listo"              # «Sin KV» desde la asignación: se descartan los KV
+    d = c.get(f"/api/puntos/cuadros/{cid}").json()
+    assert d["con_kv"] is False and d["kvs"] == [] and not carpeta.exists()
+
+
+def test_dos_kv_con_el_mismo_nombre_no_se_pisan(mundo):
+    c = mundo["luisa"]
+    cid = _subir(c)
+    r = _kvs(c, cid, ("fondo.png", _png((1, 1, 1))), ("fondo.png", _png((2, 2, 2))), ("kvs.zip", _zip({"a/fondo.png": _png((3, 3, 3))})))
+    assert [k["nombre"] for k in r.json()["kvs"]] == ["fondo.png", "fondo (2).png", "fondo (3).png"]
+
+
+def test_kv_que_no_sirve_se_rechaza_con_el_motivo_y_se_puede_reintentar(mundo, monkeypatch, descargas_falsas):
+    c = mundo["luisa"]
+    cid = _subir(c)
+    r = _kvs(c, cid, ("kv.png", b"esto no es una imagen"))
+    assert r.status_code == 422 and "No pude abrir" in r.json()["detail"] and "kv.png" in r.json()["detail"]
+    gif = io.BytesIO()
+    Image.new("RGB", (40, 20), (1, 2, 3)).save(gif, "GIF")
+    r = _kvs(c, cid, ("kv.gif", gif.getvalue()))
+    assert r.status_code == 422 and ".jpg, .png o .webp" in r.json()["detail"]
+    grande = io.BytesIO()
+    Image.new("L", (7000, 7000), 7).save(grande, "PNG")                                         # pesa poco y decodificada es enorme
+    r = _kvs(c, cid, ("enorme.png", grande.getvalue()))
+    assert r.status_code == 422 and "demasiado grande" in r.json()["detail"]
+    monkeypatch.setattr(PS, "LIMITE_KV_MB", 0.01)
+    r = _kvs(c, cid, ("pesado.png", _png(tam=(400, 300), color=(1, 2, 3)) + b"0" * 20_000))
+    assert r.status_code == 422 and "pesa más" in r.json()["detail"]
+    monkeypatch.setattr(PS, "LIMITE_KV_MB", 25)
+    assert c.post(f"/api/puntos/cuadros/{cid}/kv", headers=H).status_code == 422                 # ni archivos ni «Sin KV»
+    assert c.post(f"/api/puntos/cuadros/{cid}/kv", data={"sin_kv": "1"}, files=[("kv", ("v.png", _png(), "image/png"))], headers=H).status_code == 422   # las dos cosas
+    assert c.post(f"/api/puntos/cuadros/{cid}/kv", files=[("kv", ("v.png", b"", "image/png"))], headers=H).status_code == 422          # vacío
+    assert c.get(f"/api/puntos/cuadros/{cid}/estado").json()["estado"] == "kv"                  # sigue esperando: no se perdió el Excel
+    assert _kvs(c, cid, ("bien.png", _png())).status_code == 200
+
+
+def test_un_kv_malo_entre_varios_se_avisa_y_los_demas_siguen(mundo):
+    c = mundo["luisa"]
+    cid = _subir(c)
+    r = _kvs(c, cid, ("bueno.png", _png()), ("roto.png", b"no es"))
+    d = r.json()
+    assert r.status_code == 200 and [k["nombre"] for k in d["kvs"]] == ["bueno.png"] and any("No pude usar «roto.png»" in a for a in d["avisos_kv"])
+
+
+def test_zip_roto_peligroso_o_sin_imagenes(mundo, monkeypatch):
+    c = mundo["luisa"]
+    cid = _subir(c)
+    r = _kvs(c, cid, ("kvs.zip", b"PK\x03\x04esto no es un zip de verdad"))
+    assert r.status_code == 422 and "No pude abrir «kvs.zip»" in r.json()["detail"]
+    r = _kvs(c, cid, ("kvs.zip", _zip({"LEEME.txt": b"hola", "doc.pdf": b"%PDF"})))
+    assert r.status_code == 422 and "ignoré 2 archivos" in r.json()["detail"]
+    anidado = _zip({"adentro.zip": _zip({"a.png": _png()})})
+    assert _kvs(c, cid, ("kvs.zip", anidado)).status_code == 422                                  # un zip dentro de otro no se abre
+    monkeypatch.setattr(PS, "ZIP_ENTRADAS_MAX", 3)
+    assert "demasiados" in _kvs(c, cid, ("kvs.zip", _zip({f"{i}.png": _png() for i in range(4)}))).json()["detail"]
+    monkeypatch.setattr(PS, "ZIP_ENTRADAS_MAX", 300)
+    monkeypatch.setattr(PS, "ZIP_DESCOMPRIMIDO_MB", 0.001)
+    assert "al descomprimirse" in _kvs(c, cid, ("kvs.zip", _zip({"a.png": _png()}))).json()["detail"]
+    monkeypatch.setattr(PS, "ZIP_DESCOMPRIMIDO_MB", 300)
+    monkeypatch.setattr(PS, "KV_MAX", 2)
+    assert "máximo es 2" in _kvs(c, cid, ("kvs.zip", _zip({f"{i}.png": _png((i, i, i)) for i in range(3)}))).json()["detail"]
+    monkeypatch.setattr(PS, "LIMITE_ZIP_MB", 0.001)
+    assert "pesa" in _kvs(c, cid, ("kvs.zip", _zip({"a.png": _png()}))).json()["detail"]                  # el tope del servicio, o el del total de la subida
+    assert c.get(f"/api/puntos/cuadros/{cid}/estado").json()["estado"] == "kv"
+
+
+def test_la_asignacion_se_valida_y_se_confirma_una_sola_vez(mundo, descargas_falsas):
+    c = mundo["luisa"]
+    cid = _subir(c)
+    assert _kvs(c, cid, ("a.png", _png()), ("b.png", _png((3, 3, 3)))).status_code == 200
+    assert _asignar(c, cid, portada=9).status_code == 422                                        # un KV que no existe
+    assert _asignar(c, cid, dinamicas={"7": 1}).status_code == 422                               # una dinámica que no existe
+    assert _asignar(c, cid, cierre=0).status_code == 422
+    assert c.post(f"/api/puntos/cuadros/{cid}/kv/asignar", json={"portada": "x"}, headers=H).status_code == 422
+    assert c.get(f"/api/puntos/cuadros/{cid}/estado").json()["estado"] == "asignar"             # los intentos malos no cambian nada
+    assert _asignar(c, cid, portada=2, dinamicas={"1": 1, "2": None}).status_code == 200
+    assert _asignar(c, cid, portada=1).status_code == 409 and _sin(c, cid).status_code == 409 and _kvs(c, cid, ("c.png", _png())).status_code == 409
+    assert _esperar(c, cid)["estado"] == "listo"
+    d = c.get(f"/api/puntos/cuadros/{cid}").json()
+    assert d["asignacion"] == {"portada": 2, "cierre": None, "dinamicas": {"1": 1, "2": None, "3": None}}      # lo que no se nombra queda con el fondo genérico
+    todo_none = _subir(c)
+    assert _kvs(c, todo_none, ("a.png", _png())).status_code == 200 and _asignar(c, todo_none).status_code == 200      # sin elegir ninguna pieza = sin KV
+    assert _esperar(c, todo_none)["estado"] == "listo" and c.get(f"/api/puntos/cuadros/{todo_none}").json()["con_kv"] is False
+
+
+def test_solo_se_responde_con_permiso_y_queda_en_la_auditoria(mundo, descargas_falsas):
+    c = mundo["luisa"]
+    cid = _subir(c)
+    for quien in ("ana", "bea"):
+        assert _sin(mundo[quien], cid).status_code == 403 and _kvs(mundo[quien], cid, ("a.png", _png())).status_code == 403
+        assert _asignar(mundo[quien], cid).status_code == 403 and mundo[quien].get(f"/api/puntos/cuadros/{cid}/kv/1").status_code == 403
+    assert TestClient(app).post(f"/api/puntos/cuadros/{cid}/kv", data={"sin_kv": "1"}, headers=H).status_code == 401
+    assert c.post(f"/api/puntos/cuadros/{cid}/kv", data={"sin_kv": "1"}).status_code == 403            # sin la cabecera anti-CSRF
+    assert c.post(f"/api/puntos/cuadros/{cid}/kv/asignar", json={}).status_code == 403
+    assert _sin(c, 99999).status_code == 404 and _kvs(c, 99999, ("a.png", _png())).status_code == 404 and _asignar(c, 99999).status_code == 404
+    assert _kvs(c, cid, ("a.png", _png())).status_code == 200 and _asignar(c, cid, portada=1).status_code == 200
+    assert _esperar(c, cid)["estado"] == "listo"
+    acc = [(a["accion"], a["detalle"]) for a in mundo["admin"].get("/api/auditoria?usuario=luisa").json()]
+    assert ("puntos_kv", "1 archivo de KV") in acc and ("puntos_kv", "asignó los KV") in acc and DASH.area_de("puntos_kv") is None       # se registra, pero no cuenta como otro uso
+
+
+def test_las_palabras_con_que_se_empareja_un_kv():
+    din = [{"n": 1, "sector": "A", "seccion": "Droguería", "productos": "Suavizante Downy y Jabones"}, {"n": 2, "sector": "T", "seccion": "Halloween Pets", "productos": "Disfraces para Mascotas"},
+           {"n": 3, "sector": "T", "seccion": "Halloween", "productos": "Disfraces de Halloween"}, {"n": 4, "sector": "T", "seccion": "Textil", "productos": "ropa exterior Levi's dama"}]
+    kv = lambda *nombres: [{"id": i, "nombre": n} for i, n in enumerate(nombres, 1)]
+    a = PS.proponer(kv("SUAVIZANTES.JPG", "Disfraces.jpg", "Disfraces mascota.jpg", "Levi´s.jpg"), din)
+    assert a["dinamicas"] == {"1": 1, "2": 3, "3": 2, "4": 4} and a["portada"] is None and a["cierre"] is None                        # sin general no se inventa nada
+    assert PS.proponer(kv("Portada.png", "CIERRE v2.png"), din)["portada"] == 1 and PS.proponer(kv("Portada.png", "CIERRE v2.png"), din)["cierre"] == 2
+    g = PS.proponer(kv("fondo-limpio_1080x565.png"), din)                                           # solo ruido en el nombre: es general
+    assert g["portada"] == 1 and set(g["dinamicas"].values()) == {1} and g["cierre"] is None
+    g = PS.proponer(kv("Suavizantes.png", "KV general.png"), din)                                    # uno con nombre y uno general: el general completa lo demás
+    assert g["dinamicas"] == {"1": 1, "2": 2, "3": 2, "4": 2} and g["portada"] == 2
+    ninguno = PS.proponer(kv("Aceite.png", "Detergentes.png"), din)                                  # nombres que no dicen nada de las dinámicas: queda todo por asignar a mano
+    assert set(ninguno["dinamicas"].values()) == {None} and ninguno["portada"] is None
+
+
+def test_los_avisos_del_kv_no_frenan_nada():
+    _, _, ancho, alto, av = PS._preparar_kv(_png(tam=(600, 300)))
+    assert (ancho, alto) == (600, 300) and len(av) == 1 and "borroso" in av[0]
+    cuadrado = PS._preparar_kv(_png(tam=(1200, 1200)))[4]                                       # grande, pero no es de la proporción de la pieza
+    assert len(cuadrado) == 1 and "recorta" in cuadrado[0] and "borroso" not in cuadrado[0]
+    assert PS._preparar_kv(_png(tam=(1080, 566)))[4] == [] and PS._preparar_kv(_png(tam=(2160, 1130)))[4] == []
+
+
+def test_un_kv_con_transparencia_se_aplana_sobre_blanco_y_uno_enorme_se_reduce():
+    jpeg, mini, _, _, _ = PS._preparar_kv(_png((255, 0, 0, 0), tam=(300, 160), modo="RGBA"))
+    assert Image.open(io.BytesIO(jpeg)).getpixel((50, 50)) == (255, 255, 255)
+    jpeg, mini, ancho, _, _ = PS._preparar_kv(_png((5, 5, 5), tam=(4000, 2100)))
+    assert ancho == 4000 and max(Image.open(io.BytesIO(jpeg)).size) == PS.KV_LADO_MAX and max(Image.open(io.BytesIO(mini)).size) == 480
+
+
+def test_el_fondo_llena_el_lienzo_centrado_y_sin_kv_no_cambia_nada():
+    ancho = Image.new("RGB", (2000, 500), (255, 0, 0))
+    ancho.paste((0, 0, 255), (1000, 0, 2000, 500))                                               # mitad roja, mitad azul
+    b = io.BytesIO()
+    ancho.save(b, "PNG")
+    f = PW.fondo_kv(b.getvalue())
+    assert f.size == (1080, 566) and _cerca(f.getpixel((200, 100)), (255, 0, 0)) and _cerca(f.getpixel((900, 100)), (0, 0, 255))
+    alto = Image.new("RGB", (500, 2000), (0, 255, 0))
+    alto.paste((255, 255, 0), (0, 1000, 500, 2000))                                              # arriba verde, abajo amarillo
+    b = io.BytesIO()
+    alto.save(b, "PNG")
+    f = PW.fondo_kv(b.getvalue())
+    assert _cerca(f.getpixel((500, 50)), (0, 255, 0)) and _cerca(f.getpixel((500, 500)), (255, 255, 0))
+    filas, _ = PE.leer(_excel(FILAS[:1]))
+    base = PW.pieza(filas[0], [_jpeg()])
+    assert base.tobytes() == PW.pieza(filas[0], [_jpeg()], None).tobytes() and base.tobytes() != PW.pieza(filas[0], [_jpeg()], PW.fondo_kv(_png())).tobytes()
+    assert PW.portada([_jpeg()], 1).tobytes() == PW.portada([_jpeg()], 1, None).tobytes()
+    assert PW.cierre().tobytes() == PW.cierre(None).tobytes() and PW.cierre().tobytes() != PW.cierre(PW.fondo_kv(_png((250, 0, 0)))).tobytes()
 
 
 def test_si_el_proceso_se_interrumpe_no_queda_procesando_para_siempre(mundo):
