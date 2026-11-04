@@ -863,3 +863,15 @@ table.t td.der{text-align:right}td.cuando{white-space:nowrap}
 .pl-hojas{line-height:1.5}
 .pl-card .botones{display:flex;gap:10px;flex-wrap:wrap;margin-top:auto;padding-top:10px}
 .pl-nota{max-width:46em;margin-top:22px}
+
+/* Solo computador: en pantallas angostas (celulares y ventanas muy estrechas) y en celulares de lado, un aviso tapa todo en vez de mostrar una versión móvil. */
+#solo-pc{display:none}
+@media (max-width:900px),(max-height:500px) and (pointer:coarse){
+  #app{display:none}
+  body{overflow:hidden}
+  #solo-pc{position:fixed;inset:0;z-index:2147483000;display:flex;align-items:center;justify-content:center;padding:28px;background:#fff;color:#1C1C1E;text-align:center}
+  .solo-pc-caja{max-width:420px}
+  .solo-pc-icono{width:72px;height:72px;color:#007AFF;margin-bottom:18px}
+  #solo-pc h1{font-size:24px;line-height:1.2;font-weight:700;margin:0 0 10px;letter-spacing:-.01em}
+  #solo-pc p{font-size:16px;line-height:1.5;margin:0;color:#48484A}
+}

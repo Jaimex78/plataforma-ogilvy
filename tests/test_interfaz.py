@@ -80,3 +80,14 @@ def test_el_detector_de_funciones_inexistentes_funciona():
     from tests.revision_js import sin_definir
     ok = "function a(x){ return x; } const t = `texto (con paréntesis) ${a(1)}`; const s = \"llama noExiste()\"; a(2);"
     assert sin_definir([ok]) == [] and sin_definir([ok + " funcionFantasma(3);"]) == ["funcionFantasma"]
+
+
+def test_en_celular_la_plataforma_pide_abrirla_en_un_computador():
+    """La plataforma es solo para computador (decisión de Jaime, 2026-11-04): en pantallas angostas un aviso tapa todo; en las anchas no se ve."""
+    with TestClient(main.app) as c:
+        html = c.get("/").text
+    assert 'id="solo-pc"' in html and "Ábrela en un computador" in html and 'id="app"' in html
+    css = (JS.parent / "styles.css").read_text(encoding="utf-8")
+    assert "#solo-pc{display:none}" in css                                                       # por defecto (pantalla ancha) el aviso no se ve
+    bloque = re.search(r"@media \(max-width:900px\),\(max-height:500px\) and \(pointer:coarse\)\{(.*?)\n\}", css, re.S)
+    assert bloque and "#app{display:none}" in bloque.group(1) and "#solo-pc{position:fixed;inset:0" in bloque.group(1)
