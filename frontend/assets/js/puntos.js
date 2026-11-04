@@ -90,8 +90,8 @@ function vistaKV(c) {
     <p class="muted" style="margin:12px 0 18px">Leí ${pl(l.dinamicas, 'dinámica', 'dinámicas')} y ${pl(l.imagenes, 'link de imagen', 'links de imágenes')}${l.mes ? ' de ' + X.esc(l.mes) : ''}.</p>
     <div class="panel cm-kvq">
       <h2 style="margin:0 0 6px">¿Quieres agregar KV?</h2>
-      <p class="sm muted" style="margin:0 0 6px">El KV es el fondo de cada bodegón de la PPT: va detrás de la pieza y todo lo demás se dibuja encima. Tiene que ser un <b>fondo limpio</b>, sin textos, descuento, productos ni podio, y lo ideal es de 1080 x 565 px.</p>
-      <p class="sm muted" style="margin:0 0 16px">Sube un .zip o varias imágenes: uno por pieza, o uno solo para todas. Si eliges «Sin KV», la PPT sale con el fondo genérico de siempre.</p>
+      <p class="sm muted" style="margin:0 0 6px">Sube el <b>KV limpio</b>: solo el fondo, sin textos, descuento, productos ni podio. Va detrás de cada bodegón de la PPT y todo lo demás se dibuja encima. Lo ideal es de 1080 x 565 px.</p>
+      <p class="sm muted" style="margin:0 0 16px">Puede ser un solo KV para todas las piezas, o uno por pieza en un .zip o en varias imágenes. Si un archivo se llama «Portada» o «Cierre», va a esa pieza. Si eliges «Sin KV», la PPT sale con el fondo genérico de siempre.</p>
       <label class="zona chica" id="zKV"><strong>Arrastra aquí los KV</strong><span class="sm muted">o haz clic para elegirlos (.zip o imágenes .jpg, .png, .webp)</span><input type="file" multiple accept=".zip,.jpg,.jpeg,.png,.webp,application/zip,image/jpeg,image/png,image/webp"></label>
       <ul class="cm-kv-lista" id="kvLista" hidden></ul>
       <div class="botones" style="margin-top:18px"><button type="button" class="btn p" id="kvCon" disabled>Subir los KV</button><button type="button" class="btn" id="kvSin">Sin KV</button></div>
