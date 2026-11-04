@@ -220,55 +220,183 @@ function abrirCuenta() {
 }
 
 // ----------------------------------------------------------------- ingreso
-// Sencillo y cuadrado: a un lado el panel rojo de Ogilvy con su ilustración y al otro el formulario.
-// Al pulsar «Solicitar acceso» los dos se cruzan y cambia la ilustración.
-const escenaIngreso = (dos = false) => `<div class="ing-escena"><img class="og" src="${OGILVY_B}" alt="Ogilvy">
-  <img class="esc-ilus uno" src="/assets/ogilvy/login-ilustracion.webp" alt="Dos personas trabajando con sus portátiles" width="626" height="445">
-  ${dos ? '<img class="esc-ilus dos" src="/assets/ogilvy/login-ilustracion-2.webp" alt="Una persona trabajando en su portátil" width="820" height="876">' : ''}</div>`;
+// Pantalla dividida: a la izquierda el formulario (campos de pastilla y botón negro); a la derecha un panel con una chica que escribe
+// (animación hecha en Firefly, sin fondo, en assets/login/), tarjetas y retratos que flotan y un carrusel de tres frases.
+// «Solicitar acceso» cambia solo el lado del formulario. El panel es decorativo: nada de lo que hay en él hace falta para entrar.
+const LG = '/assets/login/';
+const LG_CHICA = { src: LG + 'escribiendo.mp4', w: 560, h: 762 };
+// Video con transparencia: un MP4 normal (H.264) con el color arriba y el alfa en grises abajo; un canvas WebGL los junta en cada cuadro.
+// Así corre igual en Chrome, Safari y Firefox, sin depender de WebM ni de HEVC con alfa. Si no hay WebGL se queda el cuadro fijo (el póster).
+class VideoAlfa {
+  constructor(canvas, { src, w, h }) {
+    this.canvas = canvas; canvas.width = w; canvas.height = h;
+    const gl = this.gl = canvas.getContext('webgl', { premultipliedAlpha: true, alpha: true, antialias: false });
+    if (!gl) return;
+    const v = this.video = document.createElement('video');
+    Object.assign(v, { muted: true, defaultMuted: true, playsInline: true, loop: true, preload: 'auto', src });
+    v.setAttribute('playsinline', ''); v.setAttribute('muted', ''); v.style.cssText = 'position:absolute;width:1px;height:1px;opacity:0;pointer-events:none;left:-9999px';
+    document.body.appendChild(v);
+    const sh = (tipo, fuente) => { const s = gl.createShader(tipo); gl.shaderSource(s, fuente); gl.compileShader(s); return s; };
+    const pr = this.prog = gl.createProgram();
+    gl.attachShader(pr, sh(gl.VERTEX_SHADER, 'attribute vec2 p; varying vec2 uv; void main(){ uv = vec2(p.x * 0.5 + 0.5, 0.5 - p.y * 0.5); gl_Position = vec4(p, 0.0, 1.0); }'));
+    gl.attachShader(pr, sh(gl.FRAGMENT_SHADER, `precision mediump float; uniform sampler2D t; uniform float h; varying vec2 uv;
+      void main(){ float e = 0.5 / h; float vc = clamp(uv.y * 0.5, e, 0.5 - e); float va = clamp(0.5 + uv.y * 0.5, 0.5 + e, 1.0 - e);
+        vec3 c = texture2D(t, vec2(uv.x, vc)).rgb; float a = texture2D(t, vec2(uv.x, va)).r; gl_FragColor = vec4(c * a, a); }`));
+    gl.linkProgram(pr); gl.useProgram(pr);
+    this.buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, this.buf); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+    const loc = gl.getAttribLocation(pr, 'p'); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+    this.tex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, this.tex);
+    for (const [k, val] of [[gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE], [gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR]]) gl.texParameteri(gl.TEXTURE_2D, k, val);
+    gl.uniform1f(gl.getUniformLocation(pr, 'h'), h * 2); gl.viewport(0, 0, w, h); gl.clearColor(0, 0, 0, 0);
+    this.vivo = true; this.listo = false; this.enMarcha = false;
+    v.addEventListener('loadeddata', () => this.pintar());
+  }
+  pintar() {
+    if (!this.vivo || this.video.readyState < 2) return;
+    if (!this.canvas.isConnected) return this.destruir();          // la vista ya se cambió: se sueltan el video y el contexto
+    const gl = this.gl; gl.bindTexture(gl.TEXTURE_2D, this.tex);
+    try { gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, this.video); } catch { this.destruir(); return; }
+    gl.clear(gl.COLOR_BUFFER_BIT); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    if (!this.listo) { this.listo = true; this.alListo && this.alListo(); }
+  }
+  _bucle = () => {
+    if (!this.vivo || !this.enMarcha) return;
+    this.pintar();
+    if (this.vivo) this.video.requestVideoFrameCallback ? this.video.requestVideoFrameCallback(this._bucle) : requestAnimationFrame(this._bucle);
+  };
+  jugar() {
+    if (!this.vivo || this.enMarcha) return;
+    this.enMarcha = true; const p = this.video.play(); this._bucle();
+    if (p && p.catch) p.catch(() => { this.enMarcha = false; });   // p. ej. ahorro de batería en el iPhone: se queda el póster
+  }
+  pausar() { this.enMarcha = false; if (this.video) this.video.pause(); }
+  destruir() {
+    if (!this.vivo) return; this.vivo = false; this.enMarcha = false; this.video.pause(); this.video.removeAttribute('src'); this.video.load(); this.video.remove();
+    const gl = this.gl; gl.deleteTexture(this.tex); gl.deleteBuffer(this.buf); gl.deleteProgram(this.prog); gl.getExtension('WEBGL_lose_context')?.loseContext();
+  }
+}
+const CHECK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
+const LG_SLIDES = [
+  { k: 'plan', av: '12', frase: 'Del Excel del cliente al <b>plan listo para revisar</b>.',
+    tarjeta: `<b>Plan de medios</b><span>Armando las piezas</span><i class="lg-anillo" aria-hidden="true"><svg viewBox="0 0 44 44"><circle class="pista" cx="22" cy="22" r="18"/><circle class="prog" cx="22" cy="22" r="18" pathLength="100"/></svg><em>0%</em></i>` },
+  { k: 'plantillas', av: '32', frase: 'Baja la <b>plantilla</b> correcta y sube el Excel tal cual.',
+    tarjeta: `<b>Plantillas</b><ul>${['Electro', 'Food', 'Calendario del mes'].map(t => `<li>${t}${CHECK}</li>`).join('')}</ul>` },
+  { k: 'bitacora', av: '41', frase: 'Aprende de lo que apruebas y <b>olvida lo que quitas</b>.',
+    tarjeta: `<b>Bitácora de aprendizaje</b><div class="lg-tonos"><span>Familiar y cálido</span><span>Directo, de oferta</span><span class="quita">Serio e informativo</span></div>` },
+];
+const panelIngreso = () => `
+  <aside class="lg-der" aria-label="Lo que hace la plataforma">
+    <img class="lg-marca-m" src="${OGILVY}" alt="Ogilvy" height="24">
+    <div class="lg-lienzo"><div class="lg-escena" data-k="plan" data-av="12">
+      <span class="lg-disco" aria-hidden="true"></span>
+      <div class="lg-chica"><img class="lg-poster" src="${LG}escribiendo-poster.webp" alt="" width="${LG_CHICA.w}" height="${LG_CHICA.h}" fetchpriority="high"><canvas class="lg-video" aria-hidden="true"></canvas>
+        <span class="lg-teclea" aria-hidden="true"><i></i><i></i><i></i></span></div>
+      ${[1, 2, 3, 4].map(n => `<img class="lg-av a${n}" src="${LG}av-${n}.webp" alt="" width="96" height="96">`).join('')}
+      ${LG_SLIDES.map((s, i) => `<div class="lg-tarjeta${i ? '' : ' on'}" data-k="${s.k}" aria-hidden="${i ? 'true' : 'false'}">${s.tarjeta}</div>`).join('')}
+    </div></div>
+    <div class="lg-pie">
+      <div class="lg-frases">${LG_SLIDES.map((s, i) => `<p${i ? '' : ' class="on"'}>${s.frase}</p>`).join('')}</div>
+      <div class="lg-puntos" role="group" aria-label="Elegir frase">${LG_SLIDES.map((s, i) => `<button type="button"${i ? '' : ' class="on" aria-current="true"'} aria-label="Frase ${i + 1} de ${LG_SLIDES.length}"></button>`).join('')}</div>
+    </div>
+  </aside>`;
+// Carrusel: cambia cada 6,5 s, se detiene con el mouse o el teclado encima y con la pestaña oculta, y no corre si la persona pidió menos movimiento.
+function montarPanel() {
+  const raiz = document.querySelector('.lg-der'); if (!raiz) return;
+  const escena = raiz.querySelector('.lg-escena'), tj = [...raiz.querySelectorAll('.lg-tarjeta')], fr = [...raiz.querySelectorAll('.lg-frases p')], pt = [...raiz.querySelectorAll('.lg-puntos button')];
+  const quieto = matchMedia('(prefers-reduced-motion: reduce)').matches, pct = raiz.querySelector('.lg-anillo em');
+  let i = 0, reloj = 0, cuenta = 0;
+  const contar = () => {
+    cancelAnimationFrame(cuenta); if (!pct) return;
+    if (quieto) { pct.textContent = '100%'; raiz.querySelector('.lg-anillo .prog').style.strokeDashoffset = 0; return; }
+    const t0 = performance.now() + 500, paso = t => { const p = Math.min(1, Math.max(0, (t - t0) / 2600)); pct.textContent = Math.round(100 * (1 - Math.pow(1 - p, 3))) + '%'; if (p < 1) cuenta = requestAnimationFrame(paso); };
+    pct.textContent = '0%'; cuenta = requestAnimationFrame(paso);
+  };
+  const ir = n => {
+    i = (n + LG_SLIDES.length) % LG_SLIDES.length; escena.dataset.k = LG_SLIDES[i].k; escena.dataset.av = LG_SLIDES[i].av;
+    tj.forEach((el, k) => { el.classList.toggle('on', k === i); el.setAttribute('aria-hidden', k === i ? 'false' : 'true'); });
+    fr.forEach((el, k) => el.classList.toggle('on', k === i));
+    pt.forEach((el, k) => { el.classList.toggle('on', k === i); k === i ? el.setAttribute('aria-current', 'true') : el.removeAttribute('aria-current'); });
+    if (LG_SLIDES[i].k === 'plan') contar();
+  };
+  const parar = () => { clearInterval(reloj); reloj = 0; raiz.classList.add('pausa'); };
+  const seguir = () => { if (quieto || reloj) return; raiz.classList.remove('pausa'); reloj = setInterval(() => { if (!raiz.isConnected) { parar(); cancelAnimationFrame(cuenta); return; } if (!document.hidden) ir(i + 1); }, 6500); };
+  pt.forEach((b, k) => b.onclick = () => { ir(k); parar(); seguir(); });
+  raiz.addEventListener('mouseenter', parar); raiz.addEventListener('mouseleave', seguir);
+  raiz.addEventListener('focusin', parar); raiz.addEventListener('focusout', seguir);
+  if (quieto) raiz.classList.add('quieto');
+  else {
+    const chica = raiz.querySelector('.lg-chica'), v = new VideoAlfa(chica.querySelector('.lg-video'), LG_CHICA);
+    if (v.vivo) {
+      v.alListo = () => { chica.classList.add('viva'); setTimeout(() => chica.classList.add('sin-poster'), 500); };
+      v.jugar(); document.addEventListener('visibilitychange', () => { if (!v.vivo) return; document.hidden ? v.pausar() : v.jugar(); });
+    }
+  }
+  contar(); seguir();
+}
+// Campo de pastilla: la etiqueta existe (para lectores de pantalla) pero se ve como texto de ayuda dentro del campo.
+const pild = (id, etiqueta, o = {}) => `<div class="lg-campo"><label class="lg-vo" for="${id}">${etiqueta}</label>
+  <input id="${id}" type="${o.clave ? 'password' : o.tipo || 'text'}" placeholder="${esc(o.pista || etiqueta)}"${o.auto ? ` autocomplete="${o.auto}"` : ''}${o.name ? ` name="${o.name}"` : ''}${o.extra ? ' ' + o.extra : ''}>
+  ${o.clave ? `<button type="button" class="lg-ojo" data-ojo="${id}" aria-label="Mostrar u ocultar la contraseña" title="Mostrar u ocultar">${OJO}</button>` : ''}</div>`;
+const shellIngreso = izq => { const m = document.querySelector('meta[name=theme-color]'); if (m) m.content = '#FFFFFF'; return `<div class="lg"><main class="lg-izq">
+  <header class="lg-marca"><img src="${OGILVY}" alt="Ogilvy" height="28"></header>
+  <div class="lg-centro">${izq}</div>
+  <footer class="lg-legal">Acceso solo para personas autorizadas por Ogilvy.</footer></main>${panelIngreso()}</div>`; };
+const enGrande = () => matchMedia('(min-width: 861px)').matches;
 function vistaLogin() {
   aplicarTema(null);
-  $app.innerHTML = `
-  <div class="ingreso"><div class="ing-caja" id="caja">
-    ${escenaIngreso(true)}
-    <div class="ing-tarjeta">
-      <form class="ing-form entrar" id="f" autocomplete="on">
-        <div class="ing-cuerpo">
-          <h1>Ingresa</h1>
-          <div class="field"><label for="u">Usuario</label><input type="text" id="u" name="username" autocomplete="username" autofocus></div>
-          ${campoClave('c', 'Contraseña', 'current-password', 'password')}
-          <div class="err" id="e"></div>
-          <button class="btn p" type="submit" id="b">Iniciar sesión</button>
-        </div>
-        <div class="ing-pie"><div class="cambio">¿No tienes cuenta?<button class="lnk" type="button" id="irPedir">Solicitar acceso</button></div>
-          <div class="pie">¿Olvidaste la contraseña? Pide un enlace nuevo a la administración.</div></div>
+  $app.innerHTML = shellIngreso(`
+    <section class="lg-vista" id="vEntrar" aria-labelledby="tEntrar">
+      <h1 id="tEntrar">Hola de nuevo</h1>
+      <p class="lg-lead">Entra a la Plataforma Ogilvy y sigue donde te quedaste.</p>
+      <form id="f" autocomplete="on" novalidate>
+        ${pild('u', 'Usuario', { auto: 'username', name: 'username', extra: 'autocapitalize="none" spellcheck="false"' })}
+        ${pild('c', 'Contraseña', { clave: true, auto: 'current-password' })}
+        <div class="lg-fila"><button type="button" class="lg-lnk" id="olvide" aria-expanded="false" aria-controls="olvideTxt">¿Olvidaste tu contraseña?</button></div>
+        <p class="lg-nota" id="olvideTxt" hidden>Pídele un enlace nuevo a la administración. Con él creas una contraseña nueva.</p>
+        <p class="lg-err" id="e" role="alert"></p>
+        <button class="lg-boton" type="submit" id="b">Ingresar</button>
       </form>
-      <form class="ing-form pedir" id="fs" autocomplete="off">
-        <div class="ing-cuerpo" id="sForm">
-          <h1>Solicita acceso</h1>
-          <p class="lead">Cuéntanos quién eres y qué necesitas. Una persona administradora te responde.</p>
-          <div class="field"><label for="sn">Nombre</label><input type="text" id="sn" autocomplete="name"></div>
-          <div class="field"><label for="sc">Correo</label><input type="email" id="sc" autocomplete="email"></div>
-          <div class="field"><label for="sk">Cliente o módulo</label><input type="text" id="sk" placeholder="Por ejemplo, Tarjeta Cencosud"></div>
-          <div class="err" id="se"></div>
-          <button class="btn p" type="submit" id="sb">Enviar solicitud</button>
-        </div>
-        <div class="ing-cuerpo ing-hecho hide" id="sOk"><div class="ok"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></div><h1>Solicitud enviada</h1><p class="lead">Te avisarán por correo cuando tu acceso esté listo.</p></div>
-        <div class="ing-pie"><div class="cambio">¿Ya tienes cuenta?<button class="lnk" type="button" id="irEntrar">Ingresar</button></div></div>
-      </form>
-    </div>
-  </div></div>`;
-  const caja = $('caja'); enlazarOjos();
-  $('irPedir').onclick = () => { caja.classList.add('pide'); setTimeout(() => $('sn').focus(), 500); };
-  $('irEntrar').onclick = () => { caja.classList.remove('pide'); setTimeout(() => $('u').focus(), 500); };
+      <div class="lg-o"><span>¿Primera vez por aquí?</span></div>
+      <button class="lg-boton ghost" type="button" id="irPedir">Solicitar acceso</button>
+    </section>
+    <section class="lg-vista" id="vPedir" aria-labelledby="tPedir" hidden>
+      <div id="sForm">
+        <h1 id="tPedir">Solicita acceso</h1>
+        <p class="lg-lead">Cuéntanos quién eres y qué necesitas. Una persona administradora te responde.</p>
+        <form id="fs" autocomplete="off" novalidate>
+          ${pild('sn', 'Nombre', { auto: 'name' })}
+          ${pild('sc', 'Correo', { tipo: 'email', auto: 'email' })}
+          ${pild('sk', 'Cliente o módulo', { pista: 'Cliente o módulo, por ejemplo Tarjeta Cencosud' })}
+          <p class="lg-err" id="se" role="alert"></p>
+          <button class="lg-boton" type="submit" id="sb">Enviar solicitud</button>
+        </form>
+      </div>
+      <div class="lg-hecho" id="sOk" hidden><span class="lg-ok">${CHECK}</span><h1>Solicitud enviada</h1><p class="lg-lead">Te avisarán por correo cuando tu acceso esté listo.</p></div>
+      <div class="lg-o"><span>¿Ya tienes cuenta?</span></div>
+      <button class="lg-boton ghost" type="button" id="irEntrar">Volver a ingresar</button>
+    </section>`);
+  enlazarOjos(); montarPanel();
+  const mostrar = cual => {
+    if (cual === 'p' && !$('sOk').hidden) { $('sOk').hidden = true; $('sForm').hidden = false; $('sb').disabled = false; ['sn', 'sc', 'sk'].forEach(id => $(id).value = ''); }   // otra solicitud: el formulario vuelve limpio
+    $('vEntrar').hidden = cual !== 'e'; $('vPedir').hidden = cual !== 'p'; if (enGrande()) setTimeout(() => $(cual === 'e' ? 'u' : 'sn').focus(), 60);
+  };
+  $('irPedir').onclick = () => mostrar('p'); $('irEntrar').onclick = () => mostrar('e');
+  $('olvide').onclick = () => { const t = $('olvideTxt'), abre = t.hidden; t.hidden = !abre; $('olvide').setAttribute('aria-expanded', String(abre)); };
+  if (enGrande()) $('u').focus();
   $('f').onsubmit = async ev => {
-    ev.preventDefault(); const b = $('b'), e = $('e'); b.disabled = true; e.textContent = '';
+    ev.preventDefault(); const b = $('b'), e = $('e'); e.textContent = '';
+    const falta = !$('u').value.trim() ? 'u' : !$('c').value ? 'c' : '';
+    if (falta) { e.textContent = falta === 'u' ? 'Escribe tu usuario.' : 'Escribe tu contraseña.'; $(falta).focus(); return; }
+    b.disabled = true; b.classList.add('carga'); b.setAttribute('aria-busy', 'true');
     try { yo = await api('/login', { method: 'POST', body: { usuario: $('u').value, clave: $('c').value } }); TOKEN.set(yo.token); delete yo.token; iniciarSesion(); go(yo.debe_cambiar ? '#/cambiar' : '#/'); route(); }
-    catch (x) { e.textContent = x.message; b.disabled = false; $('c').value = ''; $('c').focus(); }
+    catch (x) { e.textContent = x.message; b.disabled = false; b.classList.remove('carga'); b.removeAttribute('aria-busy'); $('c').value = ''; $('c').focus(); }
   };
   $('fs').onsubmit = async ev => {
-    ev.preventDefault(); const b = $('sb'); $('se').textContent = ''; b.disabled = true;
-    try { await api('/solicitud', { method: 'POST', body: { nombre: $('sn').value, correo: $('sc').value, cliente: $('sk').value } }); $('sForm').classList.add('hide'); $('sOk').classList.remove('hide'); }
-    catch (x) { $('se').textContent = x.message; b.disabled = false; }
+    ev.preventDefault(); const b = $('sb'); $('se').textContent = '';
+    if (!$('sn').value.trim() || !$('sc').value.trim()) { $('se').textContent = 'Escribe tu nombre y tu correo.'; $($('sn').value.trim() ? 'sc' : 'sn').focus(); return; }
+    b.disabled = true; b.classList.add('carga');
+    try { await api('/solicitud', { method: 'POST', body: { nombre: $('sn').value, correo: $('sc').value, cliente: $('sk').value } }); $('sForm').hidden = true; $('sOk').hidden = false; b.classList.remove('carga'); }
+    catch (x) { $('se').textContent = x.message; b.disabled = false; b.classList.remove('carga'); }
   };
 }
 // Crear la contraseña con el enlace que te pasó la administración. No hace falta tener sesión: el enlace es la llave, y sirve una vez.
@@ -277,56 +405,53 @@ async function vistaInvitacion(token) {
   let info;
   try { info = await api('/invitacion/ver', { method: 'POST', body: { token } }); }
   catch (x) {
-    $app.innerHTML = `<div class="ingreso"><div class="ing-caja" id="caja">${escenaIngreso()}<div class="ing-tarjeta"><div class="ing-form entrar">
-      <div class="ing-cuerpo"><h1>Este enlace no sirve</h1><p class="lead">${esc(x.message)}</p><button class="btn p" type="button" id="aIngreso">Ir al ingreso</button></div></div></div></div></div>`;
-    $('aIngreso').onclick = () => { location.hash = '#/'; route(); };
+    $app.innerHTML = shellIngreso(`<section class="lg-vista" aria-labelledby="tNo"><h1 id="tNo">Este enlace no sirve</h1><p class="lg-lead">${esc(x.message)}</p><button class="lg-boton" type="button" id="aIngreso">Ir al ingreso</button></section>`);
+    montarPanel(); $('aIngreso').onclick = () => { location.hash = '#/'; route(); };
     return;
   }
-  $app.innerHTML = `
-  <div class="ingreso"><div class="ing-caja" id="caja">
-    ${escenaIngreso()}
-    <div class="ing-tarjeta"><form class="ing-form entrar" id="f">
-      <div class="ing-cuerpo">
-        <h1>Crea tu contraseña</h1>
-        <p class="lead">Hola ${esc(info.nombre)}. Tu usuario es <b>${esc(info.usuario)}</b>. De ${info.clave_min} caracteres o más, con mayúsculas, minúsculas y un número.</p>
-        ${campoClave('n', 'Tu contraseña', 'new-password')}
-        ${campoClave('r', 'Repítela', 'new-password')}
-        <div class="err" id="e"></div><button class="btn p" type="submit" id="b">Guardar y entrar</button>
-      </div>
-    </form></div>
-  </div></div>`;
-  enlazarOjos();
-  $('n').focus();
+  $app.innerHTML = shellIngreso(`
+    <section class="lg-vista" aria-labelledby="tCrea">
+      <h1 id="tCrea">Crea tu contraseña</h1>
+      <p class="lg-lead">Hola ${esc(info.nombre)}. Tu usuario es <b>${esc(info.usuario)}</b>. De ${info.clave_min} caracteres o más, con mayúsculas, minúsculas y un número.</p>
+      <form id="f" novalidate>
+        ${pild('n', 'Tu contraseña', { clave: true, auto: 'new-password' })}
+        ${pild('r', 'Repítela', { clave: true, auto: 'new-password' })}
+        <p class="lg-err" id="e" role="alert"></p><button class="lg-boton" type="submit" id="b">Guardar y entrar</button>
+      </form>
+    </section>`);
+  enlazarOjos(); montarPanel();
+  if (enGrande()) $('n').focus();
   $('f').onsubmit = async ev => {
     ev.preventDefault(); $('e').textContent = '';
+    if (!$('n').value) { $('e').textContent = 'Escribe la contraseña que vas a usar.'; $('n').focus(); return; }
     if ($('n').value !== $('r').value) { $('e').textContent = 'Las contraseñas no coinciden.'; return; }
-    $('b').disabled = true;
+    $('b').disabled = true; $('b').classList.add('carga');
     try { yo = await api('/invitacion/aceptar', { method: 'POST', body: { token, clave: $('n').value } }); TOKEN.set(yo.token); delete yo.token; iniciarSesion(); location.hash = '#/'; route(); }
-    catch (x) { $('e').textContent = x.message; $('b').disabled = false; }
+    catch (x) { $('e').textContent = x.message; $('b').disabled = false; $('b').classList.remove('carga'); }
   };
 }
 function vistaCambiar() {
   aplicarTema(null);
-  $app.innerHTML = `
-  <div class="ingreso"><div class="ing-caja" id="caja">
-    ${escenaIngreso()}
-    <div class="ing-tarjeta"><form class="ing-form entrar" id="f">
-      <div class="ing-cuerpo">
-        <h1>Cambia tu contraseña</h1>
-        <p class="lead">Es tu primer ingreso o una persona administradora la restableció. Con mayúsculas, minúsculas y un número.</p>
-        ${campoClave('a', 'Contraseña actual', 'current-password')}
-        ${campoClave('n', 'Nueva contraseña', 'new-password')}
-        ${campoClave('r', 'Repítela', 'new-password')}
-        <div class="err" id="e"></div><button class="btn p" type="submit">Guardar y continuar</button>
-      </div>
-    </form></div>
-  </div></div>`;
-  enlazarOjos();
+  $app.innerHTML = shellIngreso(`
+    <section class="lg-vista" aria-labelledby="tCambia">
+      <h1 id="tCambia">Cambia tu contraseña</h1>
+      <p class="lg-lead">Es tu primer ingreso o una persona administradora la restableció. Con mayúsculas, minúsculas y un número.</p>
+      <form id="f" novalidate>
+        ${pild('a', 'Contraseña actual', { clave: true, auto: 'current-password' })}
+        ${pild('n', 'Nueva contraseña', { clave: true, auto: 'new-password' })}
+        ${pild('r', 'Repítela', { clave: true, auto: 'new-password' })}
+        <p class="lg-err" id="e" role="alert"></p><button class="lg-boton" type="submit" id="b">Guardar y continuar</button>
+      </form>
+    </section>`);
+  enlazarOjos(); montarPanel();
+  if (enGrande()) $('a').focus();
   $('f').onsubmit = async ev => {
     ev.preventDefault(); $('e').textContent = '';
+    if (!$('a').value || !$('n').value) { $('e').textContent = 'Escribe tu contraseña actual y la nueva.'; $($('a').value ? 'n' : 'a').focus(); return; }
     if ($('n').value !== $('r').value) { $('e').textContent = 'Las contraseñas nuevas no coinciden.'; return; }
+    $('b').disabled = true; $('b').classList.add('carga');
     try { const rc = await api('/cambiar-clave', { method: 'POST', body: { actual: $('a').value, nueva: $('n').value } }); if (rc.token) TOKEN.set(rc.token); yo.debe_cambiar = false; go('#/'); route(); }
-    catch (x) { $('e').textContent = x.message; }
+    catch (x) { $('e').textContent = x.message; $('b').disabled = false; $('b').classList.remove('carga'); }
   };
 }
 // Al iniciar sesión se recuerda el último cliente usado, si la persona todavía lo tiene.

@@ -60,7 +60,7 @@ PROPIAS_DE_JS = {"if", "for", "while", "switch", "catch", "function", "return", 
                  "URLSearchParams", "MutationObserver", "Promise", "Blob", "RegExp", "isFinite", "parseFloat", "parseInt",
                  "fetch", "alert", "confirm", "prompt", "setTimeout", "setInterval", "clearTimeout", "clearInterval",
                  "requestAnimationFrame", "matchMedia", "encodeURIComponent", "decodeURIComponent", "structuredClone",
-                 "URL", "import", "isNaN", "addEventListener", "removeEventListener", "scrollTo"}   # globales del navegador y del módulo
+                 "URL", "import", "isNaN", "addEventListener", "removeEventListener", "scrollTo", "cancelAnimationFrame", "Float32Array"}   # globales del navegador y del módulo
 
 def sin_definir(textos):
     codigo = limpiar("\n".join(textos))
@@ -75,5 +75,7 @@ def sin_definir(textos):
         d |= {x.strip().split("=")[0].strip() for x in m.group(1).split(",")}
     d |= set(re.findall(r"([A-Za-z_$][\w$]*)\s*=>", codigo))
     d |= set(re.findall(r"catch\s*\(\s*([\w$]+)", codigo))
+    d |= set(re.findall(r"\bclass\s+([A-Za-z_$][\w$]*)", codigo))                                                    # clases (new Clase(...))
+    d |= set(re.findall(r"(?m)^\s*(?:static\s+|async\s+)*([A-Za-z_$][\w$]*)\s*\([^)]*\)\s*\{", codigo))        # métodos de una clase: jugar() {...}
     llamadas = set(re.findall(r"(?<![\w$.])([A-Za-z_$][\w$]*)\s*\(", codigo))
     return sorted(llamadas - d - PROPIAS_DE_JS)
