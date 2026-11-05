@@ -170,7 +170,7 @@ async function vistaLista() {
     ${items.length ? `<div class="t-scroll"><table class="t apila"><tr><th>Cuándo</th><th>Archivo</th><th>Quién</th><th>Piezas</th><th>Estado</th><th></th></tr>
       ${items.map(p => `<tr><td class="xs">${X.fecha(p.creado_en, true)}</td><td><b>${X.esc(p.nombre)}</b> <span class="tag gris">${X.esc((BIBLIAS[p.biblia] || BIBLIAS.electro).nombre)}</span></td><td data-l="Quién">${X.esc(p.autor || '')}</td><td data-l="Piezas">${p.piezas}</td>
         <td data-l="Estado">${X.esc(EST[p.estado] || p.estado)}</td><td class="der" style="white-space:nowrap">${p.aprobado ? `<a class="btn sm ghost" href="/api/plan/${p.id}/ppt">Descargar PPT</a> ` : ''}<a class="btn sm ghost" href="#/plan/${p.id}">Abrir</a></td></tr>`).join('')}</table></div>`
-      : '<p class="muted">Todavía no has subido ningún plan.</p>'}`, 'm-plan_medios');
+      : X.vacio({ icono: 'subir', titulo: 'Todavía no has subido ningún plan', texto: 'Elige qué Excel vas a subir y la plataforma arma el texto de cada pieza para que lo revises.', accion: { texto: 'Elegir el Excel', ir: '.biblias .biblia' }, chico: true })}`, 'm-plan_medios');
   const z = X.$('zPlan'), inp = z.querySelector('input');
   let biblia = '', archivo = null, leyendo = false;
   const tam = n => n >= 1048576 ? (n / 1048576).toFixed(1).replace('.', ',') + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB';
@@ -251,7 +251,7 @@ function vigilar() {
       const e = await X.api(`/plan/${P.id}/estado`);
       const b = document.querySelector('#progreso i'), t = X.$('progresoTxt');
       if (b) b.style.width = Math.round(e.progreso * 100) + '%';
-      if (t) t.textContent = e.mensaje;
+      if (t) t.textContent = `${e.mensaje} · ${Math.round(e.progreso * 100)} %`;
       if (e.estado !== 'generando') { X.parar(); P = await X.api('/plan/' + P.id); pintar(); }
     } catch (x) { X.toast(x.message, true); }
   }, 1200);
@@ -288,7 +288,7 @@ function guia() {
   const arch = P.archivado_en && !P.archivo_export ? `<div class="aviso" style="margin-top:14px">Los archivos de este plan (el Excel del cliente y el que armó la plataforma) pasaron al backup el ${X.fecha(P.archivado_en)}. El plan sigue aquí y puedes volver a armar el Excel cuando quieras.</div>` : '';
   if (P.estado === 'generando') {
     return `<div class="guia"><h2>Paso 3 de 5 · Escribiendo las propuestas</h2><p>La IA está escribiendo el texto de cada pieza. Tarda menos de un minuto; no cierres esta página.</p>
-      <div class="barra" id="progreso" style="margin:14px 0 8px"><i style="width:${Math.round(P.progreso * 100)}%"></i></div><span class="sm muted" id="progresoTxt">${X.esc(P.mensaje)}</span></div>`;
+      <div class="barra" id="progreso" style="margin:14px 0 8px"><i style="width:${Math.round(P.progreso * 100)}%"></i></div><span class="sm muted" id="progresoTxt">${X.esc(P.mensaje)} · ${Math.round(P.progreso * 100)} %</span></div>`;
   }
   if (P.estado === 'limpio') {
     return `<div class="guia"><h2>Paso 2 de 5 · Revisa lo de ${X.esc(M.nombre)} y elige cómo quieren los textos</h2>
@@ -510,12 +510,12 @@ async function vistaListaTarjeta() {
         <div class="field"><label for="gJumbo">Jumbo</label><select id="gJumbo"><option value="">Sin Jumbo</option>${listas.filter(t => t.cadena === 'jumbo').map(op).join('')}</select></div>
         <div class="field"><label for="gMetro">Metro</label><select id="gMetro"><option value="">Sin Metro</option>${listas.filter(t => t.cadena === 'metro').map(op).join('')}</select></div></div>
       <div class="guia-bot"><button class="btn p" id="armarPpt" disabled>Armar la PPT</button></div></div>`
-      : '<div class="aviso warn" style="margin-bottom:22px">Todavía no hay generaciones listas. Cuando verifiques las dinámicas de una generación aparece aquí para armar la PPT.</div>'}
+      : `<div style="margin-bottom:22px">${X.vacio({ icono: 'plan', titulo: 'Todavía no hay generaciones listas', texto: 'Cuando verifiques las dinámicas de una generación, aparece aquí para armar la PPT.', accion: { texto: 'Nueva campaña', clic: '[data-campana]' }, chico: true })}</div>`}
     <h2 class="s" style="margin:0 0 12px">PPT anteriores</h2>
     ${items.length ? `<div class="t-scroll"><table class="t apila"><tr><th>Cuándo</th><th>PPT</th><th>Quién</th><th>Piezas</th><th>Estado</th><th></th></tr>
       ${items.map(p => `<tr><td class="xs">${X.fecha(p.creado_en, true)}</td><td><b>${X.esc(p.nombre)}</b></td><td data-l="Quién">${X.esc(p.autor || '')}</td><td data-l="Piezas">${p.piezas}</td>
         <td data-l="Estado">${X.esc(p.aprobado ? 'Aprobada' : EST[p.estado] || p.estado)}</td><td class="der" style="white-space:nowrap">${p.aprobado ? `<a class="btn sm ghost" href="/api/plan/${p.id}/ppt">Descargar PPT</a> ` : ''}<a class="btn sm ghost" href="#/ppt/${p.id}">Abrir</a></td></tr>`).join('')}</table></div>`
-      : '<p class="muted">Todavía no has armado ninguna PPT.</p>'}`, 'ppt');
+      : X.vacio({ icono: 'plan', titulo: 'Todavía no has armado ninguna PPT', texto: listas.length ? 'Elige una campaña ya verificada arriba y arma la primera.' : 'Cuando una campaña esté verificada, la armas aquí.', accion: listas.length ? { texto: 'Armar una PPT', ir: '#gJumbo' } : null, chico: true })}`, 'ppt');
   const j = X.$('gJumbo'), m = X.$('gMetro'), b = X.$('armarPpt');
   if (!b) return;
   const g = +((location.hash.match(/[?&]g=(\d+)/) || [])[1] || 0), pre = listas.find(t => t.id === g);
@@ -532,7 +532,7 @@ async function vistaListaTarjeta() {
 
 // --- piezas
 function listaPiezas() {
-  if (!P.piezas.length) return `<div class="vacio" style="margin-top:20px"><h2>No hay piezas</h2><p>${esTarjeta() ? 'La generación no trae dinámicas confirmadas.' : 'El archivo no trae filas de ' + X.esc(M.nombre) + ' en las hojas que pude leer.'}</p></div>`;
+  if (!P.piezas.length) return X.vacio({ icono: 'vacio', titulo: 'No hay piezas', texto: esTarjeta() ? 'La generación no trae dinámicas confirmadas.' : 'El archivo no trae filas de ' + X.esc(M.nombre) + ' en las hojas que pude leer.', accion: { texto: esTarjeta() ? 'Volver a las PPT' : 'Subir otro Excel', href: esTarjeta() ? '#/ppt' : '#/plan' }, margen: '20px' });
   let out = `<div class="piezas-cab"><h2 class="s" style="margin:0">Las piezas</h2>${P.piezas.some(z => z.con_copy && z.copy) ? '<span><button class="enlace" id="abrirTodas">Abrir todas</button> · <button class="enlace" id="cerrarTodas">Cerrar todas</button></span>' : ''}</div>`;
   let hoja = null;
   P.piezas.forEach(z => {
@@ -1008,12 +1008,12 @@ export async function panelBackup(ctx, el) {
 // (deja de usarse, pero se conserva en «Quitados» y se puede volver a poner).
 const VISTAS_BIT = [['todo', 'Todo'], ['aprobado', 'Aprobados'], ['editado', 'Cambios a mano'], ['ajuste', 'Ajustes con IA'], ['quitado', 'Quitados']];
 const CLASE_BIT = { aprobado: ['ok', 'Aprobado'], editado: ['azul', 'Cambio a mano'], ajuste: ['rev', 'Ajuste con IA'] };
-const VACIO_BIT = {
-  todo: 'Todavía no hay nada. Se llena cuando den el check a un plan, cambien un texto a mano o le pidan un ajuste a la IA.',
-  aprobado: 'Todavía no hay textos aprobados. Se guardan al dar el check a un plan o al descargar su Excel.',
-  editado: 'Todavía no hay cambios a mano. Aparecen cuando alguien corrige un texto que escribió la IA.',
-  ajuste: 'Todavía no hay ajustes con IA. Aparecen cuando alguien le pide a la IA un cambio concreto, como «más corto».',
-  quitado: 'No has quitado nada: todo lo que hay en la bitácora se está usando.',
+const VACIO_BIT = {   // [título, frase] de cada pestaña cuando no hay nada
+  todo: ['Todavía no hay nada en la bitácora', 'Se llena cuando den el check a un plan, cambien un texto a mano o le pidan un ajuste a la IA.'],
+  aprobado: ['Todavía no hay textos aprobados', 'Se guardan al dar el check a un plan o al descargar su Excel.'],
+  editado: ['Todavía no hay cambios a mano', 'Aparecen cuando alguien corrige un texto que escribió la IA.'],
+  ajuste: ['Todavía no hay ajustes con IA', 'Aparecen cuando alguien le pide a la IA un cambio concreto, como «más corto».'],
+  quitado: ['No has quitado nada', 'Todo lo que hay en la bitácora se está usando.'],
 };
 
 async function vistaBitacora() {
@@ -1063,7 +1063,9 @@ async function vistaBitacora() {
       <select id="bitTipo" aria-label="Tipo de pieza"><option value="">Todas las piezas</option>${Object.entries({ spot: 'Spot de TV', cuna: 'Cuña de radio', digital: 'Digital', social: 'Redes sociales', whatsapp: 'WhatsApp', mail: 'Mail' }).map(([k, t]) => `<option value="${k}" ${k === tipo ? 'selected' : ''}>${t}${B.tipos[k] ? ` (${B.tipos[k]})` : ''}</option>`).join('')}</select></div>
       ${(vista === 'todo' || vista === 'aprobado') && B.tonos.length ? `<p class="sm muted bit-tonos">Tonos que más aprueban: ${B.tonos.map(t => `<b>${X.esc(t.tono)}</b> (${t.n})`).join(' · ')}</p>` : ''}`;
     X.$('bitLista').innerHTML = B.entradas.length ? B.entradas.map(entrada).join('') + (B.hay_mas ? '<div class="bit-mas"><button type="button" class="btn ghost" id="bitMas">Ver más</button></div>' : '')
-      : `<div class="vacio" style="margin-top:12px"><p>${X.esc(tipo && hayAlgo ? 'No hay nada de ese tipo de pieza en esta vista.' : VACIO_BIT[vista])}</p></div>`;
+      : tipo && hayAlgo
+        ? X.vacio({ icono: 'buscar', titulo: 'No hay nada de ese tipo de pieza en esta vista', texto: 'Prueba con otro tipo o mira todas las piezas.', accion: { texto: 'Ver todas las piezas', id: 'bitTodas' }, chico: true, margen: '12px' })
+        : X.vacio({ icono: vista === 'quitado' ? 'respaldo' : 'plan', titulo: VACIO_BIT[vista][0], texto: VACIO_BIT[vista][1], accion: vista === 'todo' ? { texto: 'Ir al plan de medios', href: '#/plan' } : null, chico: true, margen: '12px' });
     X.$('bitDiag').innerHTML = !B.diagramaciones.length || vista === 'quitado' ? '' : `<details class="panel resumen" style="margin-top:22px"><summary><h2>Diagramaciones que prefieren</h2><span class="tag gris">${B.diagramaciones.length}</span></summary>
       <div class="resumen-cuerpo"><p class="sm muted" style="margin-bottom:10px">La plataforma propone primero la que más se deja para cada tipo de campaña. Quita la que no quieras que siga proponiendo.</p>
       <div class="t-scroll"><table class="t apila"><tr><th>Pieza</th><th>Tipo de campaña</th><th>Diagramación</th><th>Veces</th><th></th></tr>
@@ -1074,6 +1076,8 @@ async function vistaBitacora() {
     document.querySelectorAll('[data-vista]').forEach(b => b.onclick = async () => { vista = b.dataset.vista; try { await cargar(); pintar(); } catch (x) { X.toast(x.message, true); } });
     const sel = X.$('bitTipo');
     if (sel) sel.onchange = async () => { tipo = sel.value; try { await cargar(); pintar(); } catch (x) { X.toast(x.message, true); } };
+    const todas = X.$('bitTodas');
+    if (todas) todas.onclick = async () => { tipo = ''; try { await cargar(); pintar(); } catch (x) { X.toast(x.message, true); } };
     const mas = X.$('bitMas');
     if (mas) mas.onclick = async () => { mas.disabled = true; try { await cargar(true); pintar(); } catch (x) { X.toast(x.message, true); mas.disabled = false; } };
     document.querySelectorAll('details.bit').forEach(d => d.ontoggle = () => { d.open ? abiertas.add(+d.dataset.id) : abiertas.delete(+d.dataset.id); });
@@ -1113,7 +1117,7 @@ export async function panelAprendizaje(ctx, el, cliente = 'jumbo') {
   el.innerHTML = `<div class="panel"><h2>Lo que ha aprendido el plan de medios</h2>
     <p class="sm muted" style="margin-bottom:14px">La plataforma recuerda qué diagramación dejan para cada tipo de campaña, los copys que aprueban (al dar el check o descargar el Excel) y lo que cambian a mano o le piden ajustar a la IA. Así propone primero la diagramación que más se deja y le muestra a la IA ejemplos y correcciones del equipo. Los textos de ejemplo (sin llave de OpenAI) nunca se aprenden. El equipo ve todo esto en la <a href="#/plan/bitacora">Bitácora de aprendizaje</a> y puede quitar lo que no quiera que se aprenda.</p>
     <h3 style="font-size:14px;margin:8px 0">Diagramaciones que más se dejan</h3>
-    ${d.diagramaciones.length ? `<table class="t"><tr><th>Pieza</th><th>Tipo de campaña</th><th>Diagramación</th><th>Veces</th></tr>${d.diagramaciones.map(x => `<tr><td>${x.tipo === 'mail' ? 'Mail' : 'Digital'}</td><td>${X.esc(x.campana || 'Sin tipo de campaña')}</td><td>${X.esc(x.nombre)}</td><td>${x.veces}</td></tr>`).join('')}</table>` : '<p class="muted sm">Todavía no hay nada. Se llena cuando se descargan los primeros Excel.</p>'}
+    ${d.diagramaciones.length ? `<table class="t"><tr><th>Pieza</th><th>Tipo de campaña</th><th>Diagramación</th><th>Veces</th></tr>${d.diagramaciones.map(x => `<tr><td>${x.tipo === 'mail' ? 'Mail' : 'Digital'}</td><td>${X.esc(x.campana || 'Sin tipo de campaña')}</td><td>${X.esc(x.nombre)}</td><td>${x.veces}</td></tr>`).join('')}</table>` : X.vacio({ icono: 'vacio', titulo: 'Todavía no hay diagramaciones', texto: 'Se llena cuando se descargan los primeros Excel.', chico: true })}
     <h3 style="font-size:14px;margin:18px 0 8px">Copys guardados como ejemplo</h3>
     <p class="sm">${total ? Object.entries(d.copys_aprobados).filter(([, n]) => n).map(([t, n]) => `<b>${n}</b> ${NOM[t]}`).join(' · ') : '<span class="muted">Ninguno todavía.</span>'}</p>
     <div class="botones"><button class="btn sm ghost" id="apOlvida" ${d.diagramaciones.length || total ? '' : 'disabled'}>Borrar lo aprendido</button></div>

@@ -91,3 +91,45 @@ def test_en_celular_la_plataforma_pide_abrirla_en_un_computador():
     assert "#solo-pc{display:none}" in css                                                       # por defecto (pantalla ancha) el aviso no se ve
     bloque = re.search(r"@media \(max-width:900px\),\(max-height:500px\) and \(pointer:coarse\)\{(.*?)\n\}", css, re.S)
     assert bloque and "#app{display:none}" in bloque.group(1) and "#solo-pc{position:fixed;inset:0" in bloque.group(1)
+
+
+def test_los_vacios_usan_el_componente_que_guia():
+    """Reglas de UX (50-Recursos/Reglas de UX para plataformas, checklist, 2026-11-05): un vacío lleva icono, título, frase y botón.
+    Una línea gris suelta («Todavía no hay…») ya no vale: se usa X.vacio({ icono, titulo, texto, accion })."""
+    app = (JS / "app.js").read_text(encoding="utf-8")
+    assert "const estadoVacio =" in app and "vacio: estadoVacio" in app                  # el componente existe y los módulos lo reciben como X.vacio
+    css = (JS.parent / "styles.css").read_text(encoding="utf-8")
+    assert ".vacio-guia" in css and ".vacio-ic" in css
+    suelto = re.compile(r'''class="muted[^"]*"[^>]*>\s*(?:Todavía no|Todavia no|No hay|Aún no|Nada)''')
+    for archivo in sorted(JS.glob("*.js")):
+        texto = archivo.read_text(encoding="utf-8")
+        for n, linea in enumerate(texto.splitlines(), 1):
+            assert not suelto.search(linea), f"{archivo.name}:{n}: vacío escrito a mano; usa X.vacio({{ icono, titulo, texto, accion }})"
+        assert 'class="vacio"' not in texto, f"{archivo.name}: usa el componente en vez de un div.vacio escrito a mano"
+
+
+def test_los_botones_de_los_vacios_apuntan_a_algo_que_existe():
+    """Cada botón de un vacío que lleva a otro elemento (clic o ir) debe apuntar a un id o selector que está en alguna pantalla."""
+    todo = "\n".join(l for f in sorted(JS.glob("*.js")) for l in f.read_text(encoding="utf-8").splitlines() if not l.lstrip().startswith("//"))
+    for sel in sorted(set(re.findall(r"(?:clic|ir): '(#[\w-]+)'", todo))):
+        assert f'id="{sel[1:]}"' in todo, f"el botón de un vacío apunta a {sel} y ninguna pantalla lo dibuja"
+    for ident in sorted(set(re.findall(r"accion: \{ texto: '[^']+', id: '(\w+)'", todo))):
+        assert f"X.$('{ident}')" in todo or f"$('{ident}')" in todo, f"el botón #{ident} de un vacío no tiene quien lo atienda"
+
+
+def test_las_esperas_largas_muestran_algo_pasados_los_400_ms():
+    """Umbral de Doherty: la pantalla que tarda dibuja su esqueleto, y la petición lenta muestra una barra fina, solo pasados 400 ms."""
+    app = (JS / "app.js").read_text(encoding="utf-8")
+    assert "setTimeout(esqueleto, 400)" in app and "}, 400); };" in app                  # la pantalla y la petición
+    css = (JS.parent / "styles.css").read_text(encoding="utf-8")
+    assert ".esq-linea{opacity:0;animation:esqVer .01s linear .4s forwards}" in css
+    assert "prefers-reduced-motion" in css[css.index(".esq{position:absolute"):]
+
+
+def test_los_dos_recuadros_de_subida_de_matrices_quedan_alineados():
+    """«Un libro con varias hojas» lleva una ayuda que «Una sola matriz» no tiene: sin subgrid, el recuadro de la derecha quedaba más arriba.
+    Las dos columnas comparten filas (título, frase, ayuda, recuadro, formulario) para que los recuadros queden a la misma altura."""
+    css = (JS.parent / "styles.css").read_text(encoding="utf-8")
+    assert "@supports (grid-template-rows:subgrid)" in css
+    assert ".subir-cuerpo .dos>.op{display:grid;grid-row:span 5;grid-template-rows:subgrid" in css
+    assert ".subir-cuerpo .dos>.op>.zona{grid-row:4}" in css and '.subir-cuerpo .dos>.op>[id^="form-"]{grid-row:5}' in css

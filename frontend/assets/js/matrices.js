@@ -73,7 +73,11 @@ function pintarLista() {
   X.$('listaM').innerHTML = grupos.length ? `<div class="acc">${grupos.map(([a, mes, ms], i) => `
       <details ${i === 0 || busca ? 'open' : ''}><summary><span>${mesNombre(mes)} ${a}</span><span class="muted xs">${ms.length} ${ms.length === 1 ? 'matriz' : 'matrices'}</span></summary>
       ${ms.map(item).join('')}</details>`).join('')}</div>${busca || filtro.cadena ? '' : '<p class="xs muted" style="margin-top:10px">Se muestra abierto el mes más reciente. Abre los demás con un clic.</p>'}`
-    : `<div class="vacio" style="margin-top:8px"><h2>${lista.length ? 'No encontré matrices con eso' : 'Todavía no hay matrices'}</h2><p>${lista.length ? 'Prueba con otra palabra o cambia el filtro de cadena.' : 'Sube un libro o una matriz con el cuadro de arriba.'}</p></div>`;
+    : lista.length
+      ? X.vacio({ icono: 'buscar', titulo: 'No encontré matrices con eso', texto: 'Prueba con otra palabra o cambia el filtro de cadena.', accion: { texto: 'Quitar la búsqueda y el filtro', id: 'mLimpiar' }, chico: true, margen: '8px' })
+      : X.vacio({ icono: 'matrices', titulo: 'Todavía no hay matrices', texto: 'Sube un libro con varias hojas o una sola matriz y queda en la biblioteca para generar.', accion: [{ texto: 'Subir un libro', clic: '#z-l' }, { texto: 'Subir una matriz', clic: '#z-m' }], chico: true, margen: '8px' });
+  const lim = X.$('mLimpiar');
+  if (lim) lim.onclick = () => { filtro.q = ''; filtro.cadena = ''; X.$('qm').value = ''; document.querySelectorAll('#fCad button').forEach(x => x.classList.toggle('on', !x.dataset.c)); pintarLista(); };
   enlazarItems();
 }
 

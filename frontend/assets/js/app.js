@@ -11,28 +11,39 @@ const ROL = { admin: 'Administración', usuario: 'Usuario', tarjeta: 'Tarjeta', 
 // Sesión sin cookies: el servidor entrega un token firmado, se guarda en la pestaña (sessionStorage) y viaja en Authorization.
 const TOKEN = { get: () => { try { return sessionStorage.getItem('pp_token') || ''; } catch { return ''; } },
   set: t => { try { t ? sessionStorage.setItem('pp_token', t) : sessionStorage.removeItem('pp_token'); } catch {} } };
+// Respuesta lenta (umbral de Doherty, 400 ms): si una petición tarda más, aparece una barra fina arriba para que se vea que algo ocurre.
+// Antes de ese tiempo no se muestra nada, así no parpadea en lo que responde rápido.
+const ESPERA = { n: 0, t: 0 };
+const esperaInicia = () => { if (ESPERA.n++ === 0) ESPERA.t = setTimeout(() => { if (!document.getElementById('espera')) document.body.insertAdjacentHTML('beforeend', '<div id="espera" class="espera" role="progressbar" aria-label="Trabajando"><i></i></div>'); }, 400); };
+const esperaTermina = () => { if (--ESPERA.n > 0) return; ESPERA.n = 0; clearTimeout(ESPERA.t); document.getElementById('espera')?.remove(); };
 async function api(ruta, { method = 'GET', body, form } = {}) {
   const opt = { method, headers: { 'X-PP': '1' }, credentials: 'omit' };
   const tk = TOKEN.get(); if (tk) opt.headers.Authorization = 'Bearer ' + tk;
   if (form) opt.body = form;
   else if (body !== undefined) { opt.headers['Content-Type'] = 'application/json'; opt.body = JSON.stringify(body); }
-  const r = await fetch('/api' + ruta, opt);
-  if (r.status === 401 && ruta !== '/login') { yo = null; TOKEN.set(''); go('#/login'); throw new Error('Inicia sesión.'); }
-  const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(typeof j.detail === 'string' ? j.detail : 'Algo salió mal.');
-  return j;
+  esperaInicia();
+  try {
+    const r = await fetch('/api' + ruta, opt);
+    if (r.status === 401 && ruta !== '/login') { yo = null; TOKEN.set(''); go('#/login'); throw new Error('Inicia sesión.'); }
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(typeof j.detail === 'string' ? j.detail : 'Algo salió mal.');
+    return j;
+  } finally { esperaTermina(); }
 }
 // Archivos protegidos (imágenes de capturas, Excel, CSV): un <img> o un enlace no pueden mandar Authorization,
-// así que se piden con fetch y se muestran o descargan desde un blob.
+// así que se piden con fetch y se muestran o descargan desde un blob. Las miniaturas piden en silencio (sin barra de espera).
 const _blobs = new Map();
-async function pedirBlob(ruta) {
+async function pedirBlob(ruta, silencio = false) {
   const tk = TOKEN.get();
-  const r = await fetch(ruta, { headers: { 'X-PP': '1', ...(tk ? { Authorization: 'Bearer ' + tk } : {}) }, credentials: 'omit' });
-  if (r.status === 401) { yo = null; TOKEN.set(''); go('#/login'); throw new Error('Inicia sesión.'); }
-  if (!r.ok) throw new Error('No se pudo obtener el archivo.');
-  const cd = r.headers.get('content-disposition') || '';
-  const m = cd.match(/filename\*?=(?:UTF-8'')?"?([^";]+)"?/i);
-  return { blob: await r.blob(), nombre: m ? decodeURIComponent(m[1]) : decodeURIComponent(ruta.split('?')[0].split('/').pop()) };
+  if (!silencio) esperaInicia();
+  try {
+    const r = await fetch(ruta, { headers: { 'X-PP': '1', ...(tk ? { Authorization: 'Bearer ' + tk } : {}) }, credentials: 'omit' });
+    if (r.status === 401) { yo = null; TOKEN.set(''); go('#/login'); throw new Error('Inicia sesión.'); }
+    if (!r.ok) throw new Error('No se pudo obtener el archivo.');
+    const cd = r.headers.get('content-disposition') || '';
+    const m = cd.match(/filename\*?=(?:UTF-8'')?"?([^";]+)"?/i);
+    return { blob: await r.blob(), nombre: m ? decodeURIComponent(m[1]) : decodeURIComponent(ruta.split('?')[0].split('/').pop()) };
+  } finally { if (!silencio) esperaTermina(); }
 }
 async function descargar(ruta) {
   const { blob, nombre } = await pedirBlob(ruta);
@@ -43,7 +54,7 @@ function cargarImagenes(raiz) {
   raiz.querySelectorAll('img[data-api-src]').forEach(async im => {
     const ruta = im.dataset.apiSrc; im.removeAttribute('data-api-src');
     try {
-      if (!_blobs.has(ruta)) _blobs.set(ruta, pedirBlob(ruta).then(x => URL.createObjectURL(x.blob)));
+      if (!_blobs.has(ruta)) _blobs.set(ruta, pedirBlob(ruta, true).then(x => URL.createObjectURL(x.blob)));
       im.src = await _blobs.get(ruta);
     } catch { _blobs.delete(ruta); im.classList.add('rota'); im.alt = 'No se puede mostrar'; }
   });
@@ -104,7 +115,9 @@ function enlazarOjos(raiz = document) {
 }
 
 // Lo que app.js le presta a los módulos que se cargan aparte (plan.js): así no dependen del orden de carga ni repiten código.
-const ctxModulo = () => ({ api, toast, esc, shell, tit, $, go, fecha, I, MESES, acc: ACC, yo: () => yo, cliente: () => clienteActual(), elegirCliente, pedirBlob, campoClave, enlazarOjos, enlaceJsonHtml, pintarEnlaces, poll: (fn, ms) => { clearInterval(timer); timer = setInterval(fn, ms); }, parar: () => clearInterval(timer) });
+// Esqueleto para una zona que se llena después de dibujar la pantalla: aparece recién a los 400 ms (lo retrasa el CSS), así no parpadea.
+const ESQ_LINEA = '<div class="esq-linea" role="status" aria-label="Cargando"><i class="esq-c"></i><i class="esq-c"></i><i class="esq-c"></i></div>';
+const ctxModulo = () => ({ api, toast, esc, shell, tit, vacio: estadoVacio, esqLinea: ESQ_LINEA, $, go, fecha, I, MESES, acc: ACC, yo: () => yo, cliente: () => clienteActual(), elegirCliente, pedirBlob, campoClave, enlazarOjos, enlaceJsonHtml, pintarEnlaces, poll: (fn, ms) => { clearInterval(timer); timer = setInterval(fn, ms); }, parar: () => clearInterval(timer) });
 
 // ----------------------------------------------------------------- tema y cliente
 let clienteSlug = '';
@@ -129,6 +142,8 @@ const ACTIVO_DE = { generar: 'inicio', reportes: 'reportes', historial: 'histori
 const MODULO_DE = { inicio: 'generar', reportes: 'reportes', historial: 'historial', matrices: 'biblioteca', creativo: 'creativo' };
 // Pantallas que pertenecen al cliente Tarjeta Cencosud: al entrar a ellas, el cliente activo pasa a ser ese.
 const CLIENTE_DE_VISTA = 'tarjeta';
+const puedeGenerar = () => (yo.clientes || []).some(c => c.slug === CLIENTE_DE_VISTA && c.modulos.some(m => m.id === 'generar'));
+const porcentaje = p => Math.round((p || 0) * 100) + ' %';   // el avance de una tarea larga, siempre con número además de la barra
 
 // ----------------------------------------------------------------- shell
 const IC = {
@@ -144,8 +159,34 @@ const IC = {
   plantillas: '<path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/><path d="M12 11v6M9 14.5l3 3 3-3"/>',
   dashboard: '<rect x="3" y="3" width="8" height="10" rx="2"/><rect x="13" y="3" width="8" height="6" rx="2"/><rect x="13" y="11" width="8" height="10" rx="2"/><rect x="3" y="15" width="8" height="6" rx="2"/>',
   clientes: '<path d="M4 21V8l8-5 8 5v13"/><path d="M9 21v-6h6v6M8 11h.01M12 11h.01M16 11h.01"/>',
+  // iconos de los estados vacíos
+  vacio: '<path d="M3 13l3-8h12l3 8v6H3z"/><path d="M3 13h5l1 3h6l1-3h5"/>',
+  buscar: '<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/>',
+  subir: '<path d="M12 16V4M7.5 8.5L12 4l4.5 4.5"/><path d="M5 20h14"/>',
+  candado: '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 018 0v3"/>',
+  respaldo: '<path d="M12 3l8 3v6c0 4.5-3.2 8-8 9-4.8-1-8-4.5-8-9V6z"/><path d="M9 12l2 2 4-4"/>',
 };
 const ico = k => `<svg class="ic" viewBox="0 0 24 24">${IC[k] || IC.inicio}</svg>`;
+
+// Estado vacío que guía (reglas de UX, 50-Recursos/Reglas de UX para plataformas, checklist): icono, título, una frase y el botón con el siguiente paso.
+// titulo y texto son HTML ya escapado por quien llama. accion: { texto, href } navega; { texto, clic: '#id' } lleva a ese elemento y lo pulsa
+// (si es un campo de archivo, abre el selector); { texto, ir: '#id' } solo lleva allí y le da el foco; { texto, id } deja el botón con ese id para que la pantalla le ponga su acción.
+// chico: para vacíos dentro de un panel o una tabla. accion puede ser una lista: la primera es el botón principal y las demás, secundarias (opciones a la vista).
+const estadoVacio = ({ icono = 'vacio', titulo, texto = '', accion = null, chico = false, margen = '', etiqueta = '' }) => {
+  const boton = (a, i) => { const c = i ? 'btn ghost' : 'btn p'; return a.href ? `<a class="${c}" href="${esc(a.href)}">${a.texto}</a>`
+    : `<button type="button" class="${c}"${a.id ? ` id="${esc(a.id)}"` : ''}${a.clic ? ` data-vacio-clic="${esc(a.clic)}"` : ''}${a.ir ? ` data-vacio-ir="${esc(a.ir)}"` : ''}>${a.texto}</button>`; };
+  const b = [].concat(accion || []).map(boton).join('');
+  return `<div class="vacio vacio-guia${chico ? ' chico' : ''}"${margen ? ` style="margin-top:${margen}"` : ''}><div class="vacio-ic" aria-hidden="true">${ico(icono)}</div>
+    ${etiqueta ? `<span class="tag rev">${etiqueta}</span>` : ''}<h2>${titulo}</h2>${texto ? `<p>${texto}</p>` : ''}${b ? `<div class="vacio-acc">${b}</div>` : ''}</div>`;
+};
+document.addEventListener('click', ev => {
+  const b = ev.target.closest && ev.target.closest('[data-vacio-clic],[data-vacio-ir]');
+  if (!b) return;
+  const a = document.querySelector(b.dataset.vacioClic || b.dataset.vacioIr);
+  if (!a) return;
+  a.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  if (b.dataset.vacioClic) a.click(); else a.focus({ preventScroll: true });
+});
 const logoCliente = c => c && c.logo ? `<img src="${esc(c.logo)}" alt="${esc(c.nombre)}">` : `<span class="sin-logo">${esc(c ? c.nombre : 'Ogilvy')}</span>`;
 function shell(contenido, activo = '') {
   const cli = clienteActual(), admin = enAdmin(), muchos = (yo.clientes || []).length > 1 || yo.admin;
@@ -476,7 +517,8 @@ async function vistaInicio() {
     <div style="display:flex;justify-content:space-between;align-items:baseline;margin:46px 0 12px"><h2 class="s" style="margin:0">Últimas campañas</h2><a href="#/historial" class="sm" style="font-weight:700;color:var(--red-ink)">Ver todo el historial →</a></div>
     ${gs.length ? `<div class="t-scroll"><table class="t apila"><tr><th>Cuándo</th><th>Jumbo</th><th>Metro</th><th>Quién</th><th></th></tr>
       ${gs.slice(0, 6).map(g => `<tr><td class="xs"><b>${fecha(g.creada_en, true)}</b></td><td data-l="Jumbo">${esc(estadoCadena(g.jumbo))}</td><td data-l="Metro">${esc(estadoCadena(g.metro))}</td><td data-l="Quién">${esc(g.autor || '')}</td>
-        <td class="der" style="white-space:nowrap"><a class="btn sm ghost" href="#/campana/${g.id}">Abrir</a></td></tr>`).join('')}</table></div>` : '<p class="muted">Todavía no hay campañas.</p>'}`, 'inicio');
+        <td class="der" style="white-space:nowrap"><a class="btn sm ghost" href="#/campana/${g.id}">Abrir</a></td></tr>`).join('')}</table></div>`
+      : estadoVacio({ icono: 'plan', titulo: 'Todavía no hay campañas', texto: 'Aquí aparecen las campañas que armes, con el estado de Jumbo y de Metro.', accion: { texto: 'Nueva campaña', clic: '#nuevaCampana' }, chico: true })}`, 'inicio');
   $('nuevaCampana').onclick = nuevaCampana;
 }
 async function nuevaCampana() {
@@ -545,7 +587,11 @@ const bannerSugerida = t => t.sugerida && t.matriz_id !== t.sugerida.id
 function selectorMatriz(t = J, bib = biblio, q = qBib, pref = '') {
   const k = q.trim().toLowerCase();
   const lista = bib.filter(m => !k || (m.nombre + ' ' + (m.hoja || '') + ' ' + m.vigencias.join(' ')).toLowerCase().includes(k));
-  if (!bib.length) return '<div class="aviso">Todavía no hay matrices de esta cadena en la biblioteca. Pídele a Catalogos que la suba.</div>';
+  if (!bib.length) {
+    const veBiblioteca = (yo.clientes || []).some(c => c.slug === CLIENTE_DE_VISTA && c.modulos.some(m => m.id === 'biblioteca'));
+    return estadoVacio({ icono: 'matrices', titulo: 'Todavía no hay matrices de esta cadena', texto: veBiblioteca ? 'Sube la matriz aprobada a la biblioteca y vuelve aquí.' : 'La biblioteca la llena el equipo de Catálogos. Pídeles que suban la matriz de esta cadena.',
+      accion: veBiblioteca ? { texto: 'Ir a Matrices aprobadas', href: '#/matrices' } : null, chico: true });
+  }
   const porAnio = {};
   lista.forEach(m => { ((porAnio[m.anio] ||= {})[m.mes] ||= []).push(m); });
   const anios = Object.keys(porAnio).sort((a, b) => b - a);
@@ -555,7 +601,7 @@ function selectorMatriz(t = J, bib = biblio, q = qBib, pref = '') {
       return `<details ${(ia === 0 && im === 0) || k ? 'open' : ''}><summary><span>${MESES[mes - 1]} ${a}</span><span class="muted xs">${it.length} ${it.length > 1 ? 'matrices' : 'matriz'}</span></summary>
         ${it.map(m => `<div class="item ${t.matriz_id === m.id ? 'sel' : ''}" data-m="${m.id}" data-c="${esc(t.cadena)}"><span class="radio"></span>
           <div><div class="nm">${esc(m.nombre)}</div><div class="meta">${m.filas} filas · vigencia ${esc(m.vigencias.slice(0, 2).join(' · ') || 'sin vigencia')}${m.libro ? ' · del libro «' + esc(m.libro) + '»' : ''}</div></div></div>`).join('')}</details>`;
-    }).join('')).join('') || '<p class="muted">Sin resultados.</p>'}</div>`;
+    }).join('')).join('') || estadoVacio({ icono: 'buscar', titulo: 'No encontré matrices con eso', texto: 'Prueba con otra palabra: el nombre, el mes o la vigencia.', chico: true })}</div>`;
 }
 
 // Los tres pasos de una cadena (capturas, .zip y matriz). Los usan la generación de siempre y la campaña de Jumbo y Metro juntas.
@@ -600,14 +646,14 @@ function pantallaProgreso() {
   shell(`${cab('Leyendo tus <b>dinámicas</b>', 'reloj')}
     <div class="rise" style="max-width:640px;margin:34px 0">
       <div class="barra" style="margin:0 0 12px;height:10px"><i id="pb" style="width:${(J.progreso || 0) * 100}%"></i></div>
-      <p class="sm muted" id="pm"><span class="spin"></span>&nbsp; ${esc(J.mensaje || 'Iniciando…')}</p>
+      <p class="sm muted" id="pm"><span class="spin"></span>&nbsp; ${esc(J.mensaje || 'Iniciando…')} · ${porcentaje(J.progreso)}</p>
       <p class="xs muted" style="margin-top:22px">Todo se lee dentro de este equipo. Puedes dejar esta pantalla abierta.</p></div>`, 'inicio');
   clearInterval(timer);
   timer = setInterval(async () => {
     try {
       const e = await api(`/trabajos/${J.id}/estado`);
       if ($('pb')) $('pb').style.width = (e.progreso * 100) + '%';
-      if ($('pm')) $('pm').innerHTML = `<span class="spin"></span>&nbsp; ${esc(e.mensaje)}`;
+      if ($('pm')) $('pm').innerHTML = `<span class="spin"></span>&nbsp; ${esc(e.mensaje)} · ${porcentaje(e.progreso)}`;
       if (e.estado === 'revision') { clearInterval(timer); vistaGenerar(J.id); }
       if (e.estado === 'error') { clearInterval(timer); toast(e.mensaje, true); J.estado = 'borrador'; biblio = await api('/biblioteca?cadena=' + J.cadena); pantallaPreparar(); }
     } catch { clearInterval(timer); }
@@ -676,7 +722,7 @@ function enlazarOtras(x) {
   const q = $('q'); let t;
   const buscar = async () => {
     const f = await api(`/trabajos/${J.id}/filas?q=${encodeURIComponent(q.value)}`);
-    $('res').innerHTML = f.map(r => `<div data-n="${esc(r.nomenclatura)}"><b class="num xs">${esc(r.nomenclatura)} · PÁG. ${esc(r.pagina)}</b><br>${esc(r.producto)}</div>`).join('') || '<div class="muted">Sin resultados.</div>';
+    $('res').innerHTML = f.map(r => `<div data-n="${esc(r.nomenclatura)}"><b class="num xs">${esc(r.nomenclatura)} · PÁG. ${esc(r.pagina)}</b><br>${esc(r.producto)}</div>`).join('') || '<div class="muted">Ninguna fila coincide. Prueba con otra palabra o con la nomenclatura.</div>';
     document.querySelectorAll('#res [data-n]').forEach(d => d.onclick = () => {
       const fila = f.find(r => r.nomenclatura === d.dataset.n);
       if (!x.candidatas.some(c => c.nomenclatura === fila.nomenclatura)) x.candidatas.unshift({ nomenclatura: fila.nomenclatura, puntaje: 0, motivos: ['elegida a mano'], fila });
@@ -804,7 +850,7 @@ function progresoCampana() {
   const activas = () => CAD.filter(c => CP[c] && CP[c].estado === 'cruzando');
   const fila = c => `<div style="margin-bottom:22px"><div class="cad-cab" style="margin-bottom:10px"><img class="logo-cadena" src="/assets/tc/logo-${c}.png" alt=""><h2>${NOMC[c]}</h2></div>
     <div class="barra" style="margin:0 0 10px;height:10px"><i id="pb-${c}" style="width:${(CP[c].progreso || 0) * 100}%"></i></div>
-    <p class="sm muted" id="pm-${c}"><span class="spin"></span>&nbsp; ${esc(CP[c].mensaje || 'Iniciando…')}</p></div>`;
+    <p class="sm muted" id="pm-${c}"><span class="spin"></span>&nbsp; ${esc(CP[c].mensaje || 'Iniciando…')} · ${porcentaje(CP[c].progreso)}</p></div>`;
   shell(`${tit('Equipo de Cuentas · campaña', 'Leyendo tus <b>dinámicas</b>', 'reloj')}
     <div class="rise" style="max-width:640px;margin:34px 0">${activas().map(fila).join('')}
       <p class="xs muted" style="margin-top:6px">Todo se lee dentro de este equipo. Puedes dejar esta pantalla abierta.</p></div>`, 'inicio');
@@ -814,7 +860,7 @@ function progresoCampana() {
       for (const c of activas()) {
         const e = await api(`/trabajos/${CP[c].id}/estado`);
         if ($('pb-' + c)) $('pb-' + c).style.width = (e.progreso * 100) + '%';
-        if ($('pm-' + c)) $('pm-' + c).innerHTML = `<span class="spin"></span>&nbsp; ${esc(e.mensaje)}`;
+        if ($('pm-' + c)) $('pm-' + c).innerHTML = `<span class="spin"></span>&nbsp; ${esc(e.mensaje)} · ${porcentaje(e.progreso)}`;
         if (e.estado !== 'cruzando') { await refrescarCadena(c); if (e.estado === 'error') toast(`${NOMC[c]}: ${e.mensaje}`, true); }
       }
       if (!activas().length) { clearInterval(timer); vistaCampana(GRUPO.id); }
@@ -944,7 +990,11 @@ async function vistaHistorial() {
       <div><label class="cap">Período</label><select id="hr">${opt('todo', 'Todo', H.rango)}${opt('mes', 'Este mes', H.rango)}${opt('90', 'Últimos 90 días', H.rango)}${opt('anio', 'Este año', H.rango)}</select></div></div>
     <p class="sm muted" style="margin-bottom:10px"><b>${d.total}</b> ${d.total === 1 ? 'generación' : 'generaciones'}${d.total > d.items.length ? ` · mostrando ${d.items.length}` : ''}</p>
     ${d.items.length ? `<div class="t-scroll"><table class="t apila"><tr><th>Cuándo</th><th>Cadena</th><th>Matriz</th><th>Quién</th><th>Dinámicas</th><th>Cruce</th><th>Estado</th><th></th></tr>${d.items.map(fila).join('')}</table></div>
-      ${d.total > d.items.length ? '<div style="margin-top:16px"><button class="btn" id="mas">Mostrar más</button></div>' : ''}` : '<p class="muted" style="padding:30px 0">No hay generaciones con esos filtros.</p>'}`, 'historial');
+      ${d.total > d.items.length ? '<div style="margin-top:16px"><button class="btn" id="mas">Mostrar más</button></div>' : ''}`
+      : (H.q || H.cadena || H.estado || H.usuario || H.rango !== 'todo')
+        ? estadoVacio({ icono: 'buscar', titulo: 'No hay generaciones con esos filtros', texto: 'Prueba con otra palabra o quita los filtros.', accion: { texto: 'Quitar los filtros', id: 'hLimpiar' }, chico: true })
+        : estadoVacio({ icono: 'historial', titulo: 'Todavía no hay generaciones', texto: 'Cuando alguien arme una campaña, queda aquí con quién la hizo y en qué estado va.', accion: puedeGenerar() ? { texto: 'Nueva campaña', clic: '[data-campana]' } : null, chico: true })}`, 'historial');
+  const lim = $('hLimpiar'); if (lim) lim.onclick = () => { Object.assign(H, { q: '', cadena: '', estado: '', usuario: '', rango: 'todo', n: 50 }); vistaHistorial(); };
   const on = (id, k) => { $(id).onchange = e => { H[k] = e.target.value; H.n = 50; vistaHistorial(); }; };
   on('hc', 'cadena'); on('he', 'estado'); on('hu', 'usuario'); on('hr', 'rango');
   let t; $('hq').oninput = e => { clearTimeout(t); t = setTimeout(async () => { H.q = e.target.value; H.n = 50; const pos = e.target.selectionStart; await vistaHistorial(); const n = $('hq'); n.focus(); n.setSelectionRange(pos, pos); }, 350); };
@@ -969,7 +1019,8 @@ async function vistaReportes() {
     <div class="filtros" style="align-items:center">
       <div class="tabs">${[['mes', 'Este mes'], ['90', '90 días'], ['anio', 'Este año'], ['todo', 'Todo']].map(([v, t]) => `<button data-r="${v}" class="${R.rango === v ? 'on' : ''}">${t}</button>`).join('')}</div>
       <div class="tabs">${[['', 'Todas'], ['jumbo', 'Jumbo'], ['metro', 'Metro']].map(([v, t]) => `<button data-c="${v}" class="${R.cadena === v ? 'on' : ''}">${t}</button>`).join('')}</div></div>
-    ${vacio ? '<div class="aviso" style="margin-top:20px">Todavía no hay generaciones terminadas en este período.</div>' : ''}
+    ${vacio ? estadoVacio({ icono: 'reportes', titulo: 'Todavía no hay generaciones terminadas', texto: R.rango !== 'todo' || R.cadena ? 'No hay nada en este período o en esta cadena. Amplía el filtro para ver más.' : 'Las cifras aparecen cuando se termina la primera campaña.',
+      accion: R.rango !== 'todo' ? { texto: 'Ver todo el tiempo', clic: '[data-r="todo"]' } : R.cadena ? { texto: 'Ver las dos cadenas', clic: '[data-c=""]' } : puedeGenerar() ? { texto: 'Nueva campaña', clic: '[data-campana]' } : null, chico: true, margen: '20px' }) : ''}
     <div class="kpis5 rise">
       <div><span class="cap">Generaciones</span><b>${k.generaciones}</b></div>
       <div><span class="cap">Dinámicas procesadas</span><b>${k.dinamicas}</b></div>
@@ -1165,15 +1216,15 @@ async function vistaClientes() {
 // Inicio de cualquier cliente que no sea Tarjeta Cencosud: sus módulos como tarjetas.
 function vistaClienteInicio() {
   const c = clienteActual();
-  if (!c) return shell(`${tit('Inicio', 'Todavía no tienes <b>accesos</b>')}<div class="vacio" style="margin-top:20px"><h2>Pide acceso</h2><p>Una persona administradora te asigna los clientes y módulos que puedes ver.</p></div>`, 'inicio');
+  if (!c) return shell(`${tit('Inicio', 'Todavía no tienes <b>accesos</b>')}${estadoVacio({ icono: 'candado', titulo: 'Pide acceso', texto: 'Una persona administradora te asigna los clientes y módulos que puedes ver. Cuando lo haga, entra de nuevo y aparecen aquí.', margen: '20px' })}`, 'inicio');
   shell(`${tit(esc(c.nombre), 'Hola, <b>' + esc((yo.nombre || '').split(/[ (]/)[0]) + '</b>')}
-    ${!c.modulos.length ? `<div class="vacio" style="margin-top:20px"><span class="tag rev">En proceso</span><h2 style="margin-top:12px">${esc(c.nombre)} está en proceso</h2><p>Todavía se está definiendo cómo va a funcionar aquí. Cuando esté listo, sus módulos aparecerán en este lugar.</p></div>` : ''}
+    ${!c.modulos.length ? estadoVacio({ icono: 'historial', etiqueta: 'En proceso', titulo: `${esc(c.nombre)} está en proceso`, texto: 'Todavía se está definiendo cómo va a funcionar aquí. Cuando esté listo, sus módulos aparecerán en este lugar.', margen: '20px' }) : ''}
     <div class="mods" style="margin-top:18px">${c.modulos.map(m => `<a class="mod rise" href="${m.vista}"><span class="ic"><svg viewBox="0 0 24 24">${IC[m.icono] || IC.inicio}</svg></span><b>${esc(m.nombre)}</b>${m.listo ? '<span class="d">Abrir</span>' : '<span class="dev">En proceso</span>'}</a>`).join('')}</div>`, 'inicio');
 }
 function vistaModuloEnDesarrollo(id) {
   const c = clienteActual(), m = c && c.modulos.find(x => x.id === id);
   if (!m) return go('#/');
-  shell(`${tit(esc(c.nombre), '<b>' + esc(m.nombre) + '</b>')}<div class="vacio" style="margin-top:20px"><span class="dev tag rev">En proceso</span><h2 style="margin-top:12px">Este módulo viene en camino</h2><p>Ya está reservado para ${esc(c.nombre)}. Cuando esté listo aparecerá aquí, sin que tengas que hacer nada.</p></div>`, 'm-' + id);
+  shell(`${tit(esc(c.nombre), '<b>' + esc(m.nombre) + '</b>')}${estadoVacio({ icono: 'historial', etiqueta: 'En proceso', titulo: 'Este módulo viene en camino', texto: `Ya está reservado para ${esc(c.nombre)}. Cuando esté listo aparecerá aquí, sin que tengas que hacer nada.`, accion: { texto: 'Volver al inicio', href: '#/' }, margen: '20px' })}`, 'm-' + id);
 }
 
 
@@ -1207,7 +1258,21 @@ async function vistaActividad() {
 }
 
 // ------------------------------------------------------------------ rutas
+// Si una pantalla tarda más de 400 ms en llegar (umbral de Doherty), su esqueleto se dibuja encima de la anterior; si llega antes, nunca se ve.
+const ESQ = '<div class="esq" role="status" aria-label="Cargando la pantalla"><i class="esq-t"></i><i class="esq-s"></i><i class="esq-c"></i><i class="esq-c"></i><i class="esq-c"></i></div>';
+let rutaN = 0;
+function esqueleto() {
+  if (document.querySelector('.esq')) return;
+  const c = document.querySelector('.content');
+  if (c) c.insertAdjacentHTML('beforeend', ESQ);
+  else if (!$app.firstElementChild && TOKEN.get()) $app.innerHTML = `<div class="app" data-esq><aside class="side"></aside><div class="content">${ESQ}</div></div>`;
+}
 async function route() {
+  const mia = ++rutaN, t = setTimeout(esqueleto, 400);
+  try { await rutear(); }
+  finally { clearTimeout(t); if (mia === rutaN) { document.querySelectorAll('.esq').forEach(e => e.remove()); document.querySelector('.app[data-esq]')?.remove(); } }
+}
+async function rutear() {
   clearInterval(timer);
   const h = location.hash || '#/';
   try {

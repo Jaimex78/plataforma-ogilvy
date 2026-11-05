@@ -25,7 +25,7 @@ async function vistaLista() {
         <td data-l="Dinámicas">${c.resumen ? c.resumen.dinamicas : '—'}</td><td data-l="Imágenes">${c.resumen ? `${c.resumen.descargadas}${c.resumen.fallidas ? ` de ${c.resumen.imagenes}` : ''}` : '—'}</td>
         <td data-l="Estado">${c.estado === 'error' ? `<span class="tag no">Con error</span>` : c.estado === 'procesando' ? `<span class="tag rev">Armando</span>` : c.estado === 'kv' ? `<span class="tag rev">Falta el KV</span>` : c.estado === 'asignar' ? `<span class="tag rev">Falta asignar los KV</span>` : 'Listo'}</td>
         <td class="der" style="white-space:nowrap">${c.estado === 'listo' ? `<a class="btn sm ghost" href="/api/puntos/cuadros/${c.id}/ppt">PPT</a> <a class="btn sm ghost" href="/api/puntos/cuadros/${c.id}/zip">.zip</a> ` : ''}<a class="btn sm ghost" href="#/cuadro/${c.id}">Abrir</a></td></tr>`).join('')}</table></div>`
-      : '<p class="muted">Todavía no has subido ningún Excel.</p>'}`, ACTIVO);
+      : X.vacio({ icono: 'subir', titulo: 'Todavía no has subido ningún Excel', texto: 'Sube el Excel del cliente y la plataforma arma el cuadro de materiales, con la PPT de wireframes y el .zip de imágenes.', accion: { texto: 'Subir el Excel', clic: '#zCuadro' }, chico: true })}`, ACTIVO);
   const z = X.$('zCuadro'), inp = z.querySelector('input');
   const subir = async f => {
     if (!f) return;
@@ -167,11 +167,12 @@ async function vistaCuadro(id) {
     X.shell(`<a class="sm" href="#/cuadro" style="font-weight:700;color:var(--primario-ink);text-decoration:none">← Cuadros</a>
       <div style="margin-top:14px">${X.tit('Puntos', '<b>' + X.esc(c.nombre) + '</b>')}</div>
       <div class="panel" style="margin-top:22px"><h2 id="cmMsg">${X.esc(c.mensaje || 'Armando…')}</h2>
-        <div class="barra" style="margin:14px 0 4px;height:10px"><i id="cmBarra" style="width:${Math.round(c.progreso * 100)}%"></i></div></div>`, ACTIVO);
+        <div class="barra" style="margin:14px 0 4px;height:10px"><i id="cmBarra" style="width:${Math.round(c.progreso * 100)}%"></i></div>
+        <p class="sm muted" style="margin:6px 0 0"><span id="cmPct">${Math.round(c.progreso * 100)} %</span> · Puedes dejar esta pantalla abierta o volver después: el cuadro sigue armándose.</p></div>`, ACTIVO);
     X.poll(async () => {
       try {
         const e = await X.api(`/puntos/cuadros/${id}/estado`);
-        X.$('cmMsg').textContent = e.mensaje; X.$('cmBarra').style.width = Math.round(e.progreso * 100) + '%';
+        X.$('cmMsg').textContent = e.mensaje; X.$('cmBarra').style.width = Math.round(e.progreso * 100) + '%'; X.$('cmPct').textContent = Math.round(e.progreso * 100) + ' %';
         if (e.estado !== 'procesando') { X.parar(); vistaCuadro(id); }
       } catch { /* sigue intentando */ }
     }, 1200);

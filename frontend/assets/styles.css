@@ -335,6 +335,34 @@ dialog{border-radius:24px;box-shadow:0 24px 70px rgba(0,0,0,.25)}dialog::backdro
 .mod .dev{align-self:flex-start;font-size:10px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;background:#FFF1D6;color:#8A5A00;border-radius:99px;padding:3px 10px}
 .vacio{background:#fff;border-radius:var(--r);padding:48px 32px;text-align:center;box-shadow:var(--shadow);max-width:560px}
 .vacio h2{font-size:24px;letter-spacing:-.02em;margin-bottom:6px}.vacio p{color:var(--g700)}
+/* Estados vacíos que guían: icono, título, frase y el botón con el siguiente paso (50-Recursos/Reglas de UX para plataformas, checklist). */
+.vacio-guia{display:flex;flex-direction:column;align-items:center}
+.vacio-guia .vacio-ic{width:52px;height:52px;border-radius:16px;background:var(--primario-claro);color:var(--primario-ink);display:flex;align-items:center;justify-content:center;margin-bottom:16px}
+.vacio-guia .vacio-ic svg.ic{width:26px;height:26px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.vacio-guia .tag{margin-bottom:10px}
+.vacio-guia h2{text-wrap:balance}
+.vacio-guia p{max-width:46ch;text-wrap:pretty}
+.vacio-acc{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin-top:20px}
+.vacio-guia.chico{max-width:none;width:100%;padding:30px 24px;box-shadow:none;background:var(--primario-bg);border:1px dashed var(--primario-borde)}
+.vacio-guia.chico .vacio-ic{width:42px;height:42px;border-radius:13px;margin-bottom:12px}
+.vacio-guia.chico .vacio-ic svg.ic{width:22px;height:22px}
+.vacio-guia.chico h2{font-size:18px;letter-spacing:-.01em}
+.vacio-guia.chico .vacio-acc{margin-top:16px}
+td>.vacio-guia.chico{margin:6px 0}
+/* Esperas (umbral de Doherty, 400 ms): el esqueleto de una pantalla y la barra fina de arriba solo aparecen si la respuesta tarda más; antes no se ve nada. */
+.content{position:relative}
+.esq{position:absolute;inset:0;z-index:5;padding:34px 44px;background:var(--fondo);pointer-events:none}
+.esq-linea{opacity:0;animation:esqVer .01s linear .4s forwards}
+@keyframes esqVer{to{opacity:1}}
+.esq i,.esq-linea i{display:block;border-radius:14px;background:linear-gradient(90deg,var(--g150) 25%,#F8F8FB 50%,var(--g150) 75%);background-size:200% 100%;animation:esqBrillo 1.4s linear infinite}
+.esq-t{height:34px;width:min(360px,50%);margin-bottom:14px}
+.esq-s{height:14px;width:min(520px,70%);margin-bottom:30px}
+.esq-c{height:110px;margin-bottom:16px}
+@keyframes esqBrillo{to{background-position:-200% 0}}
+.espera{position:fixed;left:0;top:0;right:0;height:3px;z-index:60;overflow:hidden;pointer-events:none;background:var(--primario-claro)}
+.espera i{display:block;height:100%;width:40%;background:var(--primario);border-radius:0 3px 3px 0;animation:esperaCorre 1.1s var(--ease) infinite}
+@keyframes esperaCorre{from{transform:translateX(-100%)}to{transform:translateX(260%)}}
+@media (prefers-reduced-motion:reduce){.esq i,.esq-linea i{animation:none}.espera i{animation:none;width:100%;opacity:.6}}
 
 /* tarjetas de cadena (Jumbo y Metro) */
 .cadena{border:0;border-radius:24px;padding:30px 34px 26px}
@@ -639,6 +667,16 @@ input[type=checkbox]{width:18px;height:18px;accent-color:var(--primario);margin:
 .subir[open]>summary:after{transform:rotate(-135deg)}
 .subir-cuerpo{padding:0 26px 26px}
 .op h3{font-size:15px;margin-bottom:4px}.op .zona{margin-top:12px}
+/* Los dos recuadros de subida quedan a la misma altura aunque el texto de arriba tenga distinto largo (la ayuda del libro solo está en uno). */
+@supports (grid-template-rows:subgrid){
+  .subir-cuerpo .dos{grid-template-rows:auto auto auto auto auto}
+  .subir-cuerpo .dos>.op{display:grid;grid-row:span 5;grid-template-rows:subgrid;align-content:start}
+  .subir-cuerpo .dos>.op>h3{grid-row:1}
+  .subir-cuerpo .dos>.op>p{grid-row:2}
+  .subir-cuerpo .dos>.op>.ayuda-libro{grid-row:3}
+  .subir-cuerpo .dos>.op>.zona{grid-row:4}
+  .subir-cuerpo .dos>.op>[id^="form-"]{grid-row:5}
+}
 .biblio-barra{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin:6px 0 14px}
 .biblio-n{font-size:14px;color:var(--g700);flex:1;min-width:180px}
 .biblio-barra input[type=search]{width:min(320px,100%)}

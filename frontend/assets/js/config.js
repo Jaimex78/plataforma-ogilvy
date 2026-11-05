@@ -17,7 +17,7 @@ const ICONOS = {
   backup: '<path d="M3 8l9-5 9 5v1H3z"/><path d="M5 9v10h14V9"/><path d="M9 13h6"/>',
 };
 
-const listaRespaldos = items => items.length ? `<table class="t"><tr><th>Respaldo</th><th>Cuándo</th><th>Tamaño</th><th></th></tr>${items.map(r => `<tr><td class="xs">${X.esc(r.nombre)}</td><td class="xs">${X.fecha(r.ts, true)}</td><td class="xs">${r.mb} MB</td><td><a class="btn sm ghost" href="/api/respaldos/${encodeURIComponent(r.nombre)}">Descargar</a></td></tr>`).join('')}</table>` : '<p class="muted sm">Todavía no hay respaldos.</p>';
+const listaRespaldos = items => items.length ? `<table class="t"><tr><th>Respaldo</th><th>Cuándo</th><th>Tamaño</th><th></th></tr>${items.map(r => `<tr><td class="xs">${X.esc(r.nombre)}</td><td class="xs">${X.fecha(r.ts, true)}</td><td class="xs">${r.mb} MB</td><td><a class="btn sm ghost" href="/api/respaldos/${encodeURIComponent(r.nombre)}">Descargar</a></td></tr>`).join('')}</table>` : X.vacio({ icono: 'respaldo', titulo: 'Todavía no hay respaldos', texto: 'Haz el primero con «Respaldar ahora».', accion: { texto: 'Respaldar ahora', clic: '#respaldar' }, chico: true });
 
 const N = (A, d, k, t, ayuda) => `<div><label>${t}</label><input type="text" class="num-in" data-k="${k}" value="${A[k]}"><small>${ayuda} (${d.limites[k][0]} a ${d.limites[k][1]})</small></div>`;
 const guardar = async cambios => { try { await X.api('/configuracion', { method: 'PUT', body: cambios }); X.toast('Guardado.'); } catch (x) { X.toast(x.message, true); } };
