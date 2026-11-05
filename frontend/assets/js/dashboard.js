@@ -67,7 +67,8 @@ function pintar() {
   const feed = d.reciente.filter(r => (!E.quien || String(r.usuario_id) === E.quien) && (!E.area || r.area === E.area));
   const feedVisible = feed.slice(0, E.filas);
   X.$('dash').innerHTML = `
-    ${vacio ? '<div class="aviso" style="margin-top:20px">Todavía no hay actividad del equipo en este período.</div>' : ''}
+    ${vacio ? X.vacio({ icono: 'actividad', titulo: 'Todavía no hay actividad del equipo en este período', texto: E.dias < 90 ? 'Amplía el período para ver más, o espera a que el equipo use la plataforma.' : 'Aparece apenas el equipo empiece a usar la plataforma.',
+      accion: E.dias < 90 ? { texto: 'Ver los últimos 90 días', clic: '[data-p="90"]' } : null, chico: true, margen: '20px' }) : ''}
     <div class="kpis5${primera ? ' rise' : ''}">
       ${kpi('Personas activas', k.personas, `de ${q.con_acceso} con acceso`, a.personas, hayAnt)}
       ${kpi('Ingresos', k.ingresos, '', a.ingresos, hayAnt)}
@@ -82,15 +83,18 @@ function pintar() {
       <div class="panel"><h2>En qué se usa</h2><div style="margin-top:8px">${usoPorArea(d.areas)}</div></div></div>
     <div class="panel"><h2>Quién usa la plataforma</h2>
       <div class="t-scroll" style="margin-top:12px"><table class="t apila"><tr><th>Persona</th><th>Última vez</th><th>Ingresos</th><th>Acciones</th><th>Trabaja en</th><th></th></tr>
-        ${d.personas.map(p => filaPersona(p, nombresArea)).join('') || '<tr><td colspan="6" class="muted">Todavía no hay personas del equipo.</td></tr>'}</table></div></div>
+        ${d.personas.map(p => filaPersona(p, nombresArea)).join('') || `<tr><td colspan="6">${X.vacio({ icono: 'usuarios', titulo: 'Todavía no hay personas del equipo', texto: 'Crea los usuarios y asígnales sus accesos para que aparezcan aquí.', accion: { texto: 'Crear usuarios', href: '#/usuarios' }, chico: true })}</td></tr>`}</table></div></div>
     <div class="panel" id="ultimo"><h2>Lo último que hicieron</h2>
       <div class="filtros" style="margin-top:12px"><div><label class="cap" for="fq">Persona</label><select id="fq"><option value="">Todas</option>${d.personas.filter(p => p.acciones).map(p => `<option value="${p.id}" ${String(p.id) === E.quien ? 'selected' : ''}>${X.esc(p.nombre)}</option>`).join('')}</select></div>
         <div><label class="cap" for="fa">Dónde</label><select id="fa"><option value="">Todo</option>${d.areas.filter(x => x.acciones).map(x => `<option value="${x.area}" ${x.area === E.area ? 'selected' : ''}>${X.esc(x.nombre)}</option>`).join('')}</select></div></div>
       ${feed.length ? `<div class="t-scroll"><table class="t apila"><tr><th>Cuándo</th><th>Quién</th><th>Qué hizo</th><th>Detalle</th></tr>${feedVisible.map(r =>
         `<tr><td class="xs cuando" data-l="Cuándo">${X.esc(cuando(r.ts))}</td><td data-l="Quién"><b>${X.esc(r.nombre)}</b></td><td data-l="Qué hizo">${X.esc(texto(r.accion))}</td><td class="xs muted" data-l="Detalle">${X.esc(r.detalle)}</td></tr>`).join('')}</table></div>
         ${feed.length > feedVisible.length ? `<div style="text-align:center;margin-top:14px"><button class="btn sm ghost" id="mas">Ver más (${feed.length - feedVisible.length})</button></div>` : ''}`
-      : '<p class="muted" style="margin-top:6px">No hay actividad con ese filtro.</p>'}</div>`;
+      : (E.quien || E.area)
+        ? X.vacio({ icono: 'buscar', titulo: 'No hay actividad con ese filtro', texto: 'Prueba con otra persona o con otra área.', accion: { texto: 'Quitar los filtros', id: 'quitarF' }, chico: true, margen: '6px' })
+        : X.vacio({ icono: 'actividad', titulo: 'Todavía no hay actividad', texto: 'Aparece apenas el equipo haga algo en la plataforma.', chico: true, margen: '6px' })}</div>`;
   primera = false;
+  const qf = X.$('quitarF'); if (qf) qf.onclick = () => { E.quien = ''; E.area = ''; E.filas = 12; pintar(); };
   X.$('vt').onclick = () => { E.tabla = !E.tabla; pintar(); };
   X.$('fq').onchange = e => { E.quien = e.target.value; E.filas = 12; pintar(); };
   X.$('fa').onchange = e => { E.area = e.target.value; E.filas = 12; pintar(); };
@@ -114,7 +118,7 @@ export async function montar(ctx) {
     <p class="muted" style="margin:12px 0 18px">Cómo usa el equipo la plataforma. No incluye lo que hace la administración.</p>
     <div class="filtros" style="align-items:center"><div class="tabs">${PERIODOS.map(([v, t]) => `<button data-p="${v}" class="${E.dias === v ? 'on' : ''}">${t}</button>`).join('')}</div>
       <button class="btn sm ghost" id="act">Actualizar</button></div>
-    <div id="dash"></div><div id="tip" class="tip hide"></div>`, 'dashboard');
+    <div id="dash">${X.esqLinea}</div><div id="tip" class="tip hide"></div>`, 'dashboard');
   document.querySelectorAll('[data-p]').forEach(b => b.onclick = async () => {
     E.dias = +b.dataset.p; E.filas = 12;
     document.querySelectorAll('[data-p]').forEach(x => x.classList.toggle('on', x === b));

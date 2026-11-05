@@ -24,7 +24,7 @@ async function vistaLista() {
       ${items.map(p => `<tr><td class="xs">${X.fecha(p.aprobado.en, true)}<div class="muted">${X.esc(p.aprobado.por || '')}</div></td><td><b>${X.esc(p.nombre)}</b>${p.aprobado.vigente ? '' : ' <span class="tag rev">Cuentas cambió algo</span>'}</td>
         <td data-l="Dinámicas">${X.esc(detalleCadenas(p))}</td><td data-l="PNG finales">${p.con_arte ? `<span class="tag ok">${p.con_arte} de ${p.dinamicas}</span>` : '<span class="tag gris">Sin subir</span>'}</td>
         <td class="der" style="white-space:nowrap"><a class="btn sm" href="#/creativo/${p.id}">Abrir y subir PNG</a></td></tr>`).join('')}</table></div>`
-      : '<p class="muted">Todavía no hay PPT aprobadas. Cuando el Equipo de Cuentas le dé el check a una, aparece aquí.</p>'}`, ACTIVO);
+      : X.vacio({ icono: 'plan', titulo: 'Todavía no hay PPT aprobadas', texto: 'Cuando el Equipo de Cuentas le dé el check a una, aparece aquí para que subas los PNG finales.', chico: true })}`, ACTIVO);
 }
 
 async function vistaPpt(id) {
