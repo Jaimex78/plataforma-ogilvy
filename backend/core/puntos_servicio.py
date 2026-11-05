@@ -5,7 +5,7 @@ Una «cuadro» es una subida. Al subir el Excel se valida al instante (si no sir
 a qué pieza va cada uno (estado «asignar»); con la asignación confirmada corre el resto en segundo plano: descargar las imágenes de los links,
 armar el .zip, armar la PPT. El estado y el avance se guardan para que la pantalla los muestre.
 
-La plataforma lleva su propia plantilla limpia de KV (el fondo de Mi Promo, hecho con los píxeles de los KV del cliente: ver tools/crear_plantilla_kv.py).
+La plataforma lleva su propia plantilla limpia de KV (el fondo de Mi Promo, hecho con los píxeles de las piezas reales del equipo: ver tools/crear_plantilla_kv.py).
 Funciona como un KV más, con el id 0: se elige de una vez («Usar la plantilla»), o aparece en el selector de cada pieza, y es lo que llevan las
 piezas que quedan sin KV al subir los de la persona. El cierre no la lleva: su fondo es otro."""
 from __future__ import annotations

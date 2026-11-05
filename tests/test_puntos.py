@@ -668,7 +668,7 @@ def test_el_fondo_llena_el_lienzo_centrado_y_sin_kv_no_cambia_nada():
 
 
 # ---------------------------------------------------------------------------- la plantilla de Mi Promo
-FONDO_PLANTILLA = (240, 244, 229)          # el crema a verde agua de los KV del cliente, a lo ancho del lienzo
+FONDO_PLANTILLA = (240, 244, 229)          # el crema a verde agua de las piezas del equipo, a lo ancho del lienzo
 
 
 def test_la_plantilla_es_un_fondo_limpio_del_tamano_de_la_pieza():
@@ -678,13 +678,18 @@ def test_la_plantilla_es_un_fondo_limpio_del_tamano_de_la_pieza():
         datos = PS._plantilla_bytes(clave)
         im = Image.open(io.BytesIO(datos)).convert("RGB")
         assert im.size == (1080, 566) and len(datos) < 200_000
-        assert _cerca(im.getpixel((540, 12)), FONDO_PLANTILLA, 10) and _cerca(im.getpixel((8, 560)), (244, 245, 229), 10) and _cerca(im.getpixel((1070, 8)), (235, 243, 228), 10)
+        assert _cerca(im.getpixel((540, 12)), FONDO_PLANTILLA, 10) and _cerca(im.getpixel((8, 560)), (244, 245, 229), 10) and _cerca(im.getpixel((1070, 8)), (203, 236, 226), 10)
         import numpy as np
         px = [tuple(x) for x in np.asarray(im).reshape(-1, 3).tolist()]
         turquesa = sum(1 for r, g, b in px if r < g - 25 and r < b - 25)
         otros = [p for p in px if not (p[2] >= 200 and p[1] >= 220) and not (p[0] < p[1] - 25 and p[0] < p[2] - 25)]      # ni fondo claro ni turquesa: textos, sombras, logos
-        assert 15_000 < turquesa < 120_000, (clave, turquesa)
+        assert 20_000 < turquesa < 150_000, (clave, turquesa)
         assert len(otros) < 1500, (clave, len(otros))                       # solo los bordes suavizados de las nubes
+    # la composición de las piezas reales del equipo: la nube de arriba a la izquierda y la nube grande a la derecha (piezas) o abajo (portada)
+    teal = lambda px: px[0] < px[1] - 25 and px[0] < px[2] - 25
+    piezas, portada = (Image.open(io.BytesIO(PS._plantilla_bytes(k))).convert("RGB") for k in ("bodegon", "portada"))
+    assert teal(piezas.getpixel((190, 20))) and not teal(piezas.getpixel((60, 20))) and teal(piezas.getpixel((1040, 330))) and not teal(piezas.getpixel((700, 330)))
+    assert teal(portada.getpixel((170, 20))) and not teal(portada.getpixel((400, 20))) and teal(portada.getpixel((700, 500))) and not teal(portada.getpixel((700, 300)))
     assert PS.plantilla("cierre") is None and PS.plantilla("portada")[1] == PS.PLANTILLA_NOMBRE == PS.plantilla(3)[1]
     assert PS.plantilla("portada")[0] != PS.plantilla(3)[0]                  # la portada tiene su propia nube
 
@@ -709,8 +714,8 @@ def test_usar_la_plantilla_arma_el_cuadro_con_ella_en_las_piezas_y_la_portada_pe
         assert _cerca(_franja(im), FONDO_PLANTILLA, 10), _franja(im)                                 # el fondo es el de la plantilla, no el liso
     assert _cerca(_franja(cierre), (0x19, 0xB5, 0xC5))                                               # el cierre sigue turquesa
     turquesa = lambda p: p[0] < p[1] - 25 and p[0] < p[2] - 25
-    assert turquesa(piezas[0].getpixel((1040, 540))) and turquesa(portada.getpixel((600, 560)))      # las nubes: abajo a la derecha en las piezas y abajo en la portada
-    assert not turquesa(piezas[0].getpixel((1040, 330))) and not turquesa(portada.getpixel((200, 560)))
+    assert turquesa(piezas[0].getpixel((1040, 540))) and turquesa(portada.getpixel((600, 560)))      # las nubes: la grande a la derecha en las piezas y abajo en la portada
+    assert not turquesa(piezas[0].getpixel((700, 12))) and not turquesa(portada.getpixel((200, 560)))   # y el resto es fondo claro
     notas = [sl.notes_slide.notes_text_frame.text for sl in Presentation(io.BytesIO(ppt)).slides if sl.has_notes_slide]
     assert sum("KV de fondo: Plantilla Mi Promo" in n for n in notas) == 1 and sum("KV de la portada de fondo: Plantilla Mi Promo" in n for n in notas) == 1
 
