@@ -115,7 +115,7 @@ function vistaKV(c) {
         <div class="cm-pl-texto">
           <span class="tag ok">Recomendada</span>
           <h3 id="kvPlTit">${X.esc(c.plantilla.nombre)}</h3>
-          <p class="sm muted">El fondo limpio de Mi Promo, igual al de los KV del cliente. Sirve para cualquier dinámica. El cierre lleva el fondo de siempre.</p>
+          <p class="sm muted">El fondo limpio de Mi Promo, igual al de las piezas del equipo. Sirve para cualquier dinámica. El cierre lleva el fondo de siempre.</p>
           <div class="cm-pl-acciones"><button type="button" class="btn p" id="kvPlantilla">Usar la plantilla</button><a class="cm-pl-bajar" href="/api/puntos/plantillas">Bajar las plantillas (.zip)</a></div>
         </div>
       </section>
