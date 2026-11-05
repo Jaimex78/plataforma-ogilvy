@@ -3,7 +3,11 @@
 Una «cuadro» es una subida. Al subir el Excel se valida al instante (si no sirve, se dice por qué) y queda esperando una respuesta: ¿lleva KV?
 (estado «kv»). Si no lleva («Sin KV») se arma de una vez. Si lleva, se suben los KV (imágenes sueltas y/o .zip), el servidor los valida y propone
 a qué pieza va cada uno (estado «asignar»); con la asignación confirmada corre el resto en segundo plano: descargar las imágenes de los links,
-armar el .zip, armar la PPT. El estado y el avance se guardan para que la pantalla los muestre."""
+armar el .zip, armar la PPT. El estado y el avance se guardan para que la pantalla los muestre.
+
+La plataforma lleva su propia plantilla limpia de KV (el fondo de Mi Promo, hecho con los píxeles de los KV del cliente: ver tools/crear_plantilla_kv.py).
+Funciona como un KV más, con el id 0: se elige de una vez («Usar la plantilla»), o aparece en el selector de cada pieza, y es lo que llevan las
+piezas que quedan sin KV al subir los de la persona. El cierre no la lleva: su fondo es otro."""
 from __future__ import annotations
 import io
 import json
@@ -14,6 +18,7 @@ import time
 import traceback
 import unicodedata
 import zipfile
+from functools import lru_cache
 from pathlib import Path
 
 from PIL import Image, ImageOps
@@ -40,6 +45,10 @@ ZIP_DESCOMPRIMIDO_MB = 300        # suma de lo que declara el .zip: protege de u
 EXT_KV = (".jpg", ".jpeg", ".png", ".webp")
 PIEZA_ANCHO, PIEZA_ALTO = 1080, 565
 RAIZ = config.UPLOADS / "puntos"
+PLANTILLA_ID = 0                  # la plantilla de la plataforma, en el lugar de un KV subido
+PLANTILLA_NOMBRE = "Plantilla Mi Promo"
+_ASSETS_KV = Path(__file__).resolve().parent.parent / "assets" / "puntos" / "kv"
+_PLANTILLAS = {"bodegon": "mi-promo-bodegon.jpg", "portada": "mi-promo-portada.jpg"}
 _vivos: set[int] = set()
 
 
@@ -60,11 +69,19 @@ def _nombre_de(archivo: str) -> str:
     return re.sub(r"\s+", " ", base).strip()[:120] or "Pauta"
 
 
+def _solo_plantilla(m: dict) -> bool:
+    """True si todo el fondo del cuadro es la plantilla de la plataforma (ningún KV de la persona)."""
+    a = m.get("asignacion") or {}
+    ids = [x for x in [a.get("portada"), a.get("cierre"), *(a.get("dinamicas") or {}).values()] if x is not None]
+    return bool(m.get("con_kv")) and bool(ids) and all(x == PLANTILLA_ID for x in ids)
+
+
 def _fila(r) -> dict:
     m = json.loads(r["meta"] or "{}")
     return {"id": r["id"], "nombre": r["nombre"], "archivo": r["archivo"], "creado_en": r["creado_en"], "creado_por": r["creado_por"],
             "autor": r["autor"] if "autor" in r.keys() else None, "estado": r["estado"], "progreso": r["progreso"], "mensaje": r["mensaje"],
-            "resumen": m.get("resumen"), "mes": m.get("mes", ""), "lectura": m.get("lectura"), "kv": bool(m.get("con_kv"))}
+            "resumen": m.get("resumen"), "mes": m.get("mes", ""), "lectura": m.get("lectura"), "kv": bool(m.get("con_kv")),
+            "solo_plantilla": _solo_plantilla(m)}
 
 
 def listar(limite: int = 30) -> list[dict]:
@@ -87,6 +104,7 @@ def ver(cid: int) -> dict:
     d["asignacion"] = m.get("asignacion")    # {portada, cierre, dinamicas: {n: id}}; los ids son de «kvs»
     d["avisos_kv"] = m.get("avisos_kv", [])  # lo que se ignoró al abrir los .zip o no se pudo usar
     d["con_kv"] = bool(m.get("con_kv"))
+    d["plantilla"] = {"id": PLANTILLA_ID, "nombre": PLANTILLA_NOMBRE, "ancho": PIEZA_ANCHO, "alto": PIEZA_ALTO, "avisos": []} if plantilla_disponible() else None
     return d
 
 
@@ -125,6 +143,10 @@ def miniatura(cid: int, n: int, orden: int) -> bytes:
 
 
 def miniatura_kv(cid: int, kid: int) -> bytes:
+    if kid == PLANTILLA_ID:                              # la plantilla no se sube: es de la plataforma
+        if not plantilla_disponible():
+            raise ErrorCuadro("La plantilla no está en el servidor.", 404)
+        return _plantilla_miniatura()
     with db() as c:
         r = c.execute("SELECT ruta FROM cuadro WHERE id=?", (cid,)).fetchone()
     if not r:
@@ -133,6 +155,61 @@ def miniatura_kv(cid: int, kid: int) -> bytes:
     if not f.exists():
         raise ErrorCuadro("No hay ese KV.", 404)
     return f.read_bytes()
+
+
+# ---------------------------------------------------------------------------- la plantilla de la plataforma
+@lru_cache(maxsize=4)
+def _plantilla_bytes(clave: str) -> bytes | None:
+    f = _ASSETS_KV / _PLANTILLAS[clave]
+    return f.read_bytes() if f.is_file() else None
+
+
+def plantilla(destino) -> tuple[bytes, str] | None:
+    """(imagen, nombre) de la plantilla para esa pieza: la de la portada, o la de los bodegones para las dinámicas. El cierre no lleva plantilla."""
+    if destino == "cierre":
+        return None
+    datos = _plantilla_bytes("portada" if destino == "portada" else "bodegon")
+    return (datos, PLANTILLA_NOMBRE) if datos else None
+
+
+def plantilla_disponible() -> bool:
+    return all(_plantilla_bytes(k) for k in _PLANTILLAS)
+
+
+@lru_cache(maxsize=4)
+def _plantilla_miniatura(clave: str = "bodegon") -> bytes:
+    with Image.open(io.BytesIO(_plantilla_bytes(clave) or b"")) as im:
+        im = im.convert("RGB")
+        im.thumbnail((520, 520), Image.LANCZOS)
+        b = io.BytesIO()
+        im.save(b, "JPEG", quality=88)
+        return b.getvalue()
+
+
+def miniatura_plantilla(clave: str) -> bytes:
+    """La vista previa de la plantilla: «piezas» (las dinámicas) o «portada»."""
+    clave = {"piezas": "bodegon", "portada": "portada"}.get(clave)
+    if not clave or not plantilla_disponible():
+        raise ErrorCuadro("Esa plantilla no existe.", 404)
+    return _plantilla_miniatura(clave)
+
+
+def plantillas_zip() -> bytes:
+    """Las dos plantillas en un .zip, para quien las quiera usar fuera de la plataforma."""
+    b = io.BytesIO()
+    with zipfile.ZipFile(b, "w", zipfile.ZIP_STORED) as z:
+        for clave, nombre in (("bodegon", "Plantilla Mi Promo, piezas.jpg"), ("portada", "Plantilla Mi Promo, portada.jpg")):
+            if _plantilla_bytes(clave):
+                z.writestr(nombre, _plantilla_bytes(clave))
+    return b.getvalue()
+
+
+def _con_plantilla(asg: dict) -> dict:
+    """Lo que la propuesta deja sin KV (portada y dinámicas, no el cierre) lleva la plantilla: es el fondo genérico."""
+    if not plantilla_disponible():
+        return asg
+    return {"portada": PLANTILLA_ID if asg["portada"] is None else asg["portada"], "cierre": asg["cierre"],
+            "dinamicas": {n: (PLANTILLA_ID if kid is None else kid) for n, kid in asg["dinamicas"].items()}}
 
 
 # ---------------------------------------------------------------------------- crear
@@ -330,6 +407,22 @@ def sin_kv(cid: int) -> None:
         _arrancar(cid, meta)
 
 
+def usar_plantilla(cid: int) -> None:
+    """«Usar la plantilla»: la portada y todas las dinámicas llevan la plantilla limpia de Mi Promo; el cierre, el fondo de siempre (se descartan los KV
+    que se hubieran subido)."""
+    if not plantilla_disponible():
+        raise ErrorCuadro("La plantilla no está en el servidor: avisa a quien administra.", 500)
+    with _cerrojo:
+        carpeta, meta = _cargar_para_decidir(cid)
+        for k in ("kvs", "avisos_kv"):
+            meta.pop(k, None)
+        validas = sorted({str(d["n"]) for d in (meta.get("lectura") or {}).get("lista", [])}, key=int)
+        meta["asignacion"] = {"portada": PLANTILLA_ID, "cierre": None, "dinamicas": {n: PLANTILLA_ID for n in validas}}
+        meta["con_kv"] = True
+        shutil.rmtree(carpeta / "kv", ignore_errors=True)
+        _arrancar(cid, meta)
+
+
 def subir_kvs(cid: int, archivos: list[tuple[str, bytes]]) -> None:
     """Recibe los KV (imágenes sueltas y/o .zip), los valida y los deja con una asignación propuesta. No arma nada: queda en «asignar» hasta que
     se confirme. Se puede volver a subir mientras tanto: el juego nuevo reemplaza al anterior."""
@@ -368,7 +461,7 @@ def subir_kvs(cid: int, archivos: list[tuple[str, bytes]]) -> None:
         for k, (grande, mini) in zip(kvs, listos):
             (carpeta / "kv" / f"{k['id']}.jpg").write_bytes(grande)
             (carpeta / "kv" / f"{k['id']}-min.jpg").write_bytes(mini)
-        meta.update(kvs=kvs, avisos_kv=avisos, asignacion=proponer(kvs, (meta.get("lectura") or {}).get("lista", [])))
+        meta.update(kvs=kvs, avisos_kv=avisos, asignacion=_con_plantilla(proponer(kvs, (meta.get("lectura") or {}).get("lista", []))))
         with db() as c:
             n = c.execute("UPDATE cuadro SET estado='asignar', mensaje='Falta confirmar a qué pieza va cada KV.', meta=? WHERE id=? AND estado IN ('kv','asignar')",
                           (json.dumps(meta, ensure_ascii=False), cid)).rowcount
@@ -384,7 +477,8 @@ def asignar_kvs(cid: int, portada: int | None, cierre: int | None, dinamicas: di
         if not kvs:
             raise ErrorCuadro("Primero sube los KV (o elige «Sin KV»).", 409)
         validas = {str(d["n"]) for d in (meta.get("lectura") or {}).get("lista", [])}
-        malas = [x for x in [portada, cierre, *dinamicas.values()] if x is not None and x not in kvs]
+        con_plantilla = kvs | {PLANTILLA_ID} if plantilla_disponible() else kvs               # la plantilla vale para la portada y las dinámicas
+        malas = [x for x in [portada, *dinamicas.values()] if x is not None and x not in con_plantilla] + [x for x in [cierre] if x is not None and x not in kvs]
         if malas or set(dinamicas) - validas:
             raise ErrorCuadro("La asignación no es válida: hay un KV o una dinámica que no existe. Recarga la página y vuelve a elegir.")
         asg = {"portada": portada, "cierre": cierre, "dinamicas": {n: dinamicas.get(n) for n in sorted(validas, key=int)}}
@@ -405,6 +499,11 @@ def _fondos_de(carpeta: Path, meta: dict) -> dict:
     destinos = {"portada": asg.get("portada"), "cierre": asg.get("cierre"), **{int(n): kid for n, kid in (asg.get("dinamicas") or {}).items()}}
     cache, out = {}, {}
     for destino, kid in destinos.items():
+        if kid == PLANTILLA_ID and destino != "cierre":
+            p = plantilla(destino)
+            if p:
+                out[destino] = p
+            continue
         if kid is None or kid not in por_id:
             continue
         if kid not in cache:

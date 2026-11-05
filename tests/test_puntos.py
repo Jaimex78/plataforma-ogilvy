@@ -494,8 +494,8 @@ def test_un_zip_de_kv_se_empareja_por_nombre_y_la_persona_corrige_lo_que_falta(m
     a = d["asignacion"]
     id_ = lambda n: nombres[n + ".jpg"]
     assert (a["portada"], a["cierre"]) == (id_("Portada"), id_("Cierre"))
-    assert a["dinamicas"] == {"1": id_("Suavizantes"), "2": None, "3": None, "4": id_("Levi´s"), "5": id_("Disfraces mascota"), "6": id_("Disfraces")}   # sin repetir «Disfraces»
-    # la persona completa las dos que el nombre no deja saber
+    assert a["dinamicas"] == {"1": id_("Suavizantes"), "2": 0, "3": 0, "4": id_("Levi´s"), "5": id_("Disfraces mascota"), "6": id_("Disfraces")}   # sin repetir «Disfraces»; lo que no empareja lleva la plantilla (0)
+    # la persona completa las dos que el nombre no deja saber (hasta entonces llevan la plantilla)
     a["dinamicas"]["2"], a["dinamicas"]["3"] = id_("Detergentes"), id_("Aceite")
     assert _asignar(c, cid, **a).status_code == 200 and _esperar(c, cid)["estado"] == "listo"
     b = _bodegones(c.get(f"/api/puntos/cuadros/{cid}/ppt").content)
@@ -665,6 +665,110 @@ def test_el_fondo_llena_el_lienzo_centrado_y_sin_kv_no_cambia_nada():
     assert base.tobytes() == PW.pieza(filas[0], [_jpeg()], None).tobytes() and base.tobytes() != PW.pieza(filas[0], [_jpeg()], PW.fondo_kv(_png())).tobytes()
     assert PW.portada([_jpeg()], 1).tobytes() == PW.portada([_jpeg()], 1, None).tobytes()
     assert PW.cierre().tobytes() == PW.cierre(None).tobytes() and PW.cierre().tobytes() != PW.cierre(PW.fondo_kv(_png((250, 0, 0)))).tobytes()
+
+
+# ---------------------------------------------------------------------------- la plantilla de Mi Promo
+FONDO_PLANTILLA = (240, 244, 229)          # el crema a verde agua de los KV del cliente, a lo ancho del lienzo
+
+
+def test_la_plantilla_es_un_fondo_limpio_del_tamano_de_la_pieza():
+    """Dos imágenes de 1080 x 566 con solo el degradado y las nubes turquesa: nada de texto, podio, productos ni logos."""
+    assert PS.plantilla_disponible()
+    for clave in ("bodegon", "portada"):
+        datos = PS._plantilla_bytes(clave)
+        im = Image.open(io.BytesIO(datos)).convert("RGB")
+        assert im.size == (1080, 566) and len(datos) < 200_000
+        assert _cerca(im.getpixel((540, 12)), FONDO_PLANTILLA, 10) and _cerca(im.getpixel((8, 560)), (244, 245, 229), 10) and _cerca(im.getpixel((1070, 8)), (235, 243, 228), 10)
+        import numpy as np
+        px = [tuple(x) for x in np.asarray(im).reshape(-1, 3).tolist()]
+        turquesa = sum(1 for r, g, b in px if r < g - 25 and r < b - 25)
+        otros = [p for p in px if not (p[2] >= 200 and p[1] >= 220) and not (p[0] < p[1] - 25 and p[0] < p[2] - 25)]      # ni fondo claro ni turquesa: textos, sombras, logos
+        assert 15_000 < turquesa < 120_000, (clave, turquesa)
+        assert len(otros) < 1500, (clave, len(otros))                       # solo los bordes suavizados de las nubes
+    assert PS.plantilla("cierre") is None and PS.plantilla("portada")[1] == PS.PLANTILLA_NOMBRE == PS.plantilla(3)[1]
+    assert PS.plantilla("portada")[0] != PS.plantilla(3)[0]                  # la portada tiene su propia nube
+
+
+def test_usar_la_plantilla_arma_el_cuadro_con_ella_en_las_piezas_y_la_portada_pero_no_en_el_cierre(mundo, descargas_falsas):
+    c = mundo["luisa"]
+    cid = _subir(c, FILAS[:4])
+    d = c.get(f"/api/puntos/cuadros/{cid}").json()
+    assert d["plantilla"]["id"] == 0 and d["plantilla"]["nombre"] == "Plantilla Mi Promo"           # la pantalla la ofrece desde la pregunta
+    assert c.get(f"/api/puntos/cuadros/{cid}/kv/0").headers["content-type"] == "image/jpeg"           # y se ve antes de elegirla
+    assert c.post(f"/api/puntos/cuadros/{cid}/kv", data={"plantilla": "1"}, headers=H).json() == {"ok": True}
+    assert _esperar(c, cid)["estado"] == "listo"
+    d = c.get(f"/api/puntos/cuadros/{cid}").json()
+    assert d["con_kv"] is True and d["kvs"] == [] and d["asignacion"] == {"portada": 0, "cierre": None, "dinamicas": {"1": 0, "2": 0, "3": 0, "4": 0}}
+    fila = next(x for x in c.get("/api/puntos/cuadros").json() if x["id"] == cid)
+    assert fila["kv"] is True and fila["solo_plantilla"] is True and d["solo_plantilla"] is True       # la lista y el resumen dicen «con la plantilla», no «con KV»
+    ppt = c.get(f"/api/puntos/cuadros/{cid}/ppt").content
+    portada, cierre = _bodegones(ppt)["portada"]
+    piezas = _bodegones(ppt)["piezas"]
+    assert len(piezas) == 4
+    for im in [portada] + piezas:
+        assert _cerca(_franja(im), FONDO_PLANTILLA, 10), _franja(im)                                 # el fondo es el de la plantilla, no el liso
+    assert _cerca(_franja(cierre), (0x19, 0xB5, 0xC5))                                               # el cierre sigue turquesa
+    turquesa = lambda p: p[0] < p[1] - 25 and p[0] < p[2] - 25
+    assert turquesa(piezas[0].getpixel((1040, 540))) and turquesa(portada.getpixel((600, 560)))      # las nubes: abajo a la derecha en las piezas y abajo en la portada
+    assert not turquesa(piezas[0].getpixel((1040, 330))) and not turquesa(portada.getpixel((200, 560)))
+    notas = [sl.notes_slide.notes_text_frame.text for sl in Presentation(io.BytesIO(ppt)).slides if sl.has_notes_slide]
+    assert sum("KV de fondo: Plantilla Mi Promo" in n for n in notas) == 1 and sum("KV de la portada de fondo: Plantilla Mi Promo" in n for n in notas) == 1
+
+
+def test_al_subir_kv_las_piezas_sin_kv_llevan_la_plantilla_y_se_puede_cambiar_en_el_selector(mundo, descargas_falsas):
+    c = mundo["luisa"]
+    cid = _subir(c, FILAS[:4])
+    d = _kvs(c, cid, ("Suavizantes.png", _png((10, 200, 10)))).json()
+    assert d["asignacion"]["dinamicas"]["1"] == 1 and set(list(d["asignacion"]["dinamicas"].values())[1:]) == {0} and d["asignacion"]["portada"] == 0     # el nombre solo dice la 1
+    assert _asignar(c, cid, cierre=0).status_code == 422                                              # el cierre no lleva plantilla
+    assert _asignar(c, cid, portada=0, dinamicas={"1": 1, "2": 0, "3": None, "4": 0}).status_code == 200
+    assert _esperar(c, cid)["estado"] == "listo"
+    d = c.get(f"/api/puntos/cuadros/{cid}").json()
+    assert d["asignacion"] == {"portada": 0, "cierre": None, "dinamicas": {"1": 1, "2": 0, "3": None, "4": 0}} and [k["nombre"] for k in d["kvs"]] == ["Suavizantes.png"]
+    piezas = _bodegones(c.get(f"/api/puntos/cuadros/{cid}/ppt").content)["piezas"]
+    assert _cerca(_franja(piezas[0]), (10, 200, 10)) and _cerca(_franja(piezas[1]), FONDO_PLANTILLA, 10) and _cerca(_franja(piezas[3]), FONDO_PLANTILLA, 10)
+    assert not _cerca(_franja(piezas[2]), FONDO_PLANTILLA, 10) and not _cerca(_franja(piezas[2]), (10, 200, 10))      # la 3 se dejó sin KV: fondo liso
+    assert d["solo_plantilla"] is False                                                                # con un KV de la persona ya no es «solo la plantilla»
+
+
+def test_la_pregunta_del_kv_pide_una_sola_cosa_y_solo_con_permiso(mundo, descargas_falsas):
+    c = mundo["luisa"]
+    cid = _subir(c)
+    assert c.post(f"/api/puntos/cuadros/{cid}/kv", data={"plantilla": "1", "sin_kv": "1"}, headers=H).status_code == 422
+    assert c.post(f"/api/puntos/cuadros/{cid}/kv", data={}, headers=H).status_code == 422
+    assert _kvs(c, cid, ("a.png", _png())).status_code == 200
+    assert c.post(f"/api/puntos/cuadros/{cid}/kv", files=[("kv", ("a.png", _png(), "image/png"))], data={"plantilla": "1"}, headers=H).status_code == 422
+    for quien in ("ana", "bea"):
+        assert mundo[quien].post(f"/api/puntos/cuadros/{cid}/kv", data={"plantilla": "1"}, headers=H).status_code == 403
+        assert mundo[quien].get("/api/puntos/plantillas").status_code == 403 and mundo[quien].get(f"/api/puntos/cuadros/{cid}/kv/0").status_code == 403
+    assert TestClient(app).post(f"/api/puntos/cuadros/{cid}/kv", data={"plantilla": "1"}, headers=H).status_code == 401
+    assert c.post(f"/api/puntos/cuadros/{cid}/kv", data={"plantilla": "1"}).status_code == 403            # sin la cabecera anti-CSRF
+    assert c.post(f"/api/puntos/cuadros/99999/kv", data={"plantilla": "1"}, headers=H).status_code == 404
+    assert c.post(f"/api/puntos/cuadros/{cid}/kv", data={"plantilla": "1"}, headers=H).status_code == 200            # desde la asignación también se puede cambiar de idea
+    assert _esperar(c, cid)["estado"] == "listo"
+    assert c.post(f"/api/puntos/cuadros/{cid}/kv", data={"plantilla": "1"}, headers=H).status_code == 409           # y se responde una sola vez
+    acc = [(a["accion"], a["detalle"]) for a in mundo["admin"].get("/api/auditoria?usuario=luisa").json()]
+    assert ("puntos_kv", "plantilla Mi Promo") in acc
+
+
+def test_las_plantillas_se_pueden_bajar_para_usarlas_fuera(mundo):
+    r = mundo["luisa"].get("/api/puntos/plantillas")
+    assert r.status_code == 200 and r.headers["content-type"] == "application/zip" and "Plantillas%20Mi%20Promo.zip" in r.headers["content-disposition"]
+    with zipfile.ZipFile(io.BytesIO(r.content)) as z:
+        assert sorted(z.namelist()) == ["Plantilla Mi Promo, piezas.jpg", "Plantilla Mi Promo, portada.jpg"]
+        assert all(Image.open(io.BytesIO(z.read(n))).size == (1080, 566) for n in z.namelist())
+
+
+def test_la_vista_previa_de_la_plantilla_se_ve_antes_de_elegirla_y_pide_sesion(mundo):
+    c = mundo["luisa"]
+    for clave in ("piezas", "portada"):
+        r = c.get(f"/api/puntos/plantilla/{clave}")
+        assert r.status_code == 200 and r.headers["content-type"] == "image/jpeg"
+        ancho, alto = Image.open(io.BytesIO(r.content)).size
+        assert ancho <= 520 and abs(ancho / alto - 1080 / 566) < 0.02                                   # la misma proporción de la pieza
+    assert c.get("/api/puntos/plantilla/cierre").status_code == 404                                    # el cierre no tiene plantilla
+    assert TestClient(app).get("/api/puntos/plantilla/piezas").status_code == 401                      # sin sesión
+    assert mundo["ana"].get("/api/puntos/plantilla/piezas").status_code == 403                         # sin el módulo de Puntos
 
 
 def test_si_el_proceso_se_interrumpe_no_queda_procesando_para_siempre(mundo):
