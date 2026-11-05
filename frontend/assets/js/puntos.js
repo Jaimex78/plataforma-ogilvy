@@ -21,7 +21,7 @@ async function vistaLista() {
     <label class="zona" id="zCuadro"><strong>Arrastra aquí el Excel del cliente</strong><span class="sm muted">o haz clic para elegirlo (.xlsx)</span><input type="file" accept=".xlsx"></label>
     <div style="display:flex;justify-content:space-between;align-items:baseline;margin:40px 0 12px"><h2 class="s" style="margin:0">Cuadros anteriores</h2></div>
     ${items.length ? `<div class="t-scroll"><table class="t apila"><tr><th>Cuándo</th><th>Excel</th><th>Quién</th><th>Dinámicas</th><th>Imágenes</th><th>Estado</th><th></th></tr>
-      ${items.map(c => `<tr><td class="xs">${X.fecha(c.creado_en, true)}</td><td><b>${X.esc(c.nombre)}</b>${c.estado === 'listo' ? `<div class="xs muted">${c.kv ? 'Con KV' : 'Sin KV'}</div>` : ''}</td><td data-l="Quién">${X.esc(c.autor || '')}</td>
+      ${items.map(c => `<tr><td class="xs">${X.fecha(c.creado_en, true)}</td><td><b>${X.esc(c.nombre)}</b>${c.estado === 'listo' ? `<div class="xs muted">${c.kv ? (c.solo_plantilla ? 'Con la plantilla' : 'Con KV') : 'Sin KV'}</div>` : ''}</td><td data-l="Quién">${X.esc(c.autor || '')}</td>
         <td data-l="Dinámicas">${c.resumen ? c.resumen.dinamicas : '—'}</td><td data-l="Imágenes">${c.resumen ? `${c.resumen.descargadas}${c.resumen.fallidas ? ` de ${c.resumen.imagenes}` : ''}` : '—'}</td>
         <td data-l="Estado">${c.estado === 'error' ? `<span class="tag no">Con error</span>` : c.estado === 'procesando' ? `<span class="tag rev">Armando</span>` : c.estado === 'kv' ? `<span class="tag rev">Falta el KV</span>` : c.estado === 'asignar' ? `<span class="tag rev">Falta asignar los KV</span>` : 'Listo'}</td>
         <td class="der" style="white-space:nowrap">${c.estado === 'listo' ? `<a class="btn sm ghost" href="/api/puntos/cuadros/${c.id}/ppt">PPT</a> <a class="btn sm ghost" href="/api/puntos/cuadros/${c.id}/zip">.zip</a> ` : ''}<a class="btn sm ghost" href="#/cuadro/${c.id}">Abrir</a></td></tr>`).join('')}</table></div>`
@@ -55,6 +55,22 @@ function avisosAgrupados(kvs) {
   return Object.entries(grupos).map(([a, ns]) => `${ns.length === kvs.length && ns.length > 1 ? 'Todos los KV' : ns.length > 3 ? `${ns.slice(0, 2).join(', ')} y ${ns.length - 2} más` : ns.join(', ')}: ${a}`);
 }
 
+const minuscula = t => t.replace(/^./, m => m.toLowerCase());
+
+// «con la plantilla Mi Promo» si todo el fondo es la plantilla; «con KV» si hay alguno de la persona; «sin KV» si no hay ninguno.
+const etiquetaKV = c => !c.con_kv ? 'sin KV' : c.solo_plantilla ? 'con la plantilla Mi Promo' : 'con KV';
+
+// «Portada, 01 a 06, Cierre»: tres números seguidos o más se juntan en un rango.
+function sitios(l) {
+  const num = x => /^\d+$/.test(x), out = [];
+  for (let i = 0; i < l.length; i++) {
+    let j = i;
+    if (num(l[i])) while (j + 1 < l.length && num(l[j + 1]) && +l[j + 1] === +l[j] + 1) j++;
+    if (j - i >= 2) { out.push(`${l[i]} a ${l[j]}`); i = j; } else out.push(l[i]);
+  }
+  return out.join(', ');
+}
+
 // Los KV que de verdad se usaron, cada uno con las piezas en que va.
 function kvUsados(id, c) {
   if (!c.con_kv || !c.asignacion) return '';
@@ -63,8 +79,8 @@ function kvUsados(id, c) {
   poner(c.asignacion.portada, 'Portada');
   Object.entries(c.asignacion.dinamicas).forEach(([n, kid]) => poner(kid, String(n).padStart(2, '0')));
   poner(c.asignacion.cierre, 'Cierre');
-  const usados = c.kvs.filter(k => donde[k.id]);
-  return `<div class="cm-kv-usados">${usados.map(k => `<div class="cm-kv-usado"><img data-api-src="/api/puntos/cuadros/${id}/kv/${k.id}" alt=""><div><b>${X.esc(k.nombre)}</b><div class="xs muted">${k.ancho} x ${k.alto} px · va en: ${donde[k.id].join(', ')}</div></div></div>`).join('')}</div>
+  const usados = [...(c.plantilla && donde[c.plantilla.id] ? [c.plantilla] : []), ...c.kvs.filter(k => donde[k.id])];     // la plantilla (id 0) también cuenta
+  return `<div class="cm-kv-usados">${usados.map(k => `<div class="cm-kv-usado"><img data-api-src="/api/puntos/cuadros/${id}/kv/${k.id}" alt=""><div><b>${X.esc(k.nombre)}</b><div class="xs muted">${k.ancho} x ${k.alto} px · va en: ${sitios(donde[k.id])}</div></div></div>`).join('')}</div>
     ${avisosAgrupados(usados).map(a => `<div class="aviso warn">${X.esc(a)}</div>`).join('')}`;
 }
 
@@ -89,14 +105,31 @@ function vistaKV(c) {
   X.shell(`${cabecera(c)}
     <p class="muted" style="margin:12px 0 18px">Leí ${pl(l.dinamicas, 'dinámica', 'dinámicas')} y ${pl(l.imagenes, 'link de imagen', 'links de imágenes')}${l.mes ? ' de ' + X.esc(l.mes) : ''}.</p>
     <div class="panel cm-kvq">
-      <h2 style="margin:0 0 6px">¿Quieres agregar KV?</h2>
-      <p class="sm muted" style="margin:0 0 6px">Sube el <b>KV limpio</b>: solo el fondo, sin textos, descuento, productos ni podio. Va detrás de cada bodegón de la PPT y todo lo demás se dibuja encima. Lo ideal es de 1080 x 565 px.</p>
-      <p class="sm muted" style="margin:0 0 16px">Puede ser un solo KV para todas las piezas, o uno por pieza en un .zip o en varias imágenes. Si un archivo se llama «Portada» o «Cierre», va a esa pieza. Si eliges «Sin KV», la PPT sale con el fondo genérico de siempre.</p>
+      <h2 style="margin:0 0 6px">¿Con qué KV armamos el cuadro?</h2>
+      <p class="sm muted" style="margin:0 0 18px">El KV es el fondo que va detrás de cada bodegón de la PPT. El descuento, los productos, el podio y los textos los dibuja la plataforma encima.</p>
+      ${c.plantilla ? `<section class="cm-plantilla" aria-labelledby="kvPlTit">
+        <div class="cm-pl-vistas">
+          <figure><img data-api-src="/api/puntos/plantilla/piezas" alt="La plantilla en una pieza"><figcaption>Piezas</figcaption></figure>
+          <figure><img data-api-src="/api/puntos/plantilla/portada" alt="La plantilla en la portada"><figcaption>Portada</figcaption></figure>
+        </div>
+        <div class="cm-pl-texto">
+          <span class="tag ok">Recomendada</span>
+          <h3 id="kvPlTit">${X.esc(c.plantilla.nombre)}</h3>
+          <p class="sm muted">El fondo limpio de Mi Promo, igual al de los KV del cliente. Sirve para cualquier dinámica. El cierre lleva el fondo de siempre.</p>
+          <div class="cm-pl-acciones"><button type="button" class="btn p" id="kvPlantilla">Usar la plantilla</button><a class="cm-pl-bajar" href="/api/puntos/plantillas">Bajar las plantillas (.zip)</a></div>
+        </div>
+      </section>
+      <div class="cm-o"><span>o</span></div>` : ''}
+      <h3 class="cm-kv-sub">Sube tus KV limpios</h3>
+      <p class="sm muted" style="margin:0 0 6px">Si tienes un <b>KV limpio</b>, súbelo: solo el fondo, sin textos, descuento, productos ni podio. Lo ideal es de 1080 x 565 px.</p>
+      <p class="sm muted" style="margin:0 0 16px">Puede ser un solo KV para todas las piezas, o uno por pieza en un .zip o en varias imágenes. Si un archivo se llama «Portada» o «Cierre», va a esa pieza. ${c.plantilla ? 'Las piezas que queden sin KV llevan la plantilla.' : 'Las piezas que queden sin KV llevan el fondo liso de siempre.'}</p>
       <label class="zona chica" id="zKV"><strong>Arrastra aquí los KV</strong><span class="sm muted">o haz clic para elegirlos (.zip o imágenes .jpg, .png, .webp)</span><input type="file" multiple accept=".zip,.jpg,.jpeg,.png,.webp,application/zip,image/jpeg,image/png,image/webp"></label>
       <ul class="cm-kv-lista" id="kvLista" hidden></ul>
-      <div class="botones" style="margin-top:18px"><button type="button" class="btn p" id="kvCon" disabled>Subir los KV</button><button type="button" class="btn" id="kvSin">Sin KV</button></div>
+      <div class="botones" style="margin-top:18px"><button type="button" class="btn p" id="kvCon" disabled>Subir los KV</button></div>
+      <div class="cm-o"><span>o</span></div>
+      <div class="cm-sin"><div><b>Sin KV</b><div class="sm muted">La PPT sale con el fondo liso de siempre.</div></div><button type="button" class="btn" id="kvSin">Armar sin KV</button></div>
     </div>`, ACTIVO);
-  const z = X.$('zKV'), inp = z.querySelector('input'), lista = X.$('kvLista'), con = X.$('kvCon'), sin = X.$('kvSin');
+  const z = X.$('zKV'), inp = z.querySelector('input'), lista = X.$('kvLista'), con = X.$('kvCon'), sin = X.$('kvSin'), plant = X.$('kvPlantilla');
   let archivos = [];
   const pintar = () => {
     lista.hidden = !archivos.length;
@@ -116,8 +149,9 @@ function vistaKV(c) {
   };
   const enviar = async (fd, alAcabar) => {
     con.disabled = sin.disabled = true;
+    if (plant) plant.disabled = true;
     try { alAcabar(await X.api(`/puntos/cuadros/${c.id}/kv`, { method: 'POST', form: fd })); }
-    catch (e) { X.toast(e.message, true); sin.disabled = false; con.disabled = !archivos.length; }
+    catch (e) { X.toast(e.message, true); sin.disabled = false; con.disabled = !archivos.length; if (plant) plant.disabled = false; }
   };
   inp.onchange = () => agregar(inp.files);
   ['dragover', 'dragenter'].forEach(ev => z.addEventListener(ev, e => { e.preventDefault(); z.classList.add('sobre'); }));
@@ -125,6 +159,7 @@ function vistaKV(c) {
   z.addEventListener('drop', e => agregar(e.dataTransfer.files));
   con.onclick = () => { const fd = new FormData(); archivos.forEach(f => fd.append('kv', f)); enviar(fd, r => vistaAsignar(r)); };
   sin.onclick = () => { const fd = new FormData(); fd.append('sin_kv', '1'); enviar(fd, () => vistaCuadro(c.id)); };
+  if (plant) plant.onclick = () => { const fd = new FormData(); fd.append('plantilla', '1'); enviar(fd, () => vistaCuadro(c.id)); };
 }
 
 // ---------------------------------------------------------------- a qué pieza va cada KV
@@ -133,18 +168,20 @@ const etiquetaDe = d => `${String(d.n).padStart(2, '0')} · ${d.sector}${d.secci
 function vistaAsignar(c) {
   const kvs = c.kvs, asg = c.asignacion || { portada: null, cierre: null, dinamicas: {} }, lista = (c.lectura && c.lectura.lista) || [];
   const avisos = [...(c.avisos_kv || []), ...avisosAgrupados(kvs)];
-  const opciones = sel => `<option value="">Sin KV (fondo genérico)</option>${kvs.map(k => `<option value="${k.id}"${sel === k.id ? ' selected' : ''}>${X.esc(k.nombre)}</option>`).join('')}`;
+  const pla = c.plantilla;                                // la plantilla de la plataforma: un KV más (id 0), pero no vale para el cierre
+  const opciones = (sel, clave) => `<option value="">Sin KV (fondo liso)</option>${pla && clave !== 'cierre' ? `<option value="${pla.id}"${sel === pla.id ? ' selected' : ''}>${X.esc(pla.nombre)}</option>` : ''}${kvs.map(k => `<option value="${k.id}"${sel === k.id ? ' selected' : ''}>${X.esc(k.nombre)}</option>`).join('')}`;
   const fila = (clave, nombre, detalle, sel) => `<tr><td><b>${X.esc(nombre)}</b>${detalle ? `<div class="xs muted">${X.esc(detalle)}</div>` : ''}</td>
-    <td data-l="KV"><select data-destino="${clave}" aria-label="KV de ${X.esc(nombre)}">${opciones(sel)}</select></td></tr>`;
+    <td data-l="KV"><select data-destino="${clave}" aria-label="KV de ${X.esc(nombre)}">${opciones(sel, clave)}</select></td></tr>`;
   X.shell(`${cabecera(c)}
     <p class="muted" style="margin:12px 0 18px">${pl(kvs.length, 'KV subido', 'KV subidos')}. Revisa a qué pieza va cada uno y confirma.</p>
     ${avisos.length ? `<div class="aviso warn">${avisos.map(a => `<div>${X.esc(a)}</div>`).join('')}</div>` : ''}
-    <div class="cm-kvs">${kvs.map(k => `<figure class="cm-img"><img data-api-src="/api/puntos/cuadros/${c.id}/kv/${k.id}" alt=""><figcaption><b>${k.id}</b> ${X.esc(k.nombre)} <span class="xs muted">${k.ancho} x ${k.alto}</span></figcaption></figure>`).join('')}</div>
+    <div class="cm-kvs">${kvs.map(k => `<figure class="cm-img"><img data-api-src="/api/puntos/cuadros/${c.id}/kv/${k.id}" alt=""><figcaption><b>${k.id}</b> ${X.esc(k.nombre)} <span class="xs muted">${k.ancho} x ${k.alto}</span></figcaption></figure>`).join('')}
+      ${pla ? `<figure class="cm-img cm-img-pl"><img data-api-src="/api/puntos/cuadros/${c.id}/kv/${pla.id}" alt=""><figcaption>${X.esc(pla.nombre)} <span class="xs muted">de la plataforma</span></figcaption></figure>` : ''}</div>
     <div class="panel cm-asig"><div class="t-scroll"><table class="t apila"><tr><th>Pieza</th><th>KV de fondo</th></tr>
       ${fila('portada', 'Portada', 'La portada con los productos de todos los links', asg.portada)}
       ${lista.map(d => fila(d.n, etiquetaDe(d), d.productos, asg.dinamicas[String(d.n)] ?? null)).join('')}
       ${fila('cierre', 'Cierre', 'No lleva productos: solo lleva KV si eliges uno', asg.cierre)}</table></div>
-      <p class="xs muted" style="margin:12px 0 0">Un mismo KV puede ir en varias piezas. Lo que quede en «Sin KV» lleva el fondo genérico de siempre.</p></div>
+      <p class="xs muted" style="margin:12px 0 0">Un mismo KV puede ir en varias piezas. ${pla ? `La ${X.esc(minuscula(pla.nombre))} sirve para la portada y las dinámicas, no para el cierre. ` : ''}Lo que quede en «Sin KV» lleva el fondo liso de siempre.</p></div>
     <div class="botones" style="margin-top:6px"><button type="button" class="btn p" id="kvArmar">Armar el cuadro</button><button type="button" class="btn" id="kvCambiar">Cambiar los KV</button><button type="button" class="btn ghost" id="kvSin">Sin KV</button></div>`, ACTIVO);
   const botones = ['kvArmar', 'kvCambiar', 'kvSin'].map(x => X.$(x));
   const bloquear = f => async () => { botones.forEach(b => b.disabled = true); try { await f(); } catch (e) { X.toast(e.message, true); botones.forEach(b => b.disabled = false); } };
@@ -187,7 +224,7 @@ async function vistaCuadro(id) {
   const r = c.resumen;
   X.shell(`<a class="sm" href="#/cuadro" style="font-weight:700;color:var(--primario-ink);text-decoration:none">← Cuadros</a>
     <div style="margin-top:14px">${X.tit('Puntos', '<b>' + X.esc(c.nombre) + '</b>')}</div>
-    <p class="muted" style="margin:12px 0 18px">${pl(r.dinamicas, 'dinámica', 'dinámicas')} · ${pl(r.descargadas, 'imagen descargada', 'imágenes descargadas')}${c.mes ? ' · ' + X.esc(c.mes) : ''} · ${c.con_kv ? 'con KV' : 'sin KV'}</p>
+    <p class="muted" style="margin:12px 0 18px">${pl(r.dinamicas, 'dinámica', 'dinámicas')} · ${pl(r.descargadas, 'imagen descargada', 'imágenes descargadas')}${c.mes ? ' · ' + X.esc(c.mes) : ''} · ${etiquetaKV(c)}</p>
     ${kvUsados(id, c)}
     ${r.fallidas ? `<div class="aviso warn"><b>${pl(r.fallidas, 'imagen no se pudo descargar', 'imágenes no se pudieron descargar')}.</b> Están marcadas abajo con el motivo. El Excel no se modifica: pide el link correcto al cliente y vuelve a subirlo.</div>` : ''}
     <div class="botones" style="margin:6px 0 26px;gap:12px;flex-wrap:wrap">
