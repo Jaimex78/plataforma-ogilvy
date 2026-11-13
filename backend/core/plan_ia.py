@@ -19,7 +19,7 @@ from functools import lru_cache
 import yaml
 
 from .. import ajustes, config
-from . import plan_excel as X, plan_marca as PM, plan_tarjeta as PT, plan_word as WD
+from . import plan_cm as CM, plan_excel as X, plan_marca as PM, plan_tarjeta as PT, plan_word as WD
 
 API = "https://api.openai.com"
 PALABRAS_POR_SEGUNDO = 2.5     # la locución de referencia de 10 s tiene 24 palabras
@@ -123,6 +123,9 @@ def _refs() -> dict:
 # ---------------------------------------------------------------------------- campos de cada tipo
 def campos_de(tipo: str, n_bloques: int = 0) -> list[dict]:
     """Los campos de copy de una pieza, en el orden en que se muestran y se editan."""
+    if tipo in CM.TIPOS:      # los formatos del cuadro de materiales: todos sus textos posibles (los de cada fila, en CM.campos_pieza)
+        return CM.campos(tipo)
+
     def c(k, etiqueta, grupo="", multi=False, max_=200):
         return {"clave": k, "etiqueta": etiqueta, "grupo": grupo, "multilinea": multi, "max": max_}
     if tipo in ("spot", "cuna"):
@@ -216,6 +219,8 @@ def _permitidas(dinamicas: list[list[dict]]) -> set[str]:
 def validar(tipo: str, copy: dict, dinamicas: list[list[dict]], opciones: dict, indicacion: str = "") -> list[str]:
     """Avisos para quien revisa. Una lista vacía quiere decir que no vi nada raro, no que esté aprobado.
     Las cifras que la persona escribió ella misma en su instrucción de cambio no se marcan: las puso a propósito."""
+    if tipo in CM.TIPOS:
+        return CM.validar(tipo, copy, dinamicas, opciones, indicacion)
     avisos = []
     permitidas = _permitidas(dinamicas) | _cifras(indicacion)
     for campo in ([] if tipo in PT.TIPOS else campos_de(tipo, len(dinamicas) if tipo == "mail" else 0)):    # el texto de Tarjeta sale de la matriz: sin cifras que contrastar
@@ -424,7 +429,8 @@ def _prompt(tipo: str, dinamicas: list[list[dict]], opciones: dict, indicacion: 
     ref = _refs()
     de_otra = M["slug"] != "jumbo"     # las referencias son piezas reales de Jumbo: a Metro solo le sirven de estructura y largo
     quien = f"de cómo escribe {M['nombre']}" if not de_otra else "de estructura y largo (son piezas de Jumbo, otra marca del grupo: no copies su voz, sus frases, su nombre ni sus datos)"
-    extra = estilo(opciones) + _bloque_ejemplos(ejemplos) + _bloque_lecciones(lecciones) + _bloque_previas(previas)
+    # en el cuadro de materiales lo que sube la persona es el material de la campaña (fuente de datos, no solo de estilo): lo arma CM
+    extra = ("" if tipo in CM.TIPOS else estilo(opciones)) + _bloque_ejemplos(ejemplos) + _bloque_lecciones(lecciones) + _bloque_previas(previas)
     if indicacion.strip():
         if actual:   # pidió cambiar algo concreto: se parte de lo que hay y se cambia solo eso
             extra += (f"\n\nTexto actual de esta pieza, que la persona quiere cambiar:\n{_json(actual)}\n"
@@ -432,6 +438,8 @@ def _prompt(tipo: str, dinamicas: list[list[dict]], opciones: dict, indicacion: 
                       "Este cambio tiene prioridad sobre el estilo, nunca sobre los datos de la pieza.")
         else:
             extra += f"\nIndicación de quien revisa (tiene prioridad sobre el estilo, nunca sobre los datos): {indicacion.strip()}"
+    if tipo in CM.TIPOS:
+        return CM.prompt(tipo, dinamicas, opciones, extra, M)
     if tipo in ("spot", "cuna"):
         seg = int(opciones.get("duracion_spot" if tipo == "spot" else "duracion_cuna", 10 if tipo == "spot" else 20))
         n = palabras_objetivo(seg)
@@ -575,6 +583,13 @@ def generar(tipo: str, dinamicas: list[list[dict]], opciones: dict, indicacion: 
         if _contar(copy["locucion"]) > round(palabras_objetivo(seg) * 1.2):
             copy = _llamar_ia(_guia(opciones), usuario + f"\n\nTu versión anterior tenía {_contar(copy['locucion'])} palabras y es muy larga. "
                               f"Recórtala a unas {palabras_objetivo(seg)} palabras conservando los datos clave.\nVersión anterior: {copy['locucion']}", campos)
+    # Cuadro de materiales: si un texto pasa el máximo que admite el formato, un solo reintento pidiendo recortarlo.
+    if tipo in CM.TIPOS:
+        copy = CM.limpiar(copy)
+        largos = CM.por_recortar(tipo, copy, dinamicas[0][0], opciones)
+        if largos:
+            copy = CM.limpiar(_llamar_ia(_guia(opciones) + "\n\nResponde solo con el JSON pedido.", usuario + "\n\nTu versión anterior se pasó del máximo: " + " ".join(largos)
+                                         + " Recorta esos textos sin perder la idea y deja igual los demás.\nVersión anterior: " + _json(copy), campos))
     return copy, "ia"
 
 
@@ -594,7 +609,8 @@ def ajustar_campo(tipo: str, dinamicas: list[list[dict]], opciones: dict, copy: 
                f"Vas a reescribir SOLO el campo «{etiqueta}» ({campo}). Los demás campos no cambian: no los devuelvas. "
                f"Cambio que pide la persona, aplícalo exactamente y deja igual lo que no menciona: {indicacion.strip()}\n"
                "Respeta el largo y la forma que tiene ese campo. Este cambio tiene prioridad sobre el estilo, nunca sobre los datos de la pieza.")
-    return _llamar_ia(_guia(opciones) + "\n\nResponde solo con el JSON pedido.", usuario, [campo])[campo]
+    nuevo = _llamar_ia(_guia(opciones) + "\n\nResponde solo con el JSON pedido.", usuario, [campo])[campo]
+    return CM.limpiar({campo: nuevo})[campo] if tipo in CM.TIPOS else nuevo
 
 
 # ---------------------------------------------------------------------------- copy de muestra (sin IA)
@@ -642,6 +658,8 @@ def muestra(tipo: str, dinamicas: list[list[dict]], opciones: dict) -> dict:
     """Un copy armado con plantillas a partir de los datos. No es redacción: sirve para ver el flujo y los wireframes."""
     M = PM.de(opciones.get("marca"))
     nom, url = M["nombre"], M["url"]
+    if tipo in CM.TIPOS:
+        return CM.muestra(tipo, dinamicas, opciones, M)
     if tipo in ("spot", "cuna"):
         seg = int(opciones.get("duracion_spot" if tipo == "spot" else "duracion_cuna", 10 if tipo == "spot" else 20))
         g = dinamicas[0]
@@ -710,6 +728,8 @@ def resumen_texto(tipo: str, copy: dict, n_bloques: int = 0) -> str:
         return copy.get("locucion", "")
     if tipo == "whatsapp":
         return "\n".join(t for t in (copy.get("titular", ""), copy.get("oferta", ""), copy.get("cierre", "")) if t)
+    if tipo in CM.TIPOS:
+        return "\n".join(f"{f['etiqueta']}: {copy[f['clave']]}" for f in CM.campos(tipo) if (copy.get(f["clave"]) or "").strip())
     if tipo == "social":
         out = []
         for g in ("Video post", "Story / Reel", "In feed"):

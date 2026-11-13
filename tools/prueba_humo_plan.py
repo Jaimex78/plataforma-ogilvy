@@ -58,7 +58,7 @@ class Cliente:
     def __init__(self, base: str):
         self.base, self.token = base, ""
 
-    def pedir(self, metodo, ruta, cuerpo=None, archivo=None, crudo=False):
+    def pedir(self, metodo, ruta, cuerpo=None, archivo=None, crudo=False, campos=None):
         cab = {"X-PP": "1"}
         if self.token:
             cab["Authorization"] = "Bearer " + self.token
@@ -66,7 +66,8 @@ class Cliente:
         if archivo:
             limite = "----humo" + secrets.token_hex(8)
             nombre, contenido = archivo
-            datos = (f"--{limite}\r\nContent-Disposition: form-data; name=\"archivo\"; filename=\"{nombre}\"\r\nContent-Type: application/octet-stream\r\n\r\n").encode() \
+            extra = "".join(f"--{limite}\r\nContent-Disposition: form-data; name=\"{k}\"\r\n\r\n{v}\r\n" for k, v in (campos or {}).items()).encode()
+            datos = extra + (f"--{limite}\r\nContent-Disposition: form-data; name=\"archivo\"; filename=\"{nombre}\"\r\nContent-Type: application/octet-stream\r\n\r\n").encode() \
                 + contenido + f"\r\n--{limite}--\r\n".encode()
             cab["Content-Type"] = f"multipart/form-data; boundary={limite}"
         elif cuerpo is not None:
@@ -106,7 +107,7 @@ def migracion():
         metro_ = con.execute("SELECT modulos FROM cliente WHERE slug='metro'").fetchone()
         con.close()
         paso("Lo aprendido antes queda como de Jumbo", filas == [("jumbo", "digital", "aniversario", 1, 4), ("jumbo", "mail", "", 2, 3)], str(filas))
-        paso("Metro queda creado con el plan de medios", metro_ == ('["plan_medios"]',), str(metro_))
+        paso("Metro queda creado con el plan de medios y las plantillas", metro_ == ('["plan_medios", "plantillas"]',), str(metro_))
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -115,7 +116,7 @@ def metro(c, pid_jumbo: int):
     print("Metro")
     yo = c.pedir("GET", "/api/yo")[1]
     m = next((k for k in yo["clientes"] if k["slug"] == "metro"), None)
-    paso("Metro tiene el módulo plan_medios", bool(m) and [x["id"] for x in m["modulos"]] == ["plan_medios"])
+    paso("Metro tiene el plan de medios y las plantillas", bool(m) and [x["id"] for x in m["modulos"]] == ["plan_medios", "plantillas"])
     st, r = c.pedir("POST", "/api/plan?cliente=metro", archivo=("humo.xlsx", libro()))
     paso("Sube el mismo Excel para Metro y deja solo lo de Metro", st == 200 and r["cliente"] == "metro" and r["marca"] == "Metro"
          and [p["tipo"] for p in r["piezas"]] == ["spot", "social", "mail"] and r["descartadas"] == 4, f"{st} {r.get('descartadas')}")
@@ -187,6 +188,94 @@ def metro(c, pid_jumbo: int):
     paso("Y vuelve a la lista al mostrarlo", [p["id"] for p in c.pedir("GET", "/api/plan?cliente=metro")[1]] == [pid])
 
 
+def libro_cuadro() -> bytes:
+    """Un cuadro de materiales como el que manda Jumbo: una hoja por medio, el encabezado de la campaña arriba y una fila por formato."""
+    wb = openpyxl.Workbook()
+    wb.remove(wb.active)
+
+    def hoja(nombre, medio, titulos, filas):
+        ws = wb.create_sheet(nombre)
+        for r, (k, v) in enumerate((("MARCA", "JUMBO"), ("CAMPAÑA", "NAVIDAD PRUEBA"), ("MEDIO", medio)), 2):
+            ws.cell(row=r, column=2, value=k)
+            ws.cell(row=r, column=3, value=v)
+        for j, t in enumerate(titulos, 2):
+            ws.cell(row=5, column=j, value=t)
+        for i, f in enumerate(filas, 6):
+            for j, v in enumerate(f, 2):
+                ws.cell(row=i, column=j, value=v)
+        return ws
+    hoja("TV SPOT", "TELEVISIÓN", ["PROGRAMA", "CIUDAD", "FORMATO", "DURACIÓN", "ESPECIFICACIONES", "OBSERVACIONES", "FECHA ENTREGA"],
+         [["NACIONAL", "CANAL", "SPOT COMERCIAL", '10"', "MP4", None, "LUNES 19 OCTUBRE"]])
+    ws = hoja("DIGITAL ", "DIGITAL", ["MEDIO", "FORMATO", "DESCRIPCIÓN", "OBSERVACION", "FECHA ENTREGA"],
+              [["META", "STORY", "Tipo de archivo: MP4. Relación de aspecto: 9:16. Subtítulos del video: opcionales.\nTexto principal: 125 caracteres.\nTítulo: 40 caracteres.", "https://example.com/guia"],
+               [None, "LINK AD", "Tipo de archivo: JPG o PNG.\nTexto principal: 125 caracteres.\nTítulo: 40 caracteres.\nDescripción: 30 caracteres."],
+               [None, "OCULTO", "Esta fila está oculta en el Excel"],
+               ["TIK TOK", "DISPLAY CARD", "Relación de aspecto: Ancho 750 * Alto 421"],
+               ["YOUTUBE", "BUMPER AD", "Link de video, maximo de 6 Seg\n- CTA (Max 10 caracteres)\n- Headline (max 15 caracteres)\n- Long headline (max 90 caracteres)\n- Descrption (max 70 caracteres)"]])
+    ws.row_dimensions[8].hidden = True
+    b = io.BytesIO()
+    wb.save(b)
+    return b.getvalue()
+
+
+def cuadro(c, pid_plan: int):
+    """El cuadro de materiales de Jumbo: el motor del plan de medios con su propio módulo, su lista y su PPT."""
+    print("Cuadro de materiales de Jumbo")
+    jumbo = next(k for k in c.pedir("GET", "/api/yo")[1]["clientes"] if k["slug"] == "jumbo")
+    paso("Jumbo tiene el cuadro de materiales listo", any(m["id"] == "cuadro_jumbo" and m["listo"] and m["vista"] == "#/cm" for m in jumbo["modulos"]))
+    paso("El cuadro no se sube por el plan de medios: 422", c.pedir("POST", "/api/plan?cliente=jumbo", archivo=("cm.xlsx", libro_cuadro()), campos={"biblia": "cuadro"})[0] == 422)
+    paso("Ni un Excel de Electro por el módulo del cuadro: 422", c.pedir("POST", "/api/plan?cliente=jumbo&modulo=cuadro", archivo=("humo.xlsx", libro()))[0] == 422)
+    st, r = c.pedir("POST", "/api/plan?cliente=jumbo&modulo=cuadro", archivo=("cm.xlsx", libro_cuadro()), campos={"biblia": "cuadro"})
+    paso("Sube el cuadro: una pieza por formato, sin la fila oculta", st == 200 and r["biblia"] == "cuadro" and r["campana_excel"] == "NAVIDAD PRUEBA"
+         and [p["tipo"] for p in r["piezas"]] == ["cm_spot", "cm_video", "cm_imagen", "cm_imagen", "cm_video"] and any("oculta" in a for a in r["avisos"]), f"{st} {[p.get('tipo') for p in r.get('piezas', [])]}")
+    cid = r["id"]
+    lim = {p["dinamicas"][0]["formato"]: {f["clave"]: f["max"] for f in p["campos"] if f.get("limite")} for p in r["piezas"]}
+    paso("Los límites salen de las especificaciones del Excel", lim["STORY"] == {"p_texto": 125, "p_titulo": 40} and lim["LINK AD"] == {"p_texto": 125, "p_titulo": 40, "p_descripcion": 30}
+         and lim["DISPLAY CARD"] == {} and lim["BUMPER AD"] == {"p_descripcion": 70, "p_headline": 15, "p_long_headline": 90, "p_cta": 10}, json.dumps(lim))
+    paso("Nomenclatura y proporción del formato", r["piezas"][1]["dinamicas"][0]["nomenclatura"] == "CM-NAVIDAD_PRUEBA_META_STORY_9-16"
+         and r["piezas"][3]["dinamicas"][0]["ratio"] == "750x421" and r["piezas"][0]["dinamicas"][0]["duracion"] == 10)
+    paso("El cuadro tiene su lista y no se mezcla con Dinámicas FDS", [p["id"] for p in c.pedir("GET", "/api/plan?cliente=jumbo&modulo=cuadro")[1]] == [cid]
+         and [p["id"] for p in c.pedir("GET", "/api/plan?cliente=jumbo")[1]] == [pid_plan])
+    paso("En el cuadro no se cambia el tipo de hoja: 409", c.pedir("PUT", f"/api/plan/{cid}/hojas", {"hoja": "TV SPOT", "tipo": "spot"})[0] == 409)
+    c.pedir("PUT", f"/api/plan/{cid}/opciones", {"duracion_spot": 10, "duracion_cuna": 20, "n_copys": {"cm_video": 2}, "campana": "La sede de la Navidad"})
+    c.pedir("POST", f"/api/plan/{cid}/generar", {})
+    for _ in range(60):
+        e = c.pedir("GET", f"/api/plan/{cid}/estado")[1]
+        if e["estado"] in ("listo", "error"):
+            break
+        time.sleep(0.5)
+    d = c.pedir("GET", f"/api/plan/{cid}")[1]
+    paso("La redacción del cuadro termina con textos de muestra", e["estado"] == "listo" and all(p["origen"] == "muestra" and p["copy"] for p in d["piezas"]), e["estado"])
+    paso("Los textos de muestra caben en los límites del Excel", all(len(p["copy"].get(f["clave"], "")) <= f["max"] for p in d["piezas"] for f in p["campos"] if f.get("limite")))
+    story = d["piezas"][1]
+    st, z = c.pedir("PUT", f"/api/plan/{cid}/piezas/{story['id']}", {"campos": {"p_titulo": "x" * 45}})
+    paso("Un título más largo de lo que admite el formato queda marcado", st == 200 and any("admite 40" in a for a in z["avisos"]), str(z.get("avisos")))
+    paso("El cuadro no arma Excel: se entrega en PPT", c.pedir("POST", f"/api/plan/{cid}/exportar", {})[0] == 404)
+    paso("Da el check en el cuadro", c.pedir("POST", f"/api/plan/{cid}/aprobar", {})[0] == 200)
+    st, datos = c.pedir("GET", f"/api/plan/{cid}/ppt", crudo=True)
+    from pptx import Presentation
+    prs = Presentation(io.BytesIO(datos)) if st == 200 else None
+    textos = [" ".join(sh.text_frame.text for sh in sl.shapes if sh.has_text_frame) for sl in prs.slides] if prs else []
+    tablas = sum(1 for sl in prs.slides for sh in sl.shapes if sh.has_table) if prs else 0
+    paso("PPT del cuadro: portada, una tabla por plataforma, una lámina por formato y gracias", len(textos) == 11 and tablas == 4 and "La sede de la Navidad" in textos[0]
+         and any("CM-NAVIDAD_PRUEBA_META_STORY_9-16" in t for t in textos) and "Gracias" in textos[-1], f"{len(textos)} láminas, {tablas} tablas")
+    formatos = [sl for sl, t in zip(prs.slides, textos) if "CM-NAVIDAD_PRUEBA_" in t]
+    paso("Cada formato está armado con formas de PowerPoint (marco, espacio de la imagen y textos)", len(formatos) == 5
+         and all(sum(1 for sh in sl.shapes if sh.shape_type == 1) >= 3 for sl in formatos))
+    # permisos: el cuadro tiene su propio módulo
+    for usuario, acceso in (("solo.fds", {"jumbo": ["plan_medios"]}), ("solo.cuadro", {"jumbo": ["cuadro_jumbo"]})):
+        clave = secrets.token_urlsafe(12) + "Aa1"
+        c.pedir("POST", "/api/usuarios", {"usuario": usuario, "nombre": usuario, "correo": f"{usuario}@example.com", "clave": clave, "rol": "usuario", "acceso": acceso})
+        u = Cliente(c.base)
+        u.token = u.pedir("POST", "/api/login", {"usuario": usuario, "clave": clave})[1]["token"]
+        u.token = u.pedir("POST", "/api/cambiar-clave", {"actual": clave, "nueva": secrets.token_urlsafe(12) + "Bb2"})[1]["token"]
+        cuadro_ok = usuario == "solo.cuadro"
+        paso(f"{usuario}: {'entra' if cuadro_ok else 'no entra'} al cuadro", (u.pedir("GET", "/api/plan?cliente=jumbo&modulo=cuadro")[0] == 200) == cuadro_ok
+             and (u.pedir("GET", f"/api/plan/{cid}")[0] == 200) == cuadro_ok)
+        paso(f"{usuario}: {'no entra' if cuadro_ok else 'entra'} a Dinámicas FDS", (u.pedir("GET", "/api/plan?cliente=jumbo")[0] == 200) != cuadro_ok
+             and (u.pedir("GET", f"/api/plan/{pid_plan}")[0] == 200) != cuadro_ok)
+
+
 def main():
     migracion()
     tmp = Path(tempfile.mkdtemp(prefix="humo-plan-"))
@@ -215,7 +304,7 @@ def main():
         st, r = c.pedir("POST", "/api/cambiar-clave", {"actual": temporal, "nueva": nueva})
         c.token = r["token"]
         jumbo = next((k for k in c.pedir("GET", "/api/yo")[1]["clientes"] if k["slug"] == "jumbo"), None)
-        paso("Jumbo tiene el módulo plan_medios", bool(jumbo) and [m["id"] for m in jumbo["modulos"]] == ["plan_medios"])
+        paso("Jumbo tiene el módulo plan_medios", bool(jumbo) and [m["id"] for m in jumbo["modulos"]] == ["plan_medios", "cuadro_jumbo"], str([m["id"] for m in (jumbo or {}).get("modulos", [])]))
         paso("La configuración de la IA responde y no hay llave", c.pedir("GET", "/api/ia")[1].get("configurada") is False)
         paso("El backup está en 30 días", c.pedir("GET", "/api/plan-backup")[1]["dias"] == 30)
         st, r = c.pedir("POST", "/api/plan", archivo=("humo.xlsx", libro()))
@@ -252,6 +341,7 @@ def main():
         paso("La lista de PPT de Tarjeta responde y no mezcla los planes de Jumbo", st == 200 and lista == [], f"{st}")
         paso("Armar una PPT de Tarjeta con una generación que no existe: 404", c.pedir("POST", "/api/plan/tarjeta", {"campana_id": 99999})[0] == 404)
         paso("Backup: nada que mover en un plan nuevo", c.pedir("POST", "/api/plan-backup/ejecutar", {})[1].get("planes") == 0)
+        cuadro(c, pid)
         metro(c, pid)
         print("\nTodo bien.")
     finally:

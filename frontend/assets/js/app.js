@@ -1322,6 +1322,14 @@ async function rutear() {
       return (await import('./plantillas.js' + V)).montar(ctxModulo());
     }
     if (h.startsWith('#/ppt')) { if (!tengo('generar')) return go('#/'); enTarjeta(); return (await import('./plan.js' + V)).montar(ctxModulo(), h); }
+    if (h.startsWith('#/cm') || h.startsWith('#/m/cuadro_jumbo')) {
+      // el cuadro de materiales de Jumbo: el motor del plan de medios con su propio módulo (el enlace viejo «En proceso» lleva aquí)
+      const conCuadro = (yo.clientes || []).filter(c => c.modulos.some(x => x.id === 'cuadro_jumbo'));
+      if (!conCuadro.length) return go('#/');
+      if (h.startsWith('#/m/')) return go('#/cm');
+      if (!conCuadro.some(c => c.slug === clienteSlug)) elegirCliente(conCuadro[0].slug);
+      return (await import('./plan.js' + V)).montar(ctxModulo(), h);
+    }
     if (h.startsWith('#/plan')) {
       // el plan de medios es de Jumbo y de Metro: se queda en el cliente activo si lo tiene; si no, el primero que lo tenga
       const conPlan = (yo.clientes || []).filter(c => c.modulos.some(x => x.id === 'plan_medios'));

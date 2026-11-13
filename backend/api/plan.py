@@ -1,5 +1,6 @@
 """Rutas del plan de medios (Jumbo y Metro) y de la configuración de la IA."""
 from __future__ import annotations
+import json
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Response, UploadFile
@@ -10,7 +11,7 @@ from pydantic import BaseModel
 from .. import ajustes, clientes
 from ..auth import seguridad as seg
 from ..db.conexion import db
-from ..core import plan_ia as IA, plan_marca as PM, plan_plantillas as PL, plan_servicio as S
+from ..core import plan_cm as CM, plan_ia as IA, plan_marca as PM, plan_plantillas as PL, plan_servicio as S
 
 router = APIRouter()
 # Cada plan es de un cliente: el plan de medios es de Jumbo o de Metro y la PPT de ofertas es de Tarjeta Cencosud. Quien entra a un plan necesita
@@ -19,15 +20,20 @@ MODULO_DE_CLIENTE = {**{m: "plan_medios" for m in PM.MARCAS}, "tarjeta": "genera
 
 
 def PLAN(request: Request, u: dict = Depends(seg.operador)) -> dict:
+    """El cuadro de materiales usa el mismo motor, pero su módulo es otro: un plan cuya biblia es el cuadro (o la lista y la subida con
+    ?modulo=cuadro) pide el módulo del cuadro de esa marca, no el del plan de medios."""
     pid = request.path_params.get("pid")
     cliente = request.query_params.get("cliente", "jumbo")
+    cuadro = request.query_params.get("modulo") == "cuadro"
     if pid is not None:
         with db() as c:
-            r = c.execute("SELECT cliente FROM plan WHERE id=?", (pid,)).fetchone()
+            r = c.execute("SELECT cliente, meta FROM plan WHERE id=?", (pid,)).fetchone()
         cliente = r["cliente"] if r else "jumbo"
-    if cliente not in MODULO_DE_CLIENTE:
+        cuadro = bool(r) and json.loads(r["meta"] or "{}").get("biblia") == CM.BIBLIA
+    modulo = CM.MODULO.get(cliente) if cuadro else MODULO_DE_CLIENTE.get(cliente)
+    if not modulo:
         raise HTTPException(422, "Cliente no válido.")
-    if u["admin"] or clientes.puede(u["acceso"], MODULO_DE_CLIENTE[cliente], cliente):
+    if u["admin"] or clientes.puede(u["acceso"], modulo, cliente):
         return u
     raise HTTPException(403, "No tienes permiso para esto.")
 
@@ -79,8 +85,8 @@ class Generar(BaseModel):
 
 
 @router.get("/api/plan")
-def lista(cliente: str = "jumbo", u: dict = Depends(PLAN)):
-    return S.listar(cliente)
+def lista(cliente: str = "jumbo", modulo: str = "", u: dict = Depends(PLAN)):
+    return S.listar(cliente, cuadro=modulo == "cuadro")
 
 
 class PlanTarjeta(BaseModel):
@@ -99,8 +105,11 @@ def crear_tarjeta(d: PlanTarjeta, u: dict = Depends(TARJETA)):
 
 
 @router.post("/api/plan", dependencies=CSRF)
-async def subir(archivo: UploadFile = File(...), biblia: str = Form("electro"), desde: str = Form(""), hasta: str = Form(""), cliente: str = "jumbo", u: dict = Depends(PLAN)):
-    # `cliente` va en la URL (?cliente=metro): es el mismo valor con el que PLAN revisó el permiso
+async def subir(archivo: UploadFile = File(...), biblia: str = Form("electro"), desde: str = Form(""), hasta: str = Form(""), cliente: str = "jumbo",
+                modulo: str = "", u: dict = Depends(PLAN)):
+    # `cliente` y `modulo` van en la URL (?cliente=metro, ?modulo=cuadro): son los valores con los que PLAN revisó el permiso
+    if (biblia == CM.BIBLIA) != (modulo == "cuadro"):
+        raise HTTPException(422, "El cuadro de materiales se sube desde su módulo.")
     datos = await archivo.read()
     try:
         pid = await run_in_threadpool(S.crear, archivo.filename or "plan.xlsx", datos, u["id"], biblia, cliente, desde, hasta)
