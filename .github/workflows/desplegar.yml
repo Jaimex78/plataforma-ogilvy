@@ -1,0 +1,86 @@
+# Cada push a main: pruebas y, si pasan, despliegue en plataformas.colombiaogilvy.com.
+# El servidor recibe el código de este commit (git archive) y lo publica con deploy/desplegar.sh.
+# Ver docs/DESPLIEGUE.md.
+name: Desplegar
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# Nunca dos despliegues a la vez; el segundo espera al primero.
+concurrency:
+  group: despliegue-produccion
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  pruebas:
+    name: Pruebas
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - name: Dependencias
+        run: pip install -r requirements.txt pytest httpx
+      - name: Pruebas (cada archivo por separado: comparten la variable TARJETA_DATA)
+        run: |
+          set -e
+          for t in $PRUEBAS; do
+            echo "::group::$t"
+            TARJETA_DATA="$(mktemp -d)" python -m pytest -q -p no:warnings "$t"
+            echo "::endgroup::"
+          done
+        env:
+          # Las que no dependen de datos de clientes (samples/ no está en git).
+          PRUEBAS: >-
+            tests/test_clientes.py
+            tests/test_plan.py
+            tests/test_dashboard.py
+            tests/test_bitacora.py
+            tests/test_campana_creativo.py
+            tests/test_cruce_volante.py
+            tests/test_interfaz.py
+            tests/test_invitaciones.py
+            tests/test_libros.py
+            tests/test_plantillas.py
+            tests/test_ppt_tarjeta.py
+            tests/test_puntos.py
+            tests/test_subidas.py
+
+  desplegar:
+    name: Desplegar en el servidor
+    needs: pruebas
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Paquete del commit
+        run: git archive --format=tar -o paquete.tar HEAD backend frontend config requirements.txt tools
+      - name: Llave de despliegue
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$LLAVE" > ~/.ssh/despliegue
+          chmod 600 ~/.ssh/despliegue
+          printf '%s\n' "$HUELLA" > ~/.ssh/known_hosts
+        env:
+          LLAVE: ${{ secrets.SSH_LLAVE_DESPLIEGUE }}
+          HUELLA: ${{ secrets.SSH_KNOWN_HOSTS }}
+      - name: Publicar
+        run: |
+          ssh -i ~/.ssh/despliegue -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=20 \
+            "$USUARIO@$SERVIDOR" "desplegar $GITHUB_SHA $GITHUB_ACTOR" < paquete.tar
+        env:
+          USUARIO: ${{ secrets.SERVIDOR_USUARIO }}
+          SERVIDOR: ${{ secrets.SERVIDOR_HOST }}
+      - name: Comprobar el sitio público
+        run: curl -fsS -o /dev/null -w "plataformas.colombiaogilvy.com respondió %{http_code}\n" https://plataformas.colombiaogilvy.com/
+      - name: Limpiar la llave
+        if: always()
+        run: rm -f ~/.ssh/despliegue

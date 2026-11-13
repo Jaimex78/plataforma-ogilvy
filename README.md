@@ -1,57 +1,72 @@
-# Plataforma Tarjeta Cencosud · Ogilvy
+# Plataforma Ogilvy
 
-Cruza las capturas que manda Cencosud con la matriz aprobada y entrega al equipo de Tarjeta Cencosud
-una matriz nueva, solo con las columnas de TMC. Primero local, después servidor. Con login.
+Plataforma interna de Ogilvy Colombia en **https://plataformas.colombiaogilvy.com**. Un solo ingreso y, por
+cliente, su logo, sus colores y sus módulos: Tarjeta Cencosud (cruce de capturas con la matriz aprobada),
+Puntos (cuadro de materiales y KV), Jumbo y Metro (Dinámicas FDS, plan de medios, cuadro de materiales),
+Creativo, Reportes, Historial y Administración.
 
-Plan completo en el vault: `30-Proyectos/Plataforma Puntos Cencosud/`.
+FastAPI + SQLite en el servidor, HTML y JavaScript sin compilar en el navegador.
+
+## Cómo se trabaja
+
+**Todo cambio pasa por este repositorio.** Nadie sube archivos directo al servidor: lo que se suba a mano
+se pierde en el siguiente despliegue.
+
+1. Crea una rama desde `main` (`git switch -c mi-cambio`), haz tus commits y pruébalo en tu equipo.
+2. Abre un pull request hacia `main` y pide revisión.
+3. Al unir a `main`, GitHub Actions corre las pruebas y, si pasan, **publica solo** en el servidor con ese
+   commit. El avance se ve en la pestaña **Actions**; la versión publicada queda en `VERSION` en el servidor.
+
+Detalle del despliegue, cómo volver atrás y qué hacer si falla: [docs/DESPLIEGUE.md](docs/DESPLIEGUE.md).
 
 ## Estructura
 
 ```
 backend/
-  api/        rutas FastAPI (campañas, cargas, cruces, exportación)
-  auth/       login, sesiones, roles, auditoría
-  core/       ingesta de matriz, PDF, capturas; cruce; exportación
+  api/        rutas FastAPI por módulo (campañas, plan de medios, Puntos, dashboard)
+  auth/       ingreso, sesiones, roles y auditoría
+  core/       lógica de cada módulo (cruce, plan de medios, cuadros, PPT y Excel)
   db/         esquema SQLite y migraciones
-frontend/     React + Vite con el Ogilvy Design System
-config/       plantilla de salida y reglas editables (YAML)
-samples/      casos reales para probar (no se versionan)
-tests/        pruebas contra los casos de samples/
-tools/        scripts de apoyo (viabilidad, calibración)
-docs/         notas técnicas
-data/         cargas, exportaciones, logs y base de datos locales (no se versionan)
+  clientes.py clientes, colores y catálogo de módulos
+frontend/
+  index.html  una sola página
+  assets/     js/ (un archivo por módulo), css/, logos por cliente
+config/       plantillas de salida y reglas editables (YAML)
+deploy/       script de despliegue que corre en el servidor
+tests/        pruebas (pytest)
+tools/        scripts de apoyo (prueba de humo, demo, capturas, plantillas)
+docs/         notas técnicas y guía de despliegue
+data/         base, cargas y exportaciones locales (no se versiona)
+samples/      casos reales de clientes (no se versionan)
 ```
 
-## Cómo arrancar
-
-Doble clic en `run.command` (o `.venv/bin/python -m backend.main`). Se abre `http://127.0.0.1:8770`.
-
-Primer arranque: se crea el usuario `admin` y su contraseña temporal queda en `data/ADMIN-INICIAL.txt`.
-La plataforma pide cambiarla al entrar. Bórralo después.
-
-## Flujo y roles
-
-- **Tarjeta**: elige Jumbo o Metro, sube capturas y .zip, escoge la matriz de la biblioteca, verifica solo lo dudoso y descarga.
-- **Catalogos**: sube las matrices aprobadas a la biblioteca (por mes y año) y edita, reemplaza o quita las que subió.
-- **Administrador**: crea usuarios, ve la actividad y configura seguridad, columnas, umbral de verificación y retención.
-
-## Pruebas y herramientas
+## Cómo arrancar en tu equipo
 
 ```bash
-.venv/bin/python -m pytest tests/test_flujo.py -s            # punta a punta con samples/caso-01 (unos 90 s)
-.venv/bin/python tools/prototipo_cruce.py samples/caso-01-octavilla-18-20-sept   # detalle del cruce por captura
-.venv/bin/python tools/sembrar_demo.py /ruta/demo            # instancia de demo con usuarios, biblioteca y una generación
-.venv/bin/pip install playwright                              # solo para las dos siguientes (usa tu Chrome)
-.venv/bin/python tools/capturas_plataforma.py /ruta/demo docs/presentacion-plan/img/plataforma   # capturas reales para la presentación
-.venv/bin/python tools/capturar_presentacion.py              # renderiza cada lámina a PNG
+python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+.venv/bin/python -m backend.main        # abre http://127.0.0.1:8770
 ```
 
-## Presentación del plan
+El primer arranque crea el usuario `admin` y deja su contraseña temporal en `data/ADMIN-INICIAL.txt`.
+La plataforma pide cambiarla al entrar; borra ese archivo después.
 
-`docs/presentacion-plan/index.html` (ábrela en Chrome; flechas para navegar, F para pantalla completa) y `Plataforma-Puntos-Plan.pdf`.
-Usa capturas reales de la plataforma.
+Los logos e ilustraciones de Ogilvy (`frontend/assets/ogilvy/`) no van en git: son material de la empresa.
 
-## Estado
+## Pruebas
 
-Versión local funcionando con el caso 01 (Jumbo 10 de 10, Metro 11 de 11 en primera opción). Falta un segundo caso, medir contra
-la PPT de Puntos y resolver el OCR para servidor Linux. Plan y decisiones en el vault.
+Cada archivo por separado (comparten la variable `TARJETA_DATA`):
+
+```bash
+TARJETA_DATA=$(mktemp -d) .venv/bin/python -m pytest -q tests/test_plan.py
+TARJETA_DATA=$(mktemp -d) .venv/bin/python -m pytest -q tests/test_clientes.py
+```
+
+Las mismas que corre GitHub Actions están en `.github/workflows/desplegar.yml`. Algunas usan casos de
+`samples/`, que no están en el repositorio: esas se saltan o se corren solo en el equipo que tiene los datos.
+
+## Reglas de la casa
+
+- Textos de la interfaz en español, sin guiones largos.
+- Datos de clientes, bases, claves y material de Ogilvy fuera del repositorio (ver `.gitignore`).
+- Una plataforma, varios clientes: un cliente nuevo se agrega en Administración > Clientes; un módulo nuevo,
+  en `MODULOS` de `backend/clientes.py` más su vista en `frontend/assets/js/`.
