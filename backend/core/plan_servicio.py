@@ -16,7 +16,7 @@ from pathlib import Path
 
 from .. import config
 from ..db.conexion import db
-from . import (plan_aprendizaje as AP, plan_branding as B, plan_excel as X, plan_export as XE, plan_ia as IA, plan_marca as PM, plan_ppt as PPT, plan_look as LK, plan_ppt_cliente as PPTC, plan_ppt_tarjeta as PPTT,
+from . import (plan_aprendizaje as AP, plan_branding as B, plan_cm as CM, plan_excel as X, plan_export as XE, plan_ia as IA, plan_marca as PM, plan_ppt as PPT, plan_look as LK, plan_ppt_cliente as PPTC, plan_ppt_tarjeta as PPTT,
                plan_referencias as RF, plan_tarjeta as PT, plan_wire as W, plan_wire_tarjeta as WT, plan_word as WD)
 
 ESQUEMA = """
@@ -32,7 +32,7 @@ CREATE TABLE IF NOT EXISTS plan_pieza(
   actualizado REAL, versiones TEXT NOT NULL DEFAULT '[]');
 CREATE INDEX IF NOT EXISTS ix_plan_pieza ON plan_pieza(plan_id, orden);
 """
-TIPOS_COPY = ("spot", "cuna", "digital", "social", "whatsapp", "mail")
+TIPOS_COPY = ("spot", "cuna", "digital", "social", "whatsapp", "mail", *CM.TIPOS)
 MAX_COPYS = 5          # opciones de copy que se pueden pedir por categoría
 OPCIONES_DEFECTO = {"duracion_spot": 10, "duracion_cuna": 20, "tono": "defecto", "tono_texto": "", "instrucciones": "",
                     "n_copys": {t: 1 for t in TIPOS_COPY}, "campana": ""}
@@ -93,6 +93,8 @@ def _plan_row(c, pid: int):
 
 
 def _titulo(dinamicas: list[list[dict]], tipo: str, hoja: str) -> str:
+    if tipo in CM.TIPOS:
+        return CM.titulo(dinamicas[0][0])
     if tipo == "tarjeta_portada":
         return "Portada de la campaña"
     if tipo == "tarjeta":
@@ -109,6 +111,8 @@ def _titulo(dinamicas: list[list[dict]], tipo: str, hoja: str) -> str:
 
 def _resumen_dinamica(g: list[dict]) -> dict:
     b = g[0]
+    if b.get("biblia") == CM.BIBLIA:      # una fila del cuadro de materiales: el formato con sus especificaciones, tal cual
+        return dict(b)
     if b.get("biblia") == "tarjeta":
         return {"llamado": False, "no": b.get("pagina") or "", "seccion": "", "marca": "", "nombre": str(b.get("producto") or ""), "texto": "", "bullets": [],
                 "pvp_regular": None, "pvp_oferta": None, "pvp_tmc": b.get("pvp_tmc"), "unidades": b.get("unidades") or "", "garantia": "",
@@ -137,6 +141,8 @@ def _resumen_copy(tipo: str, copy: dict) -> str:
         t = " · ".join(x for x in (copy.get("ap_titular"), copy.get("pr_titular")) if x)
     elif tipo == "social":
         t = " · ".join(x for x in (copy.get("vp_titulo"), copy.get("sr_1_pantalla")) if x)
+    elif tipo in CM.TIPOS:
+        t = CM.resumen(copy)
     else:
         t = " · ".join(x for x in (copy.get("asunto"), copy.get("hero_titular")) if x)
     t = re.sub(r"\s+", " ", t or "").strip()
@@ -186,7 +192,7 @@ def pieza_json(r, defectos: dict | None = None) -> dict:
     out = {"id": r["id"], "orden": r["orden"], "hoja": r["hoja"], "tipo": tipo, "tipo_nombre": X.TIPOS.get(tipo, tipo),
            "con_copy": tipo in X.CON_COPY, "titulo": _titulo(din, tipo, r["hoja"]), "estado": r["estado"], "mensaje": r["mensaje"],
            "origen": r["origen"], "avisos": json.loads(r["avisos"] or "[]"), "copy": copy,
-           "campos": IA.campos_de(tipo, n_bl), "wireframe": tipo in ("digital", "social", "whatsapp", "mail", "tarjeta", "tarjeta_portada"), "ia": tipo not in PT.TIPOS,
+           "campos": CM.campos_pieza(tipo, din[0][0]) if tipo in CM.TIPOS else IA.campos_de(tipo, n_bl), "wireframe": tipo in ("digital", "social", "whatsapp", "mail", "tarjeta", "tarjeta_portada"), "ia": tipo not in PT.TIPOS,
            "formatos": ["historia", "post"] if tipo in ("tarjeta", "tarjeta_portada") else [], "version": int((r["actualizado"] or 0) * 1000),
            "slot": min(r["slot"] or 0, max(len(alts) - 1, 0)),
            "alternativas": [{"slot": i, "origen": a["origen"], "resumen": _resumen_copy(tipo, a["copy"])} for i, a in enumerate(alts)] if len(alts) > 1 else [],
@@ -218,13 +224,15 @@ def detalle(pid: int) -> dict:
             "descartadas_despues": sum(1 for d in m.get("descartadas", []) if str(d.get("agrupado", "")).startswith("Después del")), "descartadas_detalle": m.get("descartadas", [])[:60],
             "avisos": m.get("avisos", []), "ignoradas": m.get("ignoradas", []), "opciones": {**OPCIONES_DEFECTO, **m.get("opciones", {})},
             "marca": PM.de(p["cliente"])["nombre"] if p["cliente"] in PM.MARCAS else "", "tonos": IA.tonos(p["cliente"]), "max_copys": MAX_COPYS, "branding": _branding_publico(m), "referencias": _referencias_publicas(m), "referencias_max": RF.MAX_ARCHIVOS, "ia_activa": bool(IA.clave()),
-            "tipos": {k: v for k, v in X.TIPOS.items() if k not in PT.TIPOS}, "piezas": piezas}
+            "tipos": {k: v for k, v in X.TIPOS.items() if k not in PT.TIPOS and k not in CM.TIPOS}, "campana_excel": m.get("campana_excel", ""), "piezas": piezas}
 
 
-def listar(cliente: str = "jumbo") -> list[dict]:
+def listar(cliente: str = "jumbo", cuadro: bool = False) -> list[dict]:
+    """Los planes de la marca. Los cuadros de materiales tienen su propia lista (su módulo es otro)."""
     with db() as c:
         out = []
-        for p in c.execute("SELECT p.*, u.nombre AS autor FROM plan p LEFT JOIN usuario u ON u.id=p.creado_por WHERE p.cliente=? AND p.oculto_en IS NULL ORDER BY p.creado_en DESC LIMIT 100", (cliente,)):
+        for p in c.execute("SELECT p.*, u.nombre AS autor FROM plan p LEFT JOIN usuario u ON u.id=p.creado_por WHERE p.cliente=? AND p.oculto_en IS NULL "
+                           "AND (COALESCE(json_extract(p.meta, '$.biblia'), '') = ?) = ? ORDER BY p.creado_en DESC LIMIT 100", (cliente, CM.BIBLIA, int(cuadro))):
             n = c.execute("SELECT COUNT(*) FROM plan_pieza WHERE plan_id=?", (p["id"],)).fetchone()[0]
             out.append({"id": p["id"], "nombre": p["nombre"], "autor": p["autor"], "creado_en": p["creado_en"], "estado": p["estado"],
                         "piezas": n, "exportado_en": p["exportado_en"], "biblia": _meta(p).get("biblia", "electro"),
@@ -286,7 +294,9 @@ def _meta_de(r: dict, tipos: dict, opciones: dict, biblia: str = "electro") -> d
 def crear(nombre: str, contenido: bytes, usuario_id: int, biblia: str = "electro", cliente: str = PM.DEFECTO, desde: str = "", hasta: str = "") -> int:
     if cliente not in PM.MARCAS:
         raise ErrorPlan("Ese cliente no tiene plan de medios.")
-    if biblia not in X.BIBLIAS:
+    if biblia == CM.BIBLIA and cliente not in CM.MODULO:
+        raise ErrorPlan("Esa marca no tiene cuadro de materiales.")
+    if biblia not in X.BIBLIAS and biblia != CM.BIBLIA:
         raise ErrorPlan("Elige primero si el Excel es de Electro, de Food o el calendario del mes.")
     try:
         desde_d = date.fromisoformat(desde) if desde else None       # sin día, un calendario del mes toma desde hoy
@@ -314,16 +324,23 @@ def crear(nombre: str, contenido: bytes, usuario_id: int, biblia: str = "electro
     ruta = carpeta / f"{int(time.time())}-{seguro}"
     ruta.write_bytes(contenido)
     try:
-        r, piezas = _leer_con_tipos(ruta, {}, biblia, cliente, desde_d, hasta_d)
+        if biblia == CM.BIBLIA:
+            r = CM.leer(ruta, PM.de(cliente)["nombre"])
+            piezas = r["piezas"]
+        else:
+            r, piezas = _leer_con_tipos(ruta, {}, biblia, cliente, desde_d, hasta_d)
     except ValueError as e:
         ruta.unlink(missing_ok=True)
         raise ErrorPlan(str(e))
     # si todas las piezas de un medio traen la misma duración («10 segundos»), el plan nace con ella
     opciones = {**OPCIONES_DEFECTO, **PM.de(cliente).get("opciones", {}), **{f"duracion_{k}": v for k, v in (r.get("duraciones") or {}).items()}}
     with db() as c:
+        meta = _meta_de(r, {}, opciones, biblia)
+        if biblia == CM.BIBLIA:
+            meta["campana_excel"] = r.get("campana", "")
         cur = c.execute("INSERT INTO plan(cliente,nombre,ruta,creado_por,creado_en,meta) VALUES(?,?,?,?,?,?)",
                         (cliente, Path(nombre).name, str(ruta), usuario_id, time.time(),
-                         json.dumps(_meta_de(r, {}, opciones, biblia), ensure_ascii=False, default=str)))
+                         json.dumps(meta, ensure_ascii=False, default=str)))
         pid = cur.lastrowid
         _guardar_piezas(c, pid, piezas)
     return pid
@@ -403,6 +420,8 @@ def cambiar_tipo(pid: int, hoja: str, tipo: str):
         if p["estado"] != "limpio":
             raise ErrorPlan("El tipo de hoja solo se cambia antes de generar. Sube el archivo de nuevo si necesitas otro.", 409)
         m = _meta(p)
+        if m.get("biblia") == CM.BIBLIA:
+            raise ErrorPlan("En el cuadro de materiales cada formato ya sabe qué es: no hay tipo de hoja que cambiar.", 409)
         tipos = {**m.get("tipos", {}), hoja: tipo}
         r, piezas = _leer_con_tipos(Path(p["ruta"]), tipos, m.get("biblia", "electro"), p["cliente"], _desde_de(m), _hasta_de(m))
         if hoja not in {h["nombre"] for h in r["hojas"]}:
@@ -1128,6 +1147,8 @@ def exportar(pid: int, por: str = "") -> Path:
         defectos = _defectos(c, pid)
     if _meta(p).get("biblia") == "tarjeta":
         raise ErrorPlan("El Excel de las dinámicas de Tarjeta se descarga desde su generación. Aquí se arma la PPT.", 404)
+    if _meta(p).get("biblia") == CM.BIBLIA:
+        raise ErrorPlan("El cuadro de materiales se entrega en PPT.", 404)
     if not any(r["copy"] for r in filas if r["tipo"] in X.CON_COPY) and any(r["tipo"] in X.CON_COPY for r in filas):
         raise ErrorPlan("Primero genera las propuestas de copy.")
     piezas = _piezas_de_salida(filas, defectos)
@@ -1199,6 +1220,11 @@ def ppt(pid: int, formatos: list[str] | None = None, con_look: bool = False) -> 
         return datos, PPTT.nombre_descarga(p["nombre"], con_look)
     if con_look:
         raise ErrorPlan("El look solo aplica a la PPT de ofertas de Tarjeta.", 404)
+    if m.get("biblia") == CM.BIBLIA:
+        from . import plan_ppt_cm as PPTCM
+        datos = PPTCM.construir({"nombre": p["nombre"], "marca": p["cliente"], "campana": opc["campana"], "campana_excel": m.get("campana_excel", ""),
+                                 "duracion_spot": opc["duracion_spot"]}, _piezas_de_salida(filas, defectos))
+        return datos, PPTCM.nombre_descarga(m.get("campana_excel") or p["nombre"], p["cliente"])
     datos = PPT.construir({"nombre": p["nombre"], "marca": p["cliente"], "biblia": m.get("biblia", "electro"), "campana": opc["campana"], "duracion_spot": opc["duracion_spot"],
                            "duracion_cuna": opc["duracion_cuna"], "aprobado": a, "referencias": _referencias_para_ppt(pid, m)}, _piezas_de_salida(filas, defectos))
     return datos, PPT.nombre_descarga(p["nombre"], m.get("biblia", "electro"), p["cliente"])

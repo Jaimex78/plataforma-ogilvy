@@ -20,8 +20,8 @@ MODULOS = {
     "plantillas":      {"nombre": "Plantillas",         "grupo": "Generar",     "icono": "plantillas", "vista": "#/plantillas", "listo": True},
     "creativo":        {"nombre": "PNG finales y PPT",  "grupo": "Equipo Creativo", "icono": "plan",  "vista": "#/creativo",    "listo": True},
     "cuadro_materiales": {"nombre": "Cuadro de materiales", "grupo": "Generar", "icono": "plan",     "vista": "#/cuadro",      "listo": True},
-    # El cuadro de materiales de Jumbo todavía no existe: queda reservado (muestra «En proceso») hasta que se construya.
-    "cuadro_jumbo":    {"nombre": "Cuadro de materiales", "grupo": "Generar", "icono": "plan",     "vista": "#/m/cuadro_jumbo", "listo": False},
+    # El cuadro de materiales de Jumbo: del Excel de formatos a la propuesta de copy de cada uno (el motor del plan de medios, ver plan_cm).
+    "cuadro_jumbo":    {"nombre": "Cuadro de materiales", "grupo": "Generar", "icono": "plan",     "vista": "#/cm", "listo": True},
 }
 
 # Nombre propio de un módulo dentro de un cliente: el menú, las tarjetas y los accesos lo muestran así. El mismo módulo

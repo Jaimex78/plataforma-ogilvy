@@ -15,7 +15,7 @@ from pathlib import Path
 
 import openpyxl
 
-from . import plan_marca as PM
+from . import plan_cm as CM, plan_marca as PM
 from .excel_ligero import abrir as abrir_libro
 from .texto import norm
 
@@ -59,9 +59,11 @@ TIPOS = {
     "social": "Redes sociales",
     # las piezas de Tarjeta Cencosud (plan_tarjeta): no son hojas de un Excel, salen de las generaciones
     "tarjeta": "Dinámica", "tarjeta_portada": "Portada",
+    # los formatos del cuadro de materiales (plan_cm): cada fila de su Excel es una pieza
+    **CM.TIPOS,
 }
 # Los tipos para los que la plataforma propone copy.
-CON_COPY = ("spot", "cuna", "digital", "social", "whatsapp", "mail", "tarjeta", "tarjeta_portada")
+CON_COPY = ("spot", "cuna", "digital", "social", "whatsapp", "mail", "tarjeta", "tarjeta_portada", *CM.TIPOS)
 
 
 def _t(v) -> str:
