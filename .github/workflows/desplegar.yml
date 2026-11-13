@@ -29,7 +29,7 @@ jobs:
           cache: pip
       - name: Dependencias
         run: pip install -r requirements.txt pytest httpx
-      - name: Pruebas (cada archivo por separado: comparten la variable TARJETA_DATA)
+      - name: "Pruebas, cada archivo por separado (comparten la variable TARJETA_DATA)"
         run: |
           set -e
           for t in $PRUEBAS; do
