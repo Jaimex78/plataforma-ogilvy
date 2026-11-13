@@ -672,7 +672,9 @@ def test_opciones_de_copy_por_categoria_y_el_excel_usa_la_elegida(admin, monkeyp
     c = _usuario(admin, "plan10", {"jumbo": ["plan_medios"]})
     pid = c.post("/api/plan", files={"archivo": ("p.xlsx", _libro(), "application/octet-stream")}, headers=H).json()["id"]
     d = c.get(f"/api/plan/{pid}").json()
-    assert d["opciones"]["n_copys"] == {"spot": 1, "cuna": 1, "digital": 1, "social": 1, "whatsapp": 1, "mail": 1} and d["max_copys"] == 5
+    # el cuadro de materiales de Jumbo suma sus cuatro categorías (cm_*)
+    assert d["opciones"]["n_copys"] == {"spot": 1, "cuna": 1, "digital": 1, "social": 1, "whatsapp": 1, "mail": 1,
+                                        "cm_coleccion": 1, "cm_imagen": 1, "cm_spot": 1, "cm_video": 1} and d["max_copys"] == 5
     op = f"/api/plan/{pid}/opciones"
     base = {"duracion_spot": 10, "duracion_cuna": 20}
     for malo in (0, 6, "tres"):

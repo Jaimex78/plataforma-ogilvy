@@ -168,12 +168,12 @@ def test_respaldos_de_la_base(admin):
     assert pe.get("/api/respaldos").status_code == 403 and pe.post("/api/respaldos", headers=H).status_code == 403
 
 
-def test_jumbo_llama_dinamicas_fds_a_su_plan_y_tiene_el_cuadro_en_proceso(admin):
+def test_jumbo_llama_dinamicas_fds_a_su_plan_y_tiene_el_cuadro_de_materiales(admin):
     por_slug = {c["slug"]: c for c in admin.get("/api/yo").json()["clientes"]}
     jumbo = {m["id"]: m for m in por_slug["jumbo"]["modulos"]}
     assert jumbo["plan_medios"]["nombre"] == "Dinámicas FDS" and jumbo["plan_medios"]["listo"] is True
-    assert jumbo["cuadro_jumbo"]["nombre"] == "Cuadro de materiales" and jumbo["cuadro_jumbo"]["listo"] is False
-    assert jumbo["cuadro_jumbo"]["vista"] == "#/m/cuadro_jumbo"
+    assert jumbo["cuadro_jumbo"]["nombre"] == "Cuadro de materiales" and jumbo["cuadro_jumbo"]["listo"] is True
+    assert jumbo["cuadro_jumbo"]["vista"] == "#/cm"
     # el mismo módulo en Metro conserva su nombre, y Puntos tiene su propio cuadro de materiales
     assert {m["id"]: m["nombre"] for m in por_slug["metro"]["modulos"]} == {"plan_medios": "Plan de medios", "plantillas": "Plantillas"}
     assert {m["id"]: m["nombre"] for m in por_slug["puntos"]["modulos"]} == {"cuadro_materiales": "Cuadro de materiales"}
