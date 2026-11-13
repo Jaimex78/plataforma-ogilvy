@@ -13,7 +13,8 @@ push a main ─► GitHub Actions ─► pruebas ─► paquete (git archive) �
 2. **Paquete**: `git archive` de `backend frontend config requirements.txt tools` del commit.
 3. **Servidor** (`~/tarjetas-cencosud/desplegar.sh`, copia de `deploy/desplegar.sh`):
    - si hay un cruce, una redacción del plan o un cuadro en curso, espera hasta 10 minutos; si sigue
-     ocupado, no publica (vuelve a lanzar el despliegue más tarde);
+     ocupado, no publica (vuelve a lanzar el despliegue más tarde). Una tarea que no avanza nada en
+     2 minutos se da por colgada (quedó así por un reinicio anterior) y no frena el despliegue;
    - respalda la base en `respaldos/auto/antes-<commit>-<fecha>.sqlite` (quedan las últimas 20);
    - arma `app-nueva` desde cero con el paquete (lo que se borra en git también se borra allá) y le copia
      los logos de Ogilvy, que no van en git;

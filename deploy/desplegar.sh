@@ -42,26 +42,33 @@ head -c 300000000 > "$TMP/paquete.tar"
 tar -tf "$TMP/paquete.tar" > /dev/null 2>&1 || { log "El paquete llegó dañado."; anotar "fallo:paquete"; exit 4; }
 
 # 1. No cortar a nadie: un reinicio mata los cruces, las redacciones del plan y los cuadros en curso.
+#    Una tarea que no avanza en 2 minutos se da por colgada (quedó de un reinicio anterior): esa no frena.
 ocupado() {
   "$PY" - "$BASE/data/tarjeta.sqlite" <<'PYEOF'
 import sqlite3, sys
 c = sqlite3.connect(f"file:{sys.argv[1]}?mode=ro", uri=True)
-n = 0
+filas = []
 for tabla, estado in (("campana", "cruzando"), ("plan", "generando"), ("cuadro", "procesando")):
     try:
-        n += c.execute(f"SELECT COUNT(*) FROM {tabla} WHERE estado = ?", (estado,)).fetchone()[0]
+        filas += [f"{tabla}:{r[0]}:{r[1]}:{r[2]}" for r in c.execute(f"SELECT id, progreso, mensaje FROM {tabla} WHERE estado = ? ORDER BY id", (estado,))]
     except sqlite3.OperationalError:
         pass
-print(n)
+print(f"{len(filas)}|{'/'.join(filas)}")
 PYEOF
 }
+anterior=""; quietas=0; libre=0
 for _ in $(seq 1 30); do
-  n=$(ocupado)
-  [ "$n" = 0 ] && break
+  r=$(ocupado); n=${r%%|*}; huella=${r#*|}
+  if [ "$n" = 0 ]; then libre=1; break; fi
+  if [ "$huella" = "$anterior" ]; then quietas=$((quietas + 1)); else quietas=0; anterior="$huella"; fi
+  if [ "$quietas" -ge 6 ]; then
+    log "Hay $n tarea(s) marcadas en curso que no avanzan desde hace 2 minutos: quedaron colgadas de un reinicio anterior. Sigo."
+    libre=1; break
+  fi
   log "Hay $n tarea(s) en curso (cruce, redacción o cuadro). Espero 20 s…"
   sleep 20
 done
-if [ "$(ocupado)" != 0 ]; then
+if [ "$libre" != 1 ]; then
   log "La plataforma sigue ocupada después de 10 minutos. No despliego para no cortar a nadie: relanza el despliegue más tarde."
   anotar "aplazado:ocupada"
   exit 5
