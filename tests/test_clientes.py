@@ -45,7 +45,8 @@ def crear(admin, usuario, **kw):
 def test_clientes_iniciales_y_vista_del_admin(admin):
     yo = admin.get("/api/yo").json()
     slugs = [c["slug"] for c in yo["clientes"]]
-    assert slugs == ["tarjeta", "jumbo", "metro", "puntos"]
+    assert slugs == ["tarjeta", "jumbo", "metro", "puntos", "easy"]
+    assert [m["id"] for m in yo["clientes"][4]["modulos"]] == ["cuadro_easy"]   # Easy llegó con su cuadro de materiales (sin plan de medios)
     assert [m["id"] for m in yo["clientes"][1]["modulos"]] == ["plan_medios", "cuadro_jumbo"]   # Jumbo: sus dinámicas y el cuadro de materiales (en proceso)
     assert [m["id"] for m in yo["clientes"][2]["modulos"]] == ["plan_medios", "plantillas"]   # Metro llegó después, con el mismo módulo y sus plantillas de Excel
     assert [m["id"] for m in yo["clientes"][3]["modulos"]] == ["cuadro_materiales"]   # Puntos: su cuadro de materiales
