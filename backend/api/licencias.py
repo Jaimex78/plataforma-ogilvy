@@ -6,7 +6,7 @@ import threading
 import time
 from collections import deque
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
@@ -39,16 +39,19 @@ def _dentro_del_limite(ip: str | None) -> bool:
 
 
 @router.get("/api/licenses/verify")
-def verificar(request: Request, key: str = "", app: str = ""):
-    """Sin sesión: la usa el plugin. Siempre responde 200 con el mismo formato, salvo al pasarse del límite."""
+def verificar(request: Request, key: str = "", app: str = "", device: str = "", deviceName: str = ""):
+    """Sin sesión: la usa el plugin. Siempre responde 200 con el mismo formato, salvo al pasarse del límite.
+    device y deviceName son opcionales: con ellos la licencia queda amarrada al primer computador que la activa."""
     if not _dentro_del_limite(seg.ip_real(request)):
         return JSONResponse({"error": "Demasiadas consultas, inténtalo en un minuto"}, status_code=429)
-    return lic.verificar(key, app)
+    return lic.verificar(key, app, device, deviceName)
 
 
 # ---------- administración ----------
 class NuevaLicencia(BaseModel):
-    userId: int
+    userId: int | None = None                    # una persona de la plataforma (como en la primera versión)...
+    emails: list[str] | str | None = None        # ...o uno o varios correos (aunque no tengan cuenta)
+    name: str | None = None                      # nombre opcional cuando es un solo correo
     application: str
     expiresAt: str | None = None
     notes: str | None = None
@@ -67,8 +70,15 @@ def listar(u: dict = Depends(ADMIN)):
 
 @router.post("/api/licenses", dependencies=[Depends(seg.anti_csrf)])
 def crear(d: NuevaLicencia, u: dict = Depends(ADMIN)):
+    if d.emails:
+        r = lic.crear_por_correos(d.emails, d.application, d.expiresAt, d.notes, u["id"], d.name)
+        for n in r["created"]:
+            seg.auditar(u, "licencia_crear", n["application"], n["email"])
+        return r
+    if d.userId is None:
+        raise HTTPException(422, "Escribe al menos un correo o elige a una persona.")
     nueva = lic.crear(d.userId, d.application, d.expiresAt, d.notes, u["id"])
-    seg.auditar(u, "licencia_crear", nueva["application"], nueva["user"]["username"])
+    seg.auditar(u, "licencia_crear", nueva["application"], nueva["user"]["username"] or nueva["email"])
     return nueva
 
 
@@ -81,19 +91,26 @@ def editar(lid: str, d: CambiosLicencia, u: dict = Depends(ADMIN)):
     if cambios:
         que = [("activó" if cambios["isActive"] else "desactivó")] if "isActive" in cambios else []
         que += [n for k, n in (("expiresAt", "vencimiento"), ("notes", "notas")) if k in cambios]
-        seg.auditar(u, "licencia_editar", r["application"], r["user"]["username"] + " · " + ", ".join(que))
+        seg.auditar(u, "licencia_editar", r["application"], (r["user"]["username"] or r["email"]) + " · " + ", ".join(que))
     return r
 
 
 @router.post("/api/licenses/{lid}/regenerate", dependencies=[Depends(seg.anti_csrf)])
 def regenerar(lid: str, u: dict = Depends(ADMIN)):
     r = lic.regenerar(lid)
-    seg.auditar(u, "licencia_regenerar", r["application"], r["user"]["username"])
+    seg.auditar(u, "licencia_regenerar", r["application"], r["user"]["username"] or r["email"])
+    return r
+
+
+@router.post("/api/licenses/{lid}/release-device", dependencies=[Depends(seg.anti_csrf)])
+def liberar_equipo(lid: str, u: dict = Depends(ADMIN)):
+    r = lic.liberar_equipo(lid)
+    seg.auditar(u, "licencia_liberar_equipo", r["application"], r["email"] or r["user"]["username"])
     return r
 
 
 @router.delete("/api/licenses/{lid}", dependencies=[Depends(seg.anti_csrf)])
 def eliminar(lid: str, u: dict = Depends(ADMIN)):
     r = lic.eliminar(lid)
-    seg.auditar(u, "licencia_eliminar", r["application"], r["user"]["username"])
+    seg.auditar(u, "licencia_eliminar", r["application"], r["user"]["username"] or r["email"])
     return {"ok": True}

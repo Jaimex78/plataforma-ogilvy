@@ -954,6 +954,9 @@ table.lic-t tr.lic-b td{padding-top:2px;padding-bottom:14px}
 .lic-det{display:flex;flex-wrap:wrap;gap:4px 18px;min-width:0;overflow-wrap:anywhere}
 .lic-acc{display:flex;gap:6px;flex:none}
 .lic-dlg{max-width:500px}
+.lic-modo{display:flex;gap:6px;margin:4px 0 14px}
+#dlgLicListas{max-width:560px}
+#dlgLicListas textarea{font-size:12px;line-height:1.45}
 .lic-personas{max-height:188px;overflow:auto;margin-top:8px;border:1px solid var(--g150);border-radius:12px;background:#fff}
 .lic-per{display:flex;gap:10px;align-items:center;width:100%;padding:8px 12px;border:0;border-bottom:1px solid var(--g150);background:#fff;text-align:left;cursor:pointer}
 .lic-per:last-child{border-bottom:0}
