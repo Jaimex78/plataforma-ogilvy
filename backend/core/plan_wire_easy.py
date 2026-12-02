@@ -358,75 +358,147 @@ def _tipo_carrusel(L: Lienzo, y, fila, copy, opciones) -> int:
     return y + filas * (lado + 62) + 6
 
 
-def _tipo_mail(L: Lienzo, y, fila, copy, opciones) -> int:
-    """El mail de Easy: bandeja, portada con el logo y el titular, franja de vigencia, productos en dos columnas (precio, antes, nombre, SKU,
-    «¡LO QUIERO!») o los bloques de colecciones, cierre, botón y legales. Ancho de 600, centrado."""
+def _tipo_mail(L: Lienzo, y, fila, copy, opciones, mapa: dict | None = None) -> int:
+    """El mail de Easy, como sus mails finales: la bandeja (asunto y preheader); la portada con el titular y su remate en cápsula, una raya,
+    la línea de apoyo, la línea resaltada, la vigencia y el logo de Easy a la derecha; los productos de a dos, cada uno con la foto que vino
+    en el Word y su tarjeta armada con los datos (nombre corto, SKU, precio, ANTES tachado y el de Tarjeta Cencosud si lo hay) o, sin productos,
+    los bloques de colecciones; el cierre con sus palabras resaltadas, el botón en cápsula y los legales (los mandatorios de la solicitud).
+    Ancho de 600, centrado. `mapa`, si se pasa, se llena con dónde queda cada texto ({"campos": {clave: [y0, y1]}}): el boceto sigue al texto."""
     W = 600
     x = (ANCHO - W) / 2
+    zonas = mapa.setdefault("campos", {}) if mapa is not None else {}
+
+    def marcar(claves, y0, y1):
+        for k in claves:
+            zonas[k] = [y0, y1]
+
+    def up(k, defecto=""):
+        return (copy.get(k) or defecto).strip().upper()
+
+    # bandeja
     L.rect(x, y, W, 58, fill=C["claro"], line=C["trazo"], r=6)
     L.texto(x + 14, y + 10, copy.get("m_asunto") or "Asunto", 14, 700, C["texto"], ancho=W - 28, max_lineas=1)
     L.texto(x + 14, y + 32, copy.get("m_preheader") or "Preheader", 12, 500, C["suave"], ancho=W - 28, max_lineas=1)
+    marcar(("m_asunto", "m_preheader"), y, y + 58)
     y += 70
-    L.foto(x, y, W, 330, "", fill=C["caja"])
-    _pegar_logo(L, x + W - 62, y + 60, 90)
-    alto_t = L.alto_texto(copy.get("m_titular", ""), 30, 800, 360)
-    L.rect(x + 24, y + 40, 380, alto_t + 24, fill=C["blanco"], r=8)
-    L.texto(x + 34, y + 52, copy.get("m_titular") or "Titular", 30, 800, C["texto"], ancho=360)
-    if copy.get("m_apoyo"):
-        ya = y + 40 + alto_t + 34
-        L.rect(x + 24, ya, 380, L.alto_texto(copy["m_apoyo"], 14, 600, 360) + 18, fill=C["claro"], r=8)
-        L.texto(x + 34, ya + 9, copy["m_apoyo"], 14, 600, C["texto"], ancho=360)
-    y += 330
-    L.rect(x, y, W, 46, fill=C["oscuro"])
-    L.texto(x + 16, y + 14, "COMPRA EN easy", 15, 800, C["blanco"])
-    L.texto(x + 200, y + 15, (copy.get("m_vigencia") or "VIGENCIA").upper(), 12, 700, C["blanco"], ancho=W - 216, align="right", max_lineas=1)
-    y += 62
+
+    # portada: el texto a la izquierda y el logo a la derecha, sobre la banda (roja en el mail final)
+    tw, tx = W - 200, x + 28
+    titular, remate, apoyo, dest, vig = up("m_titular", "Titular"), up("m_remate"), up("m_apoyo", "Línea de apoyo"), up("m_destacado"), up("m_vigencia")
+    h_tit = L.alto_texto(titular, 34, 800, tw, inter=1.08)
+    w_rem = min(tw, L.ancho_texto(remate, 30, 800) + 30) if remate else 0
+    h_apo = L.alto_texto(apoyo, 18, 800, tw, inter=1.15)
+    h_des = L.alto_texto(dest, 18, 800, tw - 20, inter=1.15) + 10 if dest else 0
+    h_vig = L.alto_texto(vig, 11, 600, tw) if vig else 0
+    alto = 28 + h_tit + (52 if remate else 0) + 26 + h_apo + (h_des + 6 if dest else 0) + (h_vig + 12 if vig else 0) + 26
+    L.rect(x, y, W, alto, fill=C["oscuro"])
+    _pegar_logo(L, x + W - 92, y + alto / 2, 118)
+    yy = y + 28
+    L.texto(tx, yy, titular, 34, 800, C["blanco"], ancho=tw, inter=1.08)
+    marcar(("m_titular",), yy - 6, yy + h_tit + 4)
+    yy += h_tit + 6
+    if remate:
+        L.rect(tx, yy, w_rem, 44, fill=C["claro"], r=22)
+        _caja_texto(L, tx + 12, yy, w_rem - 24, 44, remate, 30, 10, 800, C["texto"])
+        marcar(("m_remate",), yy - 4, yy + 48)
+        yy += 52
+    L.linea(tx, yy + 6, tx + tw, yy + 6, C["claro"], 2)
+    yy += 20
+    L.texto(tx, yy, apoyo, 18, 800, C["blanco"], ancho=tw, inter=1.15)
+    marcar(("m_apoyo",), yy - 4, yy + h_apo + 4)
+    yy += h_apo + 6
+    if dest:
+        dw = min(tw, L.ancho_texto(dest, 18, 800) + 20) if h_des <= 18 * 1.15 + 11 else tw
+        L.rect(tx, yy, dw, h_des, fill=C["claro"], r=3)
+        L.texto(tx + 10, yy + 5, dest, 18, 800, C["texto"], ancho=tw - 20, inter=1.15)
+        marcar(("m_destacado",), yy - 4, yy + h_des + 4)
+        yy += h_des + 6
+    if vig:
+        yy += 6
+        L.texto(tx, yy, vig, 11, 600, C["claro"], ancho=tw)
+        marcar(("m_vigencia",), yy - 4, yy + h_vig + 4)
+    y += alto + 16
+
     prods = _productos(fila) if fila.get("con_productos") else []
     if prods:
-        # El mailing de la solicitud (Word): el primer producto destacado a todo el ancho, como en los mails de Easy, y cada nota del cliente
-        # («Hacer una minisección de esferas…») en su lugar, para el diseñador. Los demás, de a dos.
-        solicitud = fila.get("solicitud") or {}
-        notas = {}
-        for n in solicitud.get("notas") or []:
+        # Los productos de a dos (el último, si queda solo, centrado) y cada nota del cliente («Hacer una minisección de esferas…»)
+        # en su lugar, para el diseñador.
+        notas: dict[int, list[str]] = {}
+        for n in (fila.get("solicitud") or {}).get("notas") or []:
             notas.setdefault(n["antes"], []).append(n["texto"])
-        lado = (W - 16) / 2
-        fila_par: list[dict] = []
+        gap = 12
+        lado = (W - gap) / 2
+        alto_foto = lado * 0.8
+        alto_tarjeta = 132 + (28 if any(p.get("ahora_tcm") for p in prods) else 0)
+        par: list[tuple[int, dict]] = []
 
         def vaciar(yy):
-            for j, p in enumerate(fila_par):
-                _tarjeta_producto(L, x + j * (lado + 16), yy, lado, lado * 0.82, p)
-            alto = (lado * 0.82 + 46) if fila_par else 0
-            fila_par.clear()
-            return yy + alto
+            if not par:
+                return yy
+            x0 = x if len(par) == 2 else x + (W - lado) / 2
+            for j, (i, p) in enumerate(par):
+                _tarjeta_producto(L, x0 + j * (lado + gap), yy, lado, alto_foto, alto_tarjeta, p, copy.get(f"m_p{i + 1}") or "")
+                marcar((f"m_p{i + 1}",), yy, yy + alto_foto + alto_tarjeta)
+            par.clear()
+            return yy + alto_foto + alto_tarjeta + gap
+
+        def poner_notas(yy, i):
+            for nota in notas.get(i, []):
+                h = L.alto_texto("Nota del cliente: " + nota, 11, 600, W - 30) + 16
+                L.rect(x, yy, W, h, fill="#FFF6D6", line="#E5C766", r=6)
+                L.texto(x + 15, yy + 8, "Nota del cliente: " + nota, 11, 600, C["oscuro"], ancho=W - 30)
+                yy += h + 10
+            return yy
         for i, p in enumerate(prods):
             if notas.get(i):
+                y = poner_notas(vaciar(y), i)
+            par.append((i, p))
+            if len(par) == 2:
                 y = vaciar(y)
-                for nota in notas[i]:
-                    alto = L.alto_texto("Nota del cliente: " + nota, 11, 600, W - 30) + 16
-                    L.rect(x, y, W, alto, fill="#FFF6D6", line="#E5C766", r=6)
-                    L.texto(x + 15, y + 8, "Nota del cliente: " + nota, 11, 600, C["oscuro"], ancho=W - 30)
-                    y += alto + 10
-            if i == 0 and solicitud:
-                _tarjeta_producto(L, x, y, W, W * 0.5, p, grande=True)
-                y += W * 0.5 + 46
-                continue
-            fila_par.append(p)
-            if len(fila_par) == 2:
-                y = vaciar(y)
-        y = vaciar(y)
+        y = poner_notas(vaciar(y), len(prods))
     else:
         for i in (1, 2, 3):
             L.foto(x, y, W, 260, "", fill=C["caja"])
             ax = x + (W - 180 if i % 2 else 20)
-            L.rect(ax, y + 50, 160, 190, fill="#F4F1C8", line=C["linea"], r=70, esquinas=(True, True, False, False))
+            L.rect(ax, y + 50, 160, 190, fill=C["claro"], line=C["linea"], r=70, esquinas=(True, True, False, False))
             _caja_texto(L, ax + 10, y + 70, 140, 160, copy.get(f"m_b{i}") or f"Bloque {i}", 16, 8, 700)
+            marcar((f"m_b{i}",), y, y + 260)
             y += 276
-    _caja_texto(L, x + 40, y, W - 80, 70, copy.get("m_cierre") or "Cierre", 22, 10, 800)
-    y += 80
-    bw = 380
-    L.rect(x + (W - bw) / 2, y, bw, 46, fill=ROJO, r=23)
-    _caja_texto(L, x + (W - bw) / 2 + 10, y, bw - 20, 46, copy.get("m_cta") or "Botón", 16, 8, 800, C["blanco"])
-    y += 62
+
+    # cierre: las palabras resaltadas en su propia línea, sobre la marca
+    y0 = y
+    y += 12
+    cierre, cd = up("m_cierre", "Cierre"), up("m_cierre_destacado")
+    partes = [(cierre, False)]
+    if cd and cd in cierre:
+        antes, despues = cierre.split(cd, 1)
+        partes = [(antes.strip(), False), (cd, True), (despues.strip(), False)]
+    for t, resaltado in partes:
+        if not re.search(r"\w", t):         # lo que queda suelto después del resaltado («.») no va solo en una línea
+            continue
+        h = L.alto_texto(t, 22, 800, W - 100, inter=1.15)
+        if resaltado:
+            rw = min(W - 80, L.ancho_texto(t, 22, 800) + 24) if h <= 22 * 1.15 + 1 else W - 80
+            L.rect(x + (W - rw) / 2, y - 2, rw, h + 8, fill=C["caja"], r=3)
+            y += 2
+        L.texto(x + 50, y, t, 22, 800, C["texto"], ancho=W - 100, align="center", inter=1.15)
+        y += h + (10 if resaltado else 4)
+    marcar(("m_cierre", "m_cierre_destacado"), y0, y + 6)
+    y += 16
+    cta = up("m_cta", "Botón")
+    bw = min(W - 80, L.ancho_texto(cta, 16, 800) + 64)
+    L.rect(x + (W - bw) / 2, y, bw, 46, fill=C["claro"], line=C["oscuro"], r=23, ancho=1.5)
+    _caja_texto(L, x + (W - bw) / 2 + 12, y, bw - 24, 46, cta, 16, 8, 800, C["texto"])
+    marcar(("m_cta",), y - 6, y + 52)
+    y += 66
+
+    # legales: los mandatorios de la solicitud van tal cual
+    mand = ((fila.get("solicitud") or {}).get("mandatorios") or "").strip()
+    if mand:
+        h = L.alto_texto(mand, 9.5, 500, W - 60) + 24
+        L.rect(x, y, W, h, fill=C["claro"], line=C["trazo"], r=6)
+        L.texto(x + 30, y + 12, mand, 9.5, 500, C["suave"], ancho=W - 60, align="center")
+        return y + h + 20
     for k in range(3):
         L.rect(x + 40, y + k * 10, (W - 80) * (1 if k < 2 else 0.6), 5, fill=C["caja"], r=2)
     L.texto(x, y + 34, "Legales", 10, 600, C["suave"], ancho=W, align="center")
@@ -434,32 +506,39 @@ def _tipo_mail(L: Lienzo, y, fila, copy, opciones) -> int:
 
 
 def _foto_producto(L: Lienzo, x, y, w, h, rel: str):
-    """La foto del producto que vino en el Word (uploads/plan-mail), entera y centrada; si no hay, el espacio de la foto con su equis."""
+    """La foto del producto que vino en el Word (uploads/plan-mail), solo el producto, entera y centrada sobre blanco.
+    Si no hay, el espacio de la foto con su equis."""
     base = (config.UPLOADS / "plan-mail").resolve()
     ruta = (base / rel).resolve() if rel else None
     if L.seco or not ruta or not ruta.is_file() or base not in ruta.parents:
-        L.foto(x, y, w, h, "", fill=C["caja"])
+        L.foto(x, y, w, h, "Foto del producto", fill=C["caja"])
         return
+    L.rect(x, y, w, h, fill=C["blanco"])
     with Image.open(ruta) as im:
-        im = ImageOps.pad(im.convert("RGB"), (int(w * S), int(h * S)), color="white")
-    L.im.paste(im, (int(x * S), int(y * S)))
+        im = ImageOps.pad(im.convert("RGB"), (int((w - 24) * S), int((h - 24) * S)), color="white")
+    L.im.paste(im, (int((x + 12) * S), int((y + 12) * S)))
     L.rect(x, y, w, h, line=C["trazo"])
 
 
-def _tarjeta_producto(L: Lienzo, px, y, w, alto_foto, p: dict, grande: bool = False):
-    """Un producto del mail: su foto, la etiqueta del precio (ahora, antes), el nombre y el SKU, y la barra «¡LO QUIERO!»."""
+def _tarjeta_producto(L: Lienzo, px, y, w, alto_foto, alto_tarjeta, p: dict, corto: str):
+    """Un producto del mail: la foto y debajo su tarjeta (roja en el mail final), armada con los datos del Word: el nombre corto que escribió la IA
+    (o el del Word), el SKU, «AHORA» o «METRO CUADRADO A» si se vende por metro, el precio y el ANTES tachado; con Tarjeta Cencosud, su precio aparte."""
     _foto_producto(L, px, y, w, alto_foto, p.get("imagen", ""))
-    k = 1.25 if grande else 1.0
-    ancho = min(w * 0.72, 300 * k)
-    L.rect(px + 12, y + 12, ancho, 54 * k, fill=C["blanco"], line=C["linea"], r=10)
-    L.texto(px + 22, y + 16, CM.pesos(p.get("ahora_omp") or p.get("ahora_tcm")), 20 * k, 800, C["texto"], ancho=ancho * 0.55)
-    L.texto(px + 22, y + 16 + 26 * k, f"ANTES: {CM.pesos(p['antes'])}" if p.get("antes") else "", 10 * k, 600, C["suave"], ancho=ancho * 0.55, tachado=True)
-    L.texto(px + 22 + ancho * 0.55, y + 18, (p.get("nombre") or "").upper(), 9 * k, 800, C["texto"], ancho=ancho * 0.42, max_lineas=3)
-    L.texto(px + 22 + ancho * 0.55, y + 16 + 34 * k, p.get("sku") or "", 9 * k, 500, C["suave"], ancho=ancho * 0.42)
+    cy = y + alto_foto
+    L.rect(px, cy, w, alto_tarjeta, fill=C["oscuro"])
+    ix, iw = px + 14, w - 28
+    m2 = re.search(r"\bm2\b|m²|\bmt2\b|metro cuadrado", norm(p.get("nombre", "")))
+    L.texto(ix, cy + 10, (corto or p.get("nombre") or "Producto").upper(), 13, 800, C["blanco"], ancho=iw, max_lineas=2, inter=1.15)
+    if p.get("sku"):
+        L.texto(ix, cy + 48, f"SKU {p['sku']}", 9, 500, C["caja"], ancho=iw)
+    L.texto(ix, cy + 64, "METRO CUADRADO A" if m2 else "AHORA", 9, 700, C["caja"], ancho=iw)
+    L.texto(ix, cy + 76, CM.pesos(p.get("ahora_omp") or p.get("ahora_tcm")), 26, 800, C["blanco"], ancho=iw)
+    if p.get("antes"):
+        L.texto(ix, cy + 110, f"ANTES{' M²' if m2 else ''}: {CM.pesos(p['antes'])}", 10, 600, C["caja"], ancho=iw, tachado=True)
     if p.get("ahora_tcm") and p.get("ahora_omp"):
-        L.texto(px + 12, y + 18 + 56 * k, f"Con Tarjeta Cencosud {CM.pesos(p['ahora_tcm'])}", 10, 700, C["oscuro"], ancho=w - 24)
-    L.rect(px, y + alto_foto, w, 30, fill=ROJO)
-    L.texto(px, y + alto_foto + 8, "¡LO QUIERO!", 12, 800, C["blanco"], ancho=w, align="center")
+        t = f"CON TARJETA CENCOSUD {CM.pesos(p['ahora_tcm'])}"
+        L.rect(ix, cy + 130, min(iw, L.ancho_texto(t, 10, 700) + 20), 22, fill=C["claro"], r=11)
+        L.texto(ix + 10, cy + 135, t, 10, 700, C["texto"], ancho=iw - 20, max_lineas=1)
 
 
 def _tipo_valla(L: Lienzo, y, fila, copy, opciones) -> int:
@@ -497,9 +576,9 @@ def tiene(tipo: str) -> bool:
     return tipo in ("cm_spot", "cm_video", "cm_imagen", "cm_coleccion", "cm_mail", "cm_ooh")
 
 
-def png(tipo: str, fila: dict, copy: dict, opciones: dict, completo: bool = True) -> bytes:
+def png(tipo: str, fila: dict, copy: dict, opciones: dict, completo: bool = True, mapa: dict | None = None) -> bytes:
     """El wireframe de un formato del cuadro de Easy, con la hoja del alto que necesite. Sin `completo` (para la PPT), solo la pieza:
-    sin la cabecera ni los textos de la plataforma, que en la lámina ya van al lado."""
+    sin la cabecera ni los textos de la plataforma, que en la lámina ya van al lado. `mapa` (solo el mail): dónde queda cada texto y el alto."""
     def dibujar(L: Lienzo) -> int:
         y = _cabecera(L, fila) if completo else 16
         if tipo in ("cm_spot", "cm_video"):
@@ -507,7 +586,7 @@ def png(tipo: str, fila: dict, copy: dict, opciones: dict, completo: bool = True
         elif tipo == "cm_coleccion":
             y = _tipo_carrusel(L, y, fila, copy, opciones)
         elif tipo == "cm_mail":
-            y = _tipo_mail(L, y, fila, copy, opciones)
+            y = _tipo_mail(L, y, fila, copy, opciones, mapa)
         elif tipo == "cm_ooh":
             y = _tipo_valla(L, y, fila, copy, opciones)
         else:
@@ -517,4 +596,6 @@ def png(tipo: str, fila: dict, copy: dict, opciones: dict, completo: bool = True
     alto = max(alto, dibujar(Lienzo(ANCHO, 4000, seco=True)))
     L = Lienzo(ANCHO, int(alto) + 10, C["pagina"])
     dibujar(L)
+    if mapa is not None:
+        mapa["alto"] = L.h
     return L.png()

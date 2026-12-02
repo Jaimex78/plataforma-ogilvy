@@ -1682,3 +1682,19 @@ def test_en_metro_los_medios_los_dicen_las_tres_columnas_del_cliente(tmp_path):
     assert any("fila 4 (solo en Propuesta Planificación)" in a for a in r["avisos"])
     rj = X.limpiar_biblia(ruta, "food", "jumbo")                       # en Jumbo la propuesta sigue contando
     assert {h["tipo"]: h["jumbo"] for h in rj["hojas"]}["spot"] == 1
+
+
+def test_del_pantallazo_del_producto_queda_solo_la_foto():
+    """Easy pega en el Word el pantallazo de la página del producto: el mailing se queda con la foto, sin el sello, la flecha ni la ficha."""
+    from PIL import Image, ImageDraw
+    from backend.core import plan_mailing as ML
+    im = Image.new("RGB", (1000, 380), "white")
+    d = ImageDraw.Draw(im)
+    d.rectangle((60, 30, 170, 330), fill=(90, 110, 100))                    # el producto
+    d.rectangle((240, 8, 265, 22), fill=(200, 20, 20))                      # el sello «1/4»
+    d.polygon([(250, 180), (262, 190), (250, 200)], fill=(40, 40, 40))      # la flecha de la galería
+    d.line((500, 0, 500, 380), fill=(180, 180, 180), width=2)               # la raya que separa la ficha
+    d.rectangle((520, 30, 900, 60), fill=(30, 30, 30))                      # el nombre y el precio
+    f = ML.solo_foto(im)
+    assert 115 <= f.width <= 130 and 305 <= f.height <= 320, f.size
+    assert ML.solo_foto(Image.new("RGB", (400, 300), "white")).size == (400, 300)      # una foto que no es pantallazo queda igual

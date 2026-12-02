@@ -1193,15 +1193,23 @@ _mapas: dict = {}
 
 
 def mapa_mail(pid: int, zid: int) -> dict:
-    """Dónde queda cada parte del boceto del mail (portada, cada bloque, cierre) como fracciones del alto de la imagen.
+    """Dónde queda cada parte del boceto del mail como fracciones del alto de la imagen: en el mail del plan de medios, la portada, cada bloque
+    y el cierre; en el del cuadro de materiales (y los mailings), cada texto ({"campos": {clave: [desde, hasta]}}).
     Sirve para que el boceto siga al texto mientras se lee. Se guarda por versión de la pieza: dibujar el mail cuesta."""
     with db() as c:
-        _plan_row(c, pid)
+        p = _plan_row(c, pid)
         r = c.execute("SELECT * FROM plan_pieza WHERE id=? AND plan_id=?", (zid, pid)).fetchone()
         defectos = _defectos(c, pid)
-    if not r or r["tipo"] != "mail":
+        opciones = _opciones(c, pid) if r and r["tipo"] == "cm_mail" else {}
+    if not r or not (r["tipo"] == "mail" or (r["tipo"] == "cm_mail" and _con_wireframe(r["tipo"], p["cliente"]))):
         raise ErrorPlan("Esta pieza no es un mail.", 404)
     clave = (zid, r["actualizado"], r["diag"], defectos.get("mail"))
+    if clave not in _mapas and r["tipo"] == "cm_mail":
+        m: dict = {}
+        with _DIBUJO:
+            WE.png("cm_mail", json.loads(r["filas"])[0][0], json.loads(r["copy"]) if r["copy"] else {}, opciones, mapa=m)
+        _mapas.clear() if len(_mapas) > 200 else None
+        _mapas[clave] = {"campos": {k: [a / m["alto"], b / m["alto"]] for k, (a, b) in m.get("campos", {}).items()}}
     if clave not in _mapas:
         din = json.loads(r["filas"])
         copy = json.loads(r["copy"]) if r["copy"] else IA.vacio("mail", len(din))

@@ -143,6 +143,11 @@ def _textos(s, tipo: str, fila: dict, copy: dict, opciones: dict):
             cuenta = f"{len(v)}/{c['max']}"
         else:
             cuenta = ""
+        if re.fullmatch(r"m_p\d+", k):      # los nombres de los productos del mailing van juntos, numerados
+            if not bloques or bloques[-1][0] != "PRODUCTOS":
+                bloques.append(("PRODUCTOS", []))
+            bloques[-1][1].append(f"{k[3:]}. {v}")
+            continue
         multi = re.match(r"(p_titulos|p_largos|p_descs)_\d+$", k)
         if multi:       # los títulos y descripciones de Google van juntos, numerados
             rot = {"p_titulos": "TÍTULOS", "p_largos": "TÍTULOS LARGOS", "p_descs": "DESCRIPCIONES"}[multi.group(1)] + f" (máx. {c['max']})"

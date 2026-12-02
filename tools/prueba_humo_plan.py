@@ -401,6 +401,12 @@ def mailing(c):
     z = c.pedir("GET", f"/api/plan/{mid}")[1]["piezas"][0]
     paso("Escribe los textos del mail (sin bloques: los productos van tal cual)", e["estado"] == "listo" and z["copy"] and "m_asunto" in z["copy"]
          and not any(k.startswith("m_b") for k in z["copy"]) and z["wireframe"], e["estado"])
+    paso("El mail lleva la portada como la arma Easy y el nombre corto de cada producto", all(k in z["copy"] for k in
+         ("m_remate", "m_destacado", "m_cierre_destacado", "m_p1", "m_p2")) and "m_p3" not in z["copy"], ", ".join(z["copy"]))
+    st, mp = c.pedir("GET", f"/api/plan/{mid}/piezas/{z['id']}/wireframe-mapa")
+    cs = mp.get("campos", {}) if st == 200 else {}
+    paso("El boceto sigue al copy: dónde queda cada texto del mail, de arriba abajo", all(k in cs for k in ("m_titular", "m_p1", "m_p2", "m_cta"))
+         and 0 < cs["m_titular"][0] < cs["m_p1"][0] < cs["m_p2"][0] < cs["m_cta"][0] < 1, json.dumps(cs)[:300])
     st, png = c.pedir("GET", f"/api/plan/{mid}/piezas/{z['id']}/wireframe.png", crudo=True)
     paso("El boceto del mail se dibuja con la foto del producto", st == 200 and png[:8] == b"\x89PNG\r\n\x1a\n", f"{len(png) // 1024} KB")
     st, x = c.pedir("GET", f"/api/plan/{mid}/excel", crudo=True)

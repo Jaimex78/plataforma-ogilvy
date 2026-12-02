@@ -423,6 +423,7 @@ def _c(k, etiqueta, grupo, multi=False, max_=200, ayuda=""):
     return {"clave": k, "etiqueta": etiqueta, "grupo": grupo, "multilinea": multi, "max": max_, "ayuda": ayuda}
 
 
+MAX_PRODUCTOS_MAIL = 40     # productos de un mailing (plan_mailing)
 EN_PANTALLA = {
     "cm_spot": ("En pantalla", [("s1", "Frame 1 · texto en pantalla", "La apertura: lo primero que se lee."),
                                 ("s2", "Frame 2 · texto en pantalla", "El mensaje central de la campaña."),
@@ -444,16 +445,23 @@ EN_PANTALLA = {
     "cm_mail": ("Mail", [("m_asunto", "Asunto", "Lo primero que se lee en la bandeja de entrada."),
                          ("m_preheader", "Preheader", "El texto gris que acompaña al asunto en la bandeja."),
                          ("m_titular", "Titular", "El título grande de la portada del mail."),
+                         ("m_remate", "Remate del titular", "Lo que cierra el titular, en la cápsula: «¡Arranca tu proyecto» + «hoy!»."),
                          ("m_apoyo", "Línea de apoyo", "Debajo del titular: el beneficio principal, como el descuento y el medio de pago."),
+                         ("m_destacado", "Línea resaltada", "Bajo la línea de apoyo, resaltada: «A precios bajos»."),
                          ("m_vigencia", "Vigencia", "Como la trae el material. Vacía si no aplica."),
                          ("m_b1", "Bloque 1", "Una colección, categoría o producto del material, con su dato clave."), ("m_b2", "Bloque 2", ""),
-                         ("m_b3", "Bloque 3", ""),
-                         ("m_cierre", "Cierre", "La frase que cierra el mail antes del botón."),
-                         ("m_cta", "Botón", "El texto del botón final, como «Visítanos o compra en easy.com.co».")]),
+                         ("m_b3", "Bloque 3", "")]
+                        + [(f"m_p{i}", f"Producto {i}", "") for i in range(1, MAX_PRODUCTOS_MAIL + 1)]
+                        + [("m_cierre", "Cierre", "La frase que cierra el mail antes del botón."),
+                           ("m_cierre_destacado", "Resaltado del cierre", "Las palabras del cierre que van resaltadas, tal cual están en el cierre."),
+                           ("m_cta", "Botón", "El texto del botón final, como «Visítanos o compra en easy.com.co».")]),
 }
 # Largo de los textos que no son de pantalla (los de pantalla van con MAX_PANTALLA)
 _MAX_TEXTO = {"o_vigencia": 90, "m_asunto": 60, "m_preheader": 90, "m_titular": 60, "m_apoyo": 120, "m_vigencia": 90, "m_b1": 90, "m_b2": 90, "m_b3": 90,
-              "m_cierre": 120, "m_cta": 40, "o_cierre": 30}
+              "m_cierre": 120, "m_cta": 40, "o_cierre": 30, "m_remate": 20, "m_destacado": 40, "m_cierre_destacado": 40}
+# Los textos que solo lleva el mailing de la solicitud (plan_mailing): la portada y el cierre como los arma Easy, y el nombre corto de cada producto.
+M_SOLO_MAILING = ("m_remate", "m_destacado", "m_cierre_destacado")
+M_MAX_MAILING = {"m_titular": 30, "m_apoyo": 45, "m_cierre": 70}      # en el mailing la portada y el cierre son frases cortas, en mayúsculas
 # La radio de Easy: la cuña es un guion por segundos; las señales horarias, una presentación y una mención por palabras.
 RADIO = [("locucion", "Guion de la cuña", "Lo que lee el locutor. Escribe los números con cifras."),
          ("r_presentacion", "Presentación de la señal", "Lo que se dice al dar la hora: corto, con la marca."),
@@ -489,6 +497,10 @@ def _de_la_fila(tipo: str, clave: str, fila: dict) -> bool:
     if tipo == "cm_ooh":
         return clave == "o_vigencia" or clave.startswith("o_f") == bool(fila.get("frames"))
     if tipo == "cm_mail":
+        if clave in M_SOLO_MAILING:
+            return bool(fila.get("solicitud"))
+        if re.fullmatch(r"m_p\d+", clave):
+            return bool(fila.get("solicitud")) and int(clave[3:]) <= len((fila.get("llamados") or {}).get("productos") or [])
         return not (clave.startswith("m_b") and fila.get("con_productos"))
     return True
 
@@ -504,6 +516,12 @@ def campos_pieza(tipo: str, fila: dict) -> list[dict]:
             continue
         if not _de_la_fila(tipo, k, fila):
             continue
+        if fila.get("solicitud") and k in M_MAX_MAILING:
+            c = {**c, "max": M_MAX_MAILING[k]}
+        if re.fullmatch(r"m_p\d+", k):       # el nombre corto de cada producto del mailing: con el nombre que trae el Word
+            nombre = fila["llamados"]["productos"][int(k[3:]) - 1].get("nombre", "")
+            c = {**c, "etiqueta": f"{c['etiqueta']}: {nombre[:48]}", "max": 40,
+                 "ayuda": "El nombre del producto en su tarjeta, corto. El precio y el SKU salen tal cual del Word."}
         if k in pal:      # radio por palabras: el límite es de palabras; el de caracteres es solo un tope holgado
             c = {**c, "palabras": pal[k], "etiqueta": f"{c['etiqueta']} ({pal[k]} palabras)"}
         out.append(c)
@@ -558,6 +576,19 @@ GUIA_TIPO = {
                 "vacía si no la trae. {bloques}m_cierre: la frase que cierra el mail, máximo 14 palabras. "
                 "m_cta: el texto del botón final, como «Visítanos o compra en {url}»."),
 }
+# El mailing de la solicitud, como arma Easy sus mails (los ejemplos son de un mail final de Easy: estilo, no tema). El boceto lo pone en mayúsculas.
+GUIA_MAILING = ("Los mails de Easy hablan corto y directo, con exclamaciones, y la portada se arma en partes: "
+                "m_asunto: el asunto, que den ganas de abrirlo. m_preheader: acompaña al asunto en la bandeja, sin repetirlo. "
+                "m_titular: el titular grande, máximo 5 palabras, como «¡Arranca tu proyecto». m_remate: lo que cierra el titular en la cápsula, "
+                "1 o 2 palabras, como «hoy!». m_apoyo: el tema o las categorías del mail, máximo 6 palabras, como «Pisos, paredes y baños». m_destacado: "
+                "la línea resaltada con el beneficio (precio o descuento), máximo 5 palabras, como «A precios bajos»; la fecha no: va solo en la vigencia. m_vigencia: «Válido hasta el …» con la fecha de la vigencia de la solicitud, "
+                "sin agregar condiciones como «hasta agotar existencias». {productos}: el nombre de cada producto en su tarjeta, corto (máximo 5 palabras), "
+                "sacado del nombre de la solicitud: conserva todas sus medidas y cantidades (cm, unidades) y quita la marca del proveedor, como «Pared cerámica Hawai»; "
+                "los precios y el SKU salen tal cual de la solicitud, no los escribas. m_cierre: la frase final, máximo 10 palabras, como «Encuentra "
+                "materiales de calidad para tus obras». m_cierre_destacado: las palabras del cierre que van resaltadas, copiadas tal cual del cierre "
+                "(«materiales de calidad»). m_cta: el botón, como «¡Visítanos en Easy Chipichape!» si la solicitud nombra una tienda; si no, "
+                "«¡Compra en {url}!». Ningún texto agrega condiciones que la solicitud no trae, como «hasta agotar existencias». "
+                "Los ejemplos son de otro mail: escribe sobre lo que pide esta solicitud.")
 # Lo que pide cada objetivo de campaña (Easy lo escribe en el formato). El cliente pide que consideración no repita lo de awareness.
 OBJETIVOS = {"AWARENESS": "dar a conocer la campaña: el concepto, la emoción y el llamado general. Pocas cifras.",
              "CONSIDERATION": "que la persona considere comprar: productos, precios, beneficios y razones concretas. Tiene que ser una comunicación "
@@ -584,6 +615,9 @@ def _guia_tipo(tipo: str, f: dict, seg: int, pal: int, M: dict) -> str:
                         "máximo 8 palabras cada uno. " if f.get("frames") else
                         "o_titular: el copy de la valla, máximo 8 palabras. o_cierre: la invitación corta («¡Visítanos hoy!»), máximo 4 palabras. ")
         extra["ooh"] += "o_vigencia: la vigencia como la trae el material, vacía si no la trae. "
+    if tipo == "cm_mail" and f.get("solicitud"):
+        n = len((f.get("llamados") or {}).get("productos") or [])
+        return GUIA_MAILING.format(url=M["url"], productos=(f"m_p1 a m_p{n}" if n > 1 else "m_p1") if n else "")
     if tipo == "cm_mail":
         extra["bloques"] = ("Los productos del mail (foto, nombre, SKU y precios) salen tal cual de la solicitud: no los escribas. " if f.get("con_productos") else
                             "m_b1, m_b2 y m_b3: el texto de cada bloque del mail: una colección, categoría o producto del material con su dato clave "
@@ -738,6 +772,11 @@ def validar(tipo: str, copy: dict, dinamicas: list[list[dict]], opciones: dict, 
     primero = next((c for c in campos_pieza(tipo, f) if not c["clave"].startswith("p_")), None)
     if primero and not (copy.get(primero["clave"]) or "").strip():
         avisos.append(f"Falta completar «{primero['etiqueta']}».")
+    if re.search(r"agotar existencias", norm(" ".join(str(v) for v in copy.values()))) and "agotar existencias" not in norm(fuente):
+        avisos.append("Un texto dice «hasta agotar existencias» y el material de la campaña no lo trae.")
+    cd = (copy.get("m_cierre_destacado") or "").strip()
+    if cd and norm(cd) not in norm(copy.get("m_cierre") or ""):
+        avisos.append("El resaltado del cierre no está tal cual en el cierre: el boceto no lo puede resaltar.")
     if M_PROHIBIDAS.get(opciones.get("marca") or ""):
         for c in campos_pieza(tipo, f):
             for palabra in M_PROHIBIDAS[opciones["marca"]]:
@@ -771,7 +810,10 @@ def muestra(tipo: str, dinamicas: list[list[dict]], opciones: dict, M: dict) -> 
             "o_f3": f"{M['nombre']}. ¡Visítanos hoy!", "o_vigencia": "",
             "m_asunto": f"{camp} llegó a {M['nombre']}", "m_preheader": "Todo para tu próximo proyecto, en un solo lugar", "m_titular": f"{camp} en {M['nombre']}",
             "m_apoyo": "Todo lo que necesitas para tu próximo proyecto", "m_vigencia": "", "m_b1": "Bloque 1", "m_b2": "Bloque 2", "m_b3": "Bloque 3",
-            "m_cierre": "Encuentra todo en un solo lugar", "m_cta": f"Visítanos o compra en {M['url']}"}
+            "m_cierre": "Encuentra todo en un solo lugar", "m_cta": f"Visítanos o compra en {M['url']}",
+            "m_remate": "hoy!", "m_destacado": "A precios bajos", "m_cierre_destacado": "todo"}
+    for i, p in enumerate((f.get("llamados") or {}).get("productos") or [], 1):
+        base[f"m_p{i}"] = p.get("nombre", "")
     din = (f.get("dinamica") or {}).get("texto") or ""
     if din:
         din = din[0].upper() + din[1:]

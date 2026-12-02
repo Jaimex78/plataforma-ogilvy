@@ -7,20 +7,21 @@ Easy no pide sus mailings por el cuadro de materiales: manda un Word por mailing
   Mandatorios (los textos que tienen que ir tal cual).
 Cada Word es un plan con una sola pieza, el mailing (cm_mail del cuadro de materiales): el resto (opciones de copy, ajustes con IA, versiones,
 check, bitácora, PPT y Excel) es el mismo motor. Los productos y precios van tal cual en el mail; la IA escribe asunto, preheader, titular,
-línea de apoyo, vigencia, cierre y botón. Las fotos del Word se guardan aparte y el boceto las pone en su lugar."""
+línea de apoyo, vigencia, el nombre corto de cada producto, cierre y botón. De las fotos del Word (pantallazos de la página del producto)
+se guarda solo la foto del producto; el resto de la tarjeta (nombre, SKU, precios) el boceto lo arma con los datos."""
 from __future__ import annotations
 import io
 import re
 import zipfile
 from pathlib import Path
 
-from PIL import Image
+from PIL import Image, ImageOps
 
 from . import plan_cm as CM
 
 BIBLIA = "mailing"
 MODULO = {"easy": "mailing_easy"}       # el módulo que da acceso a los mailings de cada marca (clientes.MODULOS)
-MAX_PRODUCTOS = 40
+MAX_PRODUCTOS = CM.MAX_PRODUCTOS_MAIL
 MAX_IMAGEN_PX = 25_000_000
 _CAMPOS = {"nombre": r"nombre del (?:mail|correo|whatsapp)[^:]*", "entrega": r"fecha de entrega", "vigencia": r"vigencia(?: de la pieza)?",
            "look": r"look", "informacion": r"informaci[oó]n", "mandatorios": r"mandatorios?"}
@@ -62,6 +63,44 @@ def _producto(t: str) -> dict | None:
             "medio_omp": ""}        # el Word no dice con qué medio de pago: la IA no debe inventarlo
 
 
+def _tramos(perfil: list[float], umbral: float, hueco: int) -> list[tuple[int, int, float]]:
+    """Los tramos con tinta de un perfil (columnas o filas), juntando los que separa un hueco corto: [(inicio, fin, tinta)]."""
+    out: list[list] = []
+    for i, v in enumerate(perfil):
+        if v <= umbral:
+            continue
+        if out and i - out[-1][1] <= hueco:
+            out[-1][1] = i + 1
+            out[-1][2] += v
+        else:
+            out.append([i, i + 1, v])
+    return [tuple(t) for t in out]
+
+
+def solo_foto(im: Image.Image) -> Image.Image:
+    """Easy pega en el Word pantallazos de la página del producto: la foto a la izquierda y el nombre, el precio y el botón a la derecha.
+    Se queda solo la foto: la mancha más grande de la mitad izquierda (sin el sello «1/4», el corazón ni la flecha de la galería).
+    Una foto que no es pantallazo (no es mucho más ancha que alta) queda igual."""
+    if im.width < im.height * 1.8:
+        return im
+    izq = im.crop((0, 0, im.width // 2, im.height)).convert("RGB")
+    tinta = ImageOps.invert(izq.convert("L")).point(lambda v: 255 if v > 40 else 0)
+    cols = list(tinta.resize((tinta.width, 1), Image.BOX).getdata())
+    tc = _tramos(cols, 2, max(3, tinta.width // 30))
+    if not tc:
+        return im
+    x0, x1, _ = max(tc, key=lambda t: t[2])
+    filas = list(tinta.crop((x0, 0, x1, tinta.height)).resize((1, tinta.height), Image.BOX).getdata())
+    tf = _tramos(filas, 2, max(3, tinta.height // 30))
+    if not tf:
+        return im
+    y0, y1, _ = max(tf, key=lambda t: t[2])
+    if (x1 - x0) < 20 or (y1 - y0) < 20:
+        return im
+    m = 6
+    return izq.crop((max(0, x0 - m), max(0, y0 - m), min(izq.width, x1 + m), min(izq.height, y1 + m)))
+
+
 def _guardar_imagen(datos: bytes, destino: Path) -> bool:
     """Revisa que sea una imagen de verdad y no gigante, y la guarda como JPEG reducido (sin nada más del archivo original)."""
     try:
@@ -71,6 +110,7 @@ def _guardar_imagen(datos: bytes, destino: Path) -> bool:
             im = im.convert("RGBA")
             fondo = Image.new("RGB", im.size, "white")
             fondo.paste(im, mask=im.getchannel("A"))
+            fondo = solo_foto(fondo)
             fondo.thumbnail((900, 900))
             destino.parent.mkdir(parents=True, exist_ok=True)
             fondo.save(destino, "JPEG", quality=85)

@@ -829,17 +829,20 @@ function contar(raiz) {
 
 const ajustar = t => { if (t.offsetParent) { t.style.height = 'auto'; t.style.height = (t.scrollHeight + 2) + 'px'; } };
 
-// El boceto del mail se queda a la vista y se mueve a la parte que se está leyendo (portada, cada bloque, cierre).
+// El boceto del mail se queda a la vista y se mueve a la parte que se está leyendo: en el del plan de medios, la portada, cada bloque y el cierre;
+// en el del cuadro de materiales (y los mailings de Easy), cada texto.
 const _seguir = new Map();
 let _raf = 0;
 addEventListener('scroll', () => { if (_raf) return; _raf = requestAnimationFrame(() => { _raf = 0; _seguir.forEach(f => f()); }); }, { passive: true, capture: true });
 async function seguirMail(sec, z) {
-  const caja = sec.querySelector('.wf-bloque.mail'), img = caja && caja.querySelector('img'), btn = caja && caja.querySelector('.wf');
+  const cm = z.tipo === 'cm_mail';
+  const caja = sec.querySelector(cm ? '.wf-bloque.cm' : '.wf-bloque.mail'), img = caja && caja.querySelector('img'), btn = caja && caja.querySelector('.wf');
   if (!caja) return;
   let mapa;
   try { mapa = await X.api(`/plan/${P.id}/piezas/${z.id}/wireframe-mapa?v=${z.version}`); } catch { return; }
   const marca = document.createElement('span'); marca.className = 'wf-mark'; marca.hidden = true; btn.appendChild(marca);
-  const grupos = [...sec.querySelectorAll('.cf-g')].map(g => {
+  const grupos = cm ? [...sec.querySelectorAll('.cf-c')].map(el => ({ el, rango: mapa.campos[el.querySelector('[data-k]')?.dataset.k], esBloque: true })).filter(g => g.rango)
+    : [...sec.querySelectorAll('.cf-g')].map(g => {
     const m = g.querySelector('h4').textContent.match(/^Bloque (\d+)/);
     return { el: g, rango: m ? mapa.bloques[+m[1] - 1] : /^Cierre/.test(g.querySelector('h4').textContent) ? mapa.cierre : mapa.portada, esBloque: !!m };
   }).filter(g => g.rango);
@@ -944,7 +947,7 @@ function enlazarTarjeta(sec) {
     catch (e) { X.toast(e.message, true); sec.querySelectorAll('[data-diag]').forEach(x => { x.disabled = false; }); }
   });
   sec.querySelectorAll('[data-ver]').forEach(v => { v.onclick = () => verGrande(z, v.dataset.formato); });
-  if (z.tipo === 'mail' && z.copy) seguirMail(sec, z);
+  if ((z.tipo === 'mail' || (z.tipo === 'cm_mail' && z.wireframe)) && z.copy) seguirMail(sec, z);
 }
 
 function reemplazar(id, nueva) {
