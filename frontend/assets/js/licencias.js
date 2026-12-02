@@ -119,6 +119,10 @@ const camposComunes = (vence, notas) => `
     <div class="xs muted" style="margin-top:6px">Sin fecha, no vence. Con fecha, sirve hasta el final de ese día.</div></div>
   <div class="field"><label for="lcNotas">Notas <span class="muted">(opcional)</span></label><textarea id="lcNotas" rows="3" maxlength="500">${X.esc(notas)}</textarea></div>`;
 
+// Las aplicaciones que tienen plugin hoy: se eligen de una lista, no se escriben. La primera es la que sale elegida.
+// (El servidor sigue aceptando otros nombres por la API; aquí solo se ofrecen estas.)
+const APLICACIONES = ['InDesign', 'Illustrator'];
+
 function nueva() {
   let elegida = null, modo = 'correo';
   const d = dialogo('dlgLicNueva', `<h3>Nueva licencia</h3>
@@ -132,8 +136,7 @@ function nueva() {
       <div class="field"><label for="lcBusca">Persona</label><input type="search" id="lcBusca" placeholder="Busca por nombre, usuario o correo" autocomplete="off">
         <div class="lic-personas" id="lcPersonas"></div></div>
     </div>
-    <div class="field"><label for="lcApp">Aplicación</label><input type="text" id="lcApp" list="lcApps" maxlength="40" placeholder="Elige una o escribe otra" autocomplete="off" value="InDesign">
-      <datalist id="lcApps">${D.applications.map(a => `<option value="${X.esc(a)}"></option>`).join('')}</datalist></div>
+    <div class="field"><label for="lcApp">Aplicación</label><select id="lcApp">${APLICACIONES.map(a => `<option value="${X.esc(a)}">${X.esc(a)}</option>`).join('')}</select></div>
     ${camposComunes('', '')}
     <div class="err" id="lcErr"></div>
     <div class="botones"><button type="button" class="btn ghost" id="lcNo">Cancelar</button><button type="button" class="btn p" id="lcSi">Crear licencias</button></div>`);
@@ -161,7 +164,6 @@ function nueva() {
   X.$('lcNo').onclick = () => d.close();
   X.$('lcSi').onclick = async () => {
     const err = X.$('lcErr'); err.textContent = '';
-    if (X.$('lcApp').value.trim().length < 2) { err.textContent = 'Elige la aplicación o escribe su nombre.'; return; }
     const comun = { application: X.$('lcApp').value, expiresAt: X.$('lcVence').value || null, notes: X.$('lcNotas').value };
     try {
       if (modo === 'persona') {
