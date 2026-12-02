@@ -22,6 +22,8 @@ MODULOS = {
     "cuadro_materiales": {"nombre": "Cuadro de materiales", "grupo": "Generar", "icono": "plan",     "vista": "#/cuadro",      "listo": True},
     # El cuadro de materiales de Jumbo: del Excel de formatos a la propuesta de copy de cada uno (el motor del plan de medios, ver plan_cm).
     "cuadro_jumbo":    {"nombre": "Cuadro de materiales", "grupo": "Generar", "icono": "plan",     "vista": "#/cm", "listo": True},
+    # El de Easy: el mismo motor, con radio, vallas, mailing, los llamados del Excel y la PPT en el formato del equipo de Easy.
+    "cuadro_easy":     {"nombre": "Cuadro de materiales", "grupo": "Generar", "icono": "plan",     "vista": "#/cm", "listo": True},
 }
 
 # Nombre propio de un módulo dentro de un cliente: el menú, las tarjetas y los accesos lo muestran así. El mismo módulo
@@ -49,6 +51,9 @@ CLIENTES_INICIALES = [
     # que pide el texto blanco de los botones.
     {"slug": "puntos", "nombre": "Puntos", "logo": "/assets/tc/logo-puntos.png",
      "primario": "#873894", "secundario": "#0E7C8C", "modulos": ["cuadro_materiales"], "orden": 4},
+    # Rojo E30613 de la PPT del equipo de Easy (el del logo es FF010B). El secundario es un rojo más oscuro: la interfaz pone texto blanco encima.
+    {"slug": "easy", "nombre": "Easy", "logo": "/assets/tc/logo-easy.png",
+     "primario": "#E30613", "secundario": "#B1040F", "modulos": ["cuadro_easy"], "orden": 5},
 ]
 
 ESQUEMA = """
@@ -88,6 +93,9 @@ def sembrar(c):
         # Puntos llegó con el cuadro de materiales: igual, se crea una sola vez y después manda lo que deje administración.
         if not c.execute("SELECT 1 FROM cliente WHERE slug='puntos'").fetchone():
             _insertar(c, next(k for k in CLIENTES_INICIALES if k["slug"] == "puntos"))
+        # Easy llegó con su cuadro de materiales: igual, una sola vez.
+        if not c.execute("SELECT 1 FROM cliente WHERE slug='easy'").fetchone():
+            _insertar(c, next(k for k in CLIENTES_INICIALES if k["slug"] == "easy"))
         # Las plantillas de Excel llegaron después a Metro: se agregan una sola vez a sus módulos y a quienes ya tenían su plan de medios
         # (después, quien administra decide a quién se las da o se las quita).
         if not c.execute("SELECT 1 FROM ajuste WHERE clave='metro_plantillas_sembrado'").fetchone():
@@ -142,7 +150,8 @@ def acceso_de(rol: str, acceso_json: str | None) -> dict[str, list[str]]:
     """Mapa cliente -> módulos que la persona puede usar. Administración: todos los de cada cliente."""
     cl = listar()
     if rol == "admin":
-        return {k["slug"]: list(k["modulos"]) for k in cl}
+        # un módulo que este código no conoce (la base quedó de una versión más nueva) se ignora: si no, nadie de administración entra
+        return {k["slug"]: [m for m in k["modulos"] if m in MODULOS] for k in cl}
     if acceso_json:
         try:
             crudo = json.loads(acceso_json)

@@ -126,7 +126,7 @@ const ADMIN = '__admin';
 const enAdmin = () => !!yo && yo.admin && clienteSlug === ADMIN;
 const clienteActual = () => clienteSlug === ADMIN ? null : (yo.clientes || []).find(c => c.slug === clienteSlug) || (yo.clientes || [])[0] || null;
 // Clientes que tienen ajustes propios (el detalle de cada apartado vive en config.js).
-const CLIENTES_CON_AJUSTES = ['tarjeta', 'jumbo', 'metro'];
+const CLIENTES_CON_AJUSTES = ['tarjeta', 'jumbo', 'metro', 'easy'];
 function elegirCliente(slug) {
   clienteSlug = slug; try { sessionStorage.setItem('pp_cliente', slug); } catch {}
 }
@@ -1234,7 +1234,7 @@ const ACC = { respaldo_manual: 'Hizo un respaldo', respaldo_descargado: 'Descarg
   generar_excel: 'Armó el Excel', descargar: 'Descargó', biblioteca_subir: 'Subió una matriz a la biblioteca', biblioteca_editar: 'Editó una matriz', biblioteca_reemplazar: 'Reemplazó una matriz',
   biblioteca_quitar: 'Quitó una matriz', crear_usuario: 'Creó un usuario', invitacion_creada: 'Creó un enlace para crear una contraseña', invitacion_aceptada: 'Creó su contraseña con un enlace', restablecer_clave: 'Restableció una contraseña', activar_usuario: 'Activó un usuario', desactivar_usuario: 'Desactivó un usuario',
   configuracion: 'Cambió la configuración', retencion_manual: 'Borró archivos antiguos', retencion_automatica: 'Borrado automático de archivos', exportar_actividad: 'Exportó la actividad',
-  plan_subir: 'Subió un plan de medios', plan_tipo_hoja: 'Cambió el tipo de una hoja del plan', plan_fechas: 'Cambió las fechas del calendario del plan', plan_generar: 'Generó los copys del plan', plan_editar: 'Editó un copy del plan', plan_regenerar: 'Pidió otra propuesta de un copy', plan_restaurar: 'Volvió a una versión anterior de un copy', plan_excel: 'Armó el Excel del plan', plan_opciones_copy: 'Definió cuántas opciones de copy por categoría', plan_opcion: 'Eligió una opción de copy', plan_ajustar: 'Ajustó un texto con IA', plan_diagramacion: 'Cambió la diagramación de un boceto', plan_aprobar: 'Dio el check a un plan', plan_tarjeta_crear: 'Armó una PPT de ofertas de Tarjeta', iniciar_campana: 'Inició una campaña de Jumbo y Metro', creativo_look: 'Subió el look de una PPT', creativo_look_quitado: 'Quitó el look de una PPT', creativo_arte: 'Subió PNG finales de una PPT', creativo_arte_quitado: 'Quitó un PNG final', creativo_armado: 'Ajustó cómo se arma la PPT del cliente', enlace_json_creado: 'Creó un enlace .json para Illustrator', enlace_json_renovado: 'Renovó un enlace .json', enlace_json_quitado: 'Quitó un enlace .json', plan_aprobar_quitado: 'Quitó el check de un plan', plan_referencia: 'Adjuntó material de referencia a un plan', plan_referencia_quitada: 'Quitó material de referencia de un plan',
+  plan_subir: 'Subió un plan de medios', plan_tipo_hoja: 'Cambió el tipo de una hoja del plan', plan_fechas: 'Cambió las fechas del calendario del plan', plan_generar: 'Generó los copys del plan', plan_editar: 'Editó un copy del plan', plan_regenerar: 'Pidió otra propuesta de un copy', plan_mailing: 'Sumó un mailing a un cuadro de materiales', plan_compaginada: 'Subió la compaginada a un cuadro de materiales', plan_compaginada_quitada: 'Quitó la compaginada de un cuadro de materiales', plan_restaurar: 'Volvió a una versión anterior de un copy', plan_excel: 'Armó el Excel del plan', plan_opciones_copy: 'Definió cuántas opciones de copy por categoría', plan_opcion: 'Eligió una opción de copy', plan_ajustar: 'Ajustó un texto con IA', plan_diagramacion: 'Cambió la diagramación de un boceto', plan_aprobar: 'Dio el check a un plan', plan_tarjeta_crear: 'Armó una PPT de ofertas de Tarjeta', iniciar_campana: 'Inició una campaña de Jumbo y Metro', creativo_look: 'Subió el look de una PPT', creativo_look_quitado: 'Quitó el look de una PPT', creativo_arte: 'Subió PNG finales de una PPT', creativo_arte_quitado: 'Quitó un PNG final', creativo_armado: 'Ajustó cómo se arma la PPT del cliente', enlace_json_creado: 'Creó un enlace .json para Illustrator', enlace_json_renovado: 'Renovó un enlace .json', enlace_json_quitado: 'Quitó un enlace .json', plan_aprobar_quitado: 'Quitó el check de un plan', plan_referencia: 'Adjuntó material de referencia a un plan', plan_referencia_quitada: 'Quitó material de referencia de un plan',
   plan_bitacora_quitar: 'Quitó algo de la bitácora de aprendizaje', plan_bitacora_poner: 'Volvió a poner algo en la bitácora de aprendizaje',
   plan_estilo: 'Cambió el tono o las instrucciones de un plan', plan_ocultar: 'Ocultó una pieza de un plan', biblioteca_libro: 'Subió un libro de matrices', cuadro_subir: 'Subió una pauta para el cuadro de materiales', puntos_kv: 'Eligió el KV (o «Sin KV») de un cuadro de materiales',
   plan_backup_manual: 'Pasó Excel del plan al backup', plan_backup_automatico: 'Pasó Excel del plan al backup (automático)' };
@@ -1323,8 +1323,8 @@ async function rutear() {
     }
     if (h.startsWith('#/ppt')) { if (!tengo('generar')) return go('#/'); enTarjeta(); return (await import('./plan.js' + V)).montar(ctxModulo(), h); }
     if (h.startsWith('#/cm') || h.startsWith('#/m/cuadro_jumbo')) {
-      // el cuadro de materiales de Jumbo: el motor del plan de medios con su propio módulo (el enlace viejo «En proceso» lleva aquí)
-      const conCuadro = (yo.clientes || []).filter(c => c.modulos.some(x => x.id === 'cuadro_jumbo'));
+      // el cuadro de materiales de Jumbo y de Easy: el motor del plan de medios con su propio módulo (el enlace viejo «En proceso» lleva aquí)
+      const conCuadro = (yo.clientes || []).filter(c => c.modulos.some(x => x.vista === '#/cm'));
       if (!conCuadro.length) return go('#/');
       if (h.startsWith('#/m/')) return go('#/cm');
       if (!conCuadro.some(c => c.slug === clienteSlug)) elegirCliente(conCuadro[0].slug);

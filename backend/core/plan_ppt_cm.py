@@ -327,12 +327,27 @@ def _tabla(prs, medio: str, piezas: list[dict], opciones: dict):
             r.font.color.rgb = BLANCO if i == 0 else OSCURO
 
 
+def _separador_dinamica(prs, g: dict, n: int):
+    """La lámina que abre cada dinámica de la compaginada: su página del folleto, la dinámica y los productos de la página."""
+    s = _lamina(prs, "verde")
+    _texto(s, 0.8, 0.9, ANCHO - 1.6, 0.3, f"Página {g['pagina']} del folleto · {g['id']} · {n} formatos", 12, BLANCO, False, C)
+    titulo = g.get("texto") or "Productos de la página"
+    _texto(s, 0.8, 1.35, ANCHO - 1.6, 1.6, titulo, _tamano([titulo], (ANCHO - 1.6) * 0.85, 1.6, 34, 18), BLANCO, True, C, M_)
+    prods = g.get("productos") or []
+    if prods:
+        lista = " · ".join(prods)
+        _texto(s, 0.8, 3.2, ANCHO - 1.6, 1.8, [("Productos de la página", {"pt": 10, "negrita": True, "despues": 4}),
+                                              (lista, {"pt": _tamano([lista], (ANCHO - 1.6) * 0.85, 1.4, 12, 7)})], 11, BLANCO, False, C)
+
+
 def _notas(p: dict, fila: dict) -> str:
     otras = []
     for i, a in enumerate(p.get("alternativas") or []):
         if i != p.get("slot", 0) and a.get("copy"):
             otras.append(f"Opción {i + 1}: " + " | ".join(f"{c['etiqueta']}: {a['copy'][c['clave']]}" for c in CM.campos_pieza(p["tipo"], fila) if a["copy"].get(c["clave"])))
     partes = [f"{fila.get('medio', '')} · {fila.get('formato', '')}"]
+    if fila.get("dinamica"):
+        partes.append(f"Dinámica de la compaginada ({fila['dinamica']['id']}, página {fila['dinamica']['pagina']}): {fila['dinamica'].get('texto') or 'productos de la página'}")
     if otras:
         partes.append("Otras opciones de copy:\n" + "\n".join(otras))
     if p.get("avisos"):
@@ -368,18 +383,26 @@ def construir(plan: dict, piezas: list[dict]) -> bytes:
     opciones = {"duracion_spot": plan.get("duracion_spot") or 10}
     titulo = (plan.get("campana") or "").strip() or (plan.get("campana_excel") or "").strip().title() or Path(plan.get("nombre", "")).stem
     _portada(prs, titulo)
-    grupos: list[tuple[str, list[dict]]] = []
-    for p in piezas:
-        if p["tipo"] not in CM.TIPOS:
-            continue
-        medio = p["dinamicas"][0][0].get("medio", "") or p["hoja"]
-        if not grupos or grupos[-1][0] != medio:
-            grupos.append((medio, []))
-        grupos[-1][1].append(p)
-    for medio, ps in grupos:
-        _tabla(prs, medio, ps, opciones)
-        for p in ps:
-            _formato(prs, p, opciones)
+    piezas = [p for p in piezas if p["tipo"] in CM.TIPOS]
+    por_medio = lambda ps: [(m, [p for p in ps if (p["dinamicas"][0][0].get("medio", "") or p["hoja"]) == m])
+                            for m in dict.fromkeys(p["dinamicas"][0][0].get("medio", "") or p["hoja"] for p in ps)]
+    dinamicas = list(dict.fromkeys(p["dinamicas"][0][0]["dinamica"]["id"] for p in piezas if p["dinamicas"][0][0].get("dinamica")))
+    if dinamicas:
+        # con la compaginada: las tablas de las plataformas una sola vez (son los mismos formatos para todas las dinámicas) y después,
+        # por cada dinámica, su separador y sus formatos
+        de = lambda i: [p for p in piezas if (p["dinamicas"][0][0].get("dinamica") or {}).get("id") == i]
+        for medio, ps in por_medio(de(dinamicas[0])):
+            _tabla(prs, medio, ps, opciones)
+        for i in dinamicas:
+            ps = de(i)
+            _separador_dinamica(prs, ps[0]["dinamicas"][0][0]["dinamica"], len(ps))
+            for p in ps:
+                _formato(prs, p, opciones)
+    else:
+        for medio, ps in por_medio(piezas):
+            _tabla(prs, medio, ps, opciones)
+            for p in ps:
+                _formato(prs, p, opciones)
     s = _lamina(prs, "verde")
     _logo(s, ANCHO / 2 - 0.5, 1.4, 1.0)
     _texto(s, 0.8, 2.6, ANCHO - 1.6, 0.8, "¡Gracias!", 40, BLANCO, True, C, M_)

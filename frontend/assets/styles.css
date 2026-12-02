@@ -380,7 +380,7 @@ td>.vacio-guia.chico{margin:6px 0}
 input[type=checkbox]{width:18px;height:18px;accent-color:var(--primario);margin:0}
 .cli-fila{display:flex;align-items:center;gap:16px;padding:14px 0;border-top:1px solid var(--g150)}
 .cli-fila:first-of-type{border-top:0}
-.cli-fila .lg{width:90px;height:48px;border-radius:12px;background:var(--g050);display:flex;align-items:center;justify-content:center;overflow:hidden;flex:none}
+.cli-fila .lg{min-height:0;padding:0;gap:0;width:90px;height:48px;border-radius:12px;background:var(--g050);display:flex;align-items:center;justify-content:center;overflow:hidden;flex:none}
 .cli-fila .lg img{max-width:84px;max-height:42px;object-fit:contain}
 .cli-fila .sw{display:flex;gap:4px}.cli-fila .sw i{width:20px;height:20px;border-radius:50%;border:2px solid #fff;box-shadow:0 0 0 1px var(--g150)}
 .cli-fila .grow{flex:1;min-width:0}
@@ -603,7 +603,7 @@ input[type=checkbox]{width:18px;height:18px;accent-color:var(--primario);margin:
 .cf-c textarea{min-height:44px;resize:none;overflow:hidden;line-height:1.45}
 .cf-c textarea[rows='5'],.cf-c textarea[rows='3']{resize:vertical}
 .wf-bloque{background:var(--g050);border:1px solid var(--g150);border-radius:16px;padding:10px}
-.wf-bloque.mail,.wf-bloque.social{max-height:min(900px,calc(100vh - 40px));overflow:auto;position:sticky;top:16px}
+.wf-bloque.mail,.wf-bloque.social,.wf-bloque.cm{max-height:min(900px,calc(100vh - 40px));overflow:auto;position:sticky;top:16px}
 .wf-bloque .wf{display:block;width:100%;border:0;background:none;padding:0;cursor:zoom-in}
 .wf-bloque img{width:100%;display:block;border-radius:10px;background:#fff}
 .cont{font-size:12px;color:var(--g700);margin:10px 0 0}
@@ -646,7 +646,7 @@ input[type=checkbox]{width:18px;height:18px;accent-color:var(--primario);margin:
 .ia-desc p{margin:8px 0 0;font-size:14px}.ia-nombre{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .ia-avanzado{margin-top:26px;border-top:1px solid var(--g150);padding-top:14px}
 .ia-avanzado>summary{cursor:pointer;font-weight:700;color:var(--primario-ink)}
-@media(max-width:1000px){.tres-col,.mail-cols{grid-template-columns:1fr}.wf-bloque.mail,.wf-bloque.social{position:static;max-height:none}}
+@media(max-width:1000px){.tres-col,.mail-cols{grid-template-columns:1fr}.wf-bloque.mail,.wf-bloque.social,.wf-bloque.cm{position:static;max-height:none}}
 @media(max-width:700px){.pz-est{display:none}.pz>summary{padding:14px}.pz-cuerpo{padding:16px 14px 20px}.guia{padding:18px}.ver{flex-direction:column;align-items:stretch}}
 
 /* ---------- selector de perfiles: la entrada de Administración va aparte de los clientes ---------- */

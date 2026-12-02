@@ -20,9 +20,9 @@ from . import plan_excel as X, plan_marca as PM
 FILAS_PREPARADAS = 60       # filas en blanco con el formato puesto (el equipo puede seguir escribiendo debajo)
 PLANTILLAS = {
     "electro": {"nombre": "Electro", "desc": "Una hoja por canal y una fila por producto, con sus precios.",
-                "hojas": ["Comercial", "Cuña", "Digital", "Mail FDS", "SMS", "Whatsapp", "Radio Digital"], "marcas": tuple(PM.MARCAS)},
+                "hojas": ["Comercial", "Cuña", "Digital", "Mail FDS", "SMS", "Whatsapp", "Radio Digital"], "marcas": PM.CON_PLAN},
     "food": {"nombre": "Food", "desc": "La tabla de dinámicas por descuento y los medios donde sale cada una.",
-             "hojas": ["Propuesta Dinamica FDS"], "marcas": tuple(PM.MARCAS)},
+             "hojas": ["Propuesta Dinamica FDS"], "marcas": PM.CON_PLAN},
     "mes": {"nombre": "Calendario del mes", "desc": "Todo lo del mes de Metro: una hoja por mes y una fila por pieza.",
             "hojas": ["Una hoja por mes, por ejemplo «NOVIEMBRE 2026»"], "marcas": ("metro",)},
 }

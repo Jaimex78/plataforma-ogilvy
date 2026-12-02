@@ -139,6 +139,7 @@ const DE_CLIENTE = {
   ],
   jumbo: dePlanDeMedios('jumbo', 'Jumbo'),
   metro: dePlanDeMedios('metro', 'Metro'),
+  easy: dePlanDeMedios('easy', 'Easy').slice(0, 1),      // Easy solo tiene cuadro de materiales: su guía de voz para la IA
 };
 
 function dePlanDeMedios(cli, nombre) {

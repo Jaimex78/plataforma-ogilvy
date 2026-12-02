@@ -1,4 +1,4 @@
-"""Prueba de humo del plan de medios de Jumbo y de Metro, para verificar un despliegue.
+"""Prueba de humo del plan de medios de Jumbo y de Metro y de los cuadros de materiales de Jumbo y de Easy, para verificar un despliegue.
 
 Levanta una instancia TEMPORAL de la plataforma con una base vacía en una carpeta aparte (no toca datos reales ni cuentas reales),
 entra con el administrador que ella misma crea, sube un Excel armado aquí (sin datos del cliente) y recorre el flujo completo:
@@ -218,7 +218,7 @@ def libro_cuadro() -> bytes:
     return b.getvalue()
 
 
-def cuadro(c, pid_plan: int):
+def cuadro(c, pid_plan: int) -> int:
     """El cuadro de materiales de Jumbo: el motor del plan de medios con su propio módulo, su lista y su PPT."""
     print("Cuadro de materiales de Jumbo")
     jumbo = next(k for k in c.pedir("GET", "/api/yo")[1]["clientes"] if k["slug"] == "jumbo")
@@ -250,7 +250,13 @@ def cuadro(c, pid_plan: int):
     story = d["piezas"][1]
     st, z = c.pedir("PUT", f"/api/plan/{cid}/piezas/{story['id']}", {"campos": {"p_titulo": "x" * 45}})
     paso("Un título más largo de lo que admite el formato queda marcado", st == 200 and any("admite 40" in a for a in z["avisos"]), str(z.get("avisos")))
-    paso("El cuadro no arma Excel: se entrega en PPT", c.pedir("POST", f"/api/plan/{cid}/exportar", {})[0] == 404)
+    st, x = c.pedir("GET", f"/api/plan/{cid}/excel", crudo=True)
+    wb = openpyxl.load_workbook(io.BytesIO(x)) if st == 200 else None
+    paso("El cuadro arma el Excel de los copys: una fila por texto", bool(wb) and wb.sheetnames[:2] == ["Copys", "Otras opciones"]
+         and wb["Copys"].max_row - 1 == sum(len(p["campos"]) for p in d["piezas"]), ", ".join(wb.sheetnames) if wb else str(st))
+    paso("Sin llamados, el Excel del cuadro de Jumbo no trae esa hoja", bool(wb) and "Llamados" not in wb.sheetnames)
+    paso("El cuadro de Jumbo sigue sin bocetos en pantalla", not any(p["wireframe"] for p in d["piezas"]))
+    paso("El mailing se suma solo al cuadro de Easy: 404 en Jumbo", c.pedir("POST", f"/api/plan/{cid}/mailing", {})[0] == 404)
     paso("Da el check en el cuadro", c.pedir("POST", f"/api/plan/{cid}/aprobar", {})[0] == 200)
     st, datos = c.pedir("GET", f"/api/plan/{cid}/ppt", crudo=True)
     from pptx import Presentation
@@ -274,6 +280,178 @@ def cuadro(c, pid_plan: int):
              and (u.pedir("GET", f"/api/plan/{cid}")[0] == 200) == cuadro_ok)
         paso(f"{usuario}: {'no entra' if cuadro_ok else 'entra'} a Dinámicas FDS", (u.pedir("GET", "/api/plan?cliente=jumbo")[0] == 200) != cuadro_ok
              and (u.pedir("GET", f"/api/plan/{pid_plan}")[0] == 200) != cuadro_ok)
+    return cid
+
+
+def libro_compaginada() -> bytes:
+    """Una compaginada como la del folleto de Jumbo: una grilla de páginas con sus dinámicas y productos, y una página con solo el título de su sección."""
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Compaginada"
+    for celda, v in {"B5": "Pagina No. 1", "G5": "Pagina No. 2", "L5": "Pagina No. 3", "B6": "Dinosaurio con sonido Jurassic World", "D6": "Carro Hot Wheels",
+                     "B9": "Diversión que cuesta menos 30% dto en referencias seleccionadas de juguetería", "G6": "40% dto en juguetería play and joy",
+                     "G9": "Hasta 70% dto en peluches Disney", "G12": "Lanzador x-shot", "L6": "MUEBLES",
+                     "B22": "Pagina No. 4", "B23": "Muñeca Barbie fashion", "D23": "Set de belleza Rodeo"}.items():
+        ws[celda] = v
+    oculta = wb.create_sheet("Tablas")
+    oculta["B3"], oculta.sheet_state = "Pagina No. 99", "hidden"
+    b = io.BytesIO()
+    wb.save(b)
+    return b.getvalue()
+
+
+def compaginada(c):
+    """La compaginada del folleto en el cuadro de Jumbo: cada dinámica se baja a todos los formatos."""
+    print("Compaginada del folleto (Jumbo)")
+    st, r = c.pedir("POST", "/api/plan?cliente=jumbo&modulo=cuadro", archivo=("cm.xlsx", libro_cuadro()), campos={"biblia": "cuadro"})
+    cid, n_formatos = r["id"], len(r["piezas"])
+    paso("El cuadro de Jumbo ofrece la compaginada", r["con_compaginada"] is True and r["compaginada"] is None)
+    st, d = c.pedir("POST", f"/api/plan/{cid}/compaginada", archivo=("01 Biblia Bazar.xlsx", libro_compaginada()))
+    grupos = (d.get("compaginada") or {}).get("grupos", [])
+    paso("Lee la compaginada: 4 dinámicas y la página de solo productos, sin la sección vacía ni la hoja oculta",
+         st == 200 and [(g["pagina"], g["texto"][:12]) for g in grupos] == [(1, "Diversión qu"), (2, "40% dto en j"), (2, "Hasta 70% dt"), (4, "")]
+         and any("MUEBLES" in a for a in d["compaginada"]["avisos"]), json.dumps(grupos)[:300])
+    paso("Cada dinámica en todos los formatos", len(d["piezas"]) == len(grupos) * n_formatos and d["piezas"][0]["hoja"].startswith("Pág. 1 · ")
+         and d["piezas"][0]["dinamicas"][0]["nomenclatura"].endswith("_D01") and d["piezas"][-1]["dinamicas"][0]["dinamica"]["id"] == "D04", f"{len(d['piezas'])} piezas")
+    paso("Los productos de la página van con su dinámica", d["piezas"][0]["dinamicas"][0]["dinamica"]["productos"] == ["Dinosaurio con sonido Jurassic World", "Carro Hot Wheels"])
+    st, d = c.pedir("DELETE", f"/api/plan/{cid}/compaginada", {})
+    paso("Quitar la compaginada vuelve a los formatos", st == 200 and len(d["piezas"]) == n_formatos and d["compaginada"] is None)
+    d = c.pedir("POST", f"/api/plan/{cid}/compaginada", archivo=("01 Biblia Bazar.xlsx", libro_compaginada()))[1]
+    c.pedir("POST", f"/api/plan/{cid}/generar", {})
+    for _ in range(120):
+        e = c.pedir("GET", f"/api/plan/{cid}/estado")[1]
+        if e["estado"] in ("listo", "error"):
+            break
+        time.sleep(0.5)
+    d = c.pedir("GET", f"/api/plan/{cid}")[1]
+    con_pct = [z for z in d["piezas"] if "%" in (z["dinamicas"][0]["dinamica"]["texto"] or "")]
+    paso("Los textos de muestra dicen el porcentaje de su dinámica", e["estado"] == "listo"
+         and not any("ningún texto del formato lo menciona" in a for z in con_pct for a in z["avisos"]), e["estado"])
+    paso("Con textos escritos, la compaginada ya no se cambia: 409", c.pedir("DELETE", f"/api/plan/{cid}/compaginada", {})[0] == 409
+         and c.pedir("POST", f"/api/plan/{cid}/compaginada", archivo=("x.xlsx", libro_compaginada()))[0] == 409)
+    st, x = c.pedir("GET", f"/api/plan/{cid}/excel", crudo=True)
+    wb = openpyxl.load_workbook(io.BytesIO(x)) if st == 200 else None
+    paso("El Excel de los copys dice la dinámica de cada fila", bool(wb) and (wb["Copys"]["M2"].value or "").startswith("Pág. 1 · "))
+    c.pedir("POST", f"/api/plan/{cid}/aprobar", {})
+    st, datos = c.pedir("GET", f"/api/plan/{cid}/ppt", crudo=True)
+    from pptx import Presentation
+    n = len(Presentation(io.BytesIO(datos)).slides) if st == 200 else 0
+    paso("PPT: portada, las tablas una vez, un separador por dinámica con sus formatos y gracias", n == 1 + 4 + len(grupos) * (1 + n_formatos) + 1, f"{n} láminas")
+    paso("Compaginada a un plan que no existe: no entra", c.pedir("POST", "/api/plan/999999/compaginada", archivo=("x.xlsx", libro_compaginada()))[0] in (404, 422))
+
+
+def libro_easy() -> bytes:
+    """Un cuadro de materiales como el que manda Easy: PROVEEDOR es la plataforma, el objetivo va dentro del formato, la radio va en
+    hojas aparte (señales horarias por palabras, cuña por segundos), una valla y la hoja LLAMADOS con los productos y precios."""
+    wb = openpyxl.Workbook()
+    wb.remove(wb.active)
+
+    def hoja(nombre, medio, titulos, filas, campana=True):
+        ws = wb.create_sheet(nombre)
+        cab = [("MARCA", "EASY")] + ([("CAMPAÑA", "NAVIDAD PRUEBA")] if campana else []) + [("CONTACTOS ENTREGA MATERIAL", "x@example.com"), ("MEDIO", medio)]
+        for r, (k, v) in enumerate(cab, 3):
+            ws.cell(row=r, column=2, value=k)
+            ws.cell(row=r, column=3, value=v)
+        r0 = 3 + len(cab)
+        for j, tt in enumerate(titulos, 2):
+            ws.cell(row=r0, column=j, value=tt)
+        for i, fila in enumerate(filas, r0 + 1):
+            for j, v in enumerate(fila, 2):
+                ws.cell(row=i, column=j, value=v)
+        return ws
+    hoja("RADIO SEÑALES", "RADIO", ["PROVEEDOR", "FORMATO", "DURACIÓN", "ESPECIFICACIONES", "FECHA ENTREGA", "FECHA PAUTA"],
+         [["EMISORA PRUEBA", "SEÑALES HORARIAS", '10"', "Presentación de 10 seg (Texto de 30 palabras) + Mención (Texto de 150 palabras o cuña de 50 seg)", "2/10/2026", "5/10/2026"]])
+    hoja("RADIO CUÑA", "RADIO", ["PROVEEDOR", "FORMATO", "DURACIÓN", "ESPECIFICACIONES", "FECHA ENTREGA", "FECHA PAUTA"], [["VARIOS", "CUÑA", '10"', ".MP3", "1/10/2026", "2/10/2026"]])
+    hoja("DIGITAL", "DIGITAL", ["PROVEEDOR", "MEDIO", "FORMATO", "DESCRIPCIÓN", "FECHA ENTREGA"],
+         [["META", "DIGITAL", "VIDEO POST\n\nAWARENESS", "Tipo de archivo: MP4. Relación de aspecto: 1:1\nTexto principal: 125 caracteres. \nTítulo: 27 caracteres. \nDescripción: 27 caracteres."],
+          [None, "DIGITAL", "CARRUSEL \n\nCONSIDERATION", "Mínimo 2 tarjetas (por favor enviar 5 tarjetas)\nTexto Principal (Primary Text): 125 caracteres recomendados.\nTítulo de Tarjeta (Headline): 40 caracteres\nDescripción de Tarjeta: 20 caracteres"],
+          ["GOOGLE", "DIGITAL", "DEMAND GEN\n\nCONSIDERATION", "TITULOS Y DESCRIPCIONES\nTitulos 40 caracteres, 5 titulos en total\nDescripciones 90 caracteres, 5 Descripciones en total"],
+          ["YOUTUBE", "DIGITAL", "NON-SKIPPABLE\n\nAWARENESS", "Relación de aspecto: 16:9\nTítulo (Headline):\t15 caracteres\nTítulo Largo (Long Headline): 90 caracteres\nDescripción:\t90 caracteres"]])
+    hoja("OOH", "OOH", ["PROVEEDOR", "MEDIO", "FORMATO", "DESCRIPCIÓN", "FECHA ENTREGA"], [["SOMOS", "OOH", "VALLA", "Valla fija 12 x 4 m"], ["OPE", "OOH", "DOOH", "Pantalla digital, 3 frames de 5 seg"]])
+    ws = wb.create_sheet("LLAMADOS")
+    ws["E2"], ws["F2"], ws["H2"] = "REGULAR / ANTES", "OMP · Otros medios de pago", "TCM · Tarjeta Cencosud"
+    for j, tt in enumerate(["ORDEN", "Cód. Artículo (SKU)", "Nombre producto (SAP)", "Llamado", "Precio Regular / ANTES ($)", "PRECIO AHORA OMP ($)", "% Dto OMP", "PRECIO AHORA TCM ($)", "% Dto TCM"], 1):
+        ws.cell(row=3, column=j, value=tt)
+    for i, fila in enumerate([[1, 1519774, "FREIDORA AIRE 8L", "50% DTO", 499900, 249900, 0.5], [2, 1410323, "COMEDOR 4 PUESTOS", "45% DTO OMP - 52% TMC", 1449990, 799900, 0.448, 699900, 0.517]], 4):
+        for j, v in enumerate(fila, 1):
+            ws.cell(row=i, column=j, value=v)
+    ws["A7"], ws["A8"] = "LLAMADO GENERAL", "HASTA 50% DE DESCUENTO EN ELECTRO Y MUEBLES"
+    b = io.BytesIO()
+    wb.save(b)
+    return b.getvalue()
+
+
+def easy(c, cid_jumbo: int):
+    """El cuadro de materiales de Easy: sus columnas, radio, vallas, Google, llamados, el mailing, su PPT y su Excel."""
+    print("Cuadro de materiales de Easy")
+    easy_ = next((k for k in c.pedir("GET", "/api/yo")[1]["clientes"] if k["slug"] == "easy"), None)
+    paso("Easy existe con su cuadro de materiales", bool(easy_) and [m["id"] for m in easy_["modulos"]] == ["cuadro_easy"] and easy_["modulos"][0]["vista"] == "#/cm")
+    paso("La guía de voz de Easy es la suya", "hogar" in c.pedir("GET", "/api/ia?consultar=false&cliente=easy")[1]["guia_defecto"])
+    st, r = c.pedir("POST", "/api/plan?cliente=easy&modulo=cuadro", archivo=("01. CM EASY - Navidad.xlsx", libro_easy()), campos={"biblia": "cuadro"})
+    tipos = [p["tipo"] for p in r.get("piezas", [])]
+    paso("Sube el cuadro de Easy: radio, digital, vallas y los llamados", st == 200 and tipos == ["cm_radio", "cm_radio", "cm_video", "cm_coleccion", "cm_imagen", "cm_video", "cm_ooh", "cm_ooh"]
+         and not r["ignoradas"], f"{st} {tipos} {r.get('ignoradas')}")
+    eid = r["id"]
+    din = [p["dinamicas"][0] for p in r["piezas"]]
+    cam = {f"{d['medio']} {d['formato']}": {x["clave"]: x.get("palabras") or x["max"] for x in p["campos"]} for p, d in zip(r["piezas"], din)}
+    paso("Señales horarias por palabras y cuña por segundos", cam["RADIO SEÑALES HORARIAS"] == {"r_presentacion": 30, "r_mencion": 150}
+         and list(cam["RADIO CUÑA"]) == ["locucion"] and din[1]["duracion"] == 10 and din[0]["proveedor"] == "EMISORA PRUEBA", json.dumps(cam["RADIO SEÑALES HORARIAS"]))
+    paso("La plataforma sale de PROVEEDOR y el objetivo del formato", din[2]["medio"] == "META" and din[2]["formato"] == "VIDEO POST" and din[2]["objetivo"] == "AWARENESS"
+         and din[3]["medio"] == "META" and din[2]["nomenclatura"] == "CM-NAVIDAD_PRUEBA_META_VIDEO_POST_AWARENESS_1-1", din[2]["nomenclatura"])
+    paso("Carrusel: 5 tarjetas sin portada, con título y descripción de tarjeta", [k for k in cam["META CARRUSEL"] if k.startswith("c")] == ["c1", "c2", "c3", "c4", "c5"]
+         and cam["META CARRUSEL"]["p_titulo"] == 40 and cam["META CARRUSEL"]["p_descripcion"] == 20, json.dumps(cam["META CARRUSEL"]))
+    paso("Google: 5 títulos de 40 y 5 descripciones de 90", sum(1 for k, v in cam["GOOGLE DEMAND GEN"].items() if k.startswith("p_titulos_") and v == 40) == 5
+         and sum(1 for k, v in cam["GOOGLE DEMAND GEN"].items() if k.startswith("p_descs_") and v == 90) == 5)
+    paso("YouTube: headline, long headline y descripción", {k: v for k, v in cam["YOUTUBE NON-SKIPPABLE"].items() if k.startswith("p_")} == {"p_descripcion": 90, "p_headline": 15, "p_long_headline": 90})
+    paso("Valla fija con copy y pantalla digital con frames", list(cam["SOMOS VALLA"]) == ["o_titular", "o_cierre", "o_vigencia"] and list(cam["OPE DOOH"]) == ["o_f1", "o_f2", "o_f3", "o_vigencia"])
+    ll = din[0].get("llamados") or {}
+    paso("Los llamados del Excel van en cada formato", len(ll.get("productos", [])) == 2 and ll["productos"][1]["ahora_tcm"] == 699900 and ll["productos"][1]["dto_omp"] == 44
+         and ll["general"].startswith("HASTA 50%") and all(d.get("llamados") == ll for d in din), json.dumps(ll)[:200])
+    c.pedir("POST", f"/api/plan/{eid}/generar", {})
+    for _ in range(60):
+        e = c.pedir("GET", f"/api/plan/{eid}/estado")[1]
+        if e["estado"] in ("listo", "error"):
+            break
+        time.sleep(0.5)
+    st, d = c.pedir("POST", f"/api/plan/{eid}/mailing", {})
+    mail = d["piezas"][-1] if st == 200 else {}
+    paso("Suma un mailing: con los productos de los llamados y sus textos escritos", st == 200 and mail["tipo"] == "cm_mail" and mail["dinamicas"][0]["con_productos"]
+         and mail["copy"] and "m_asunto" in mail["copy"] and not any(k.startswith("m_b") for k in mail["copy"]), f"{st}")
+    paso("Todos los textos de muestra caben en sus límites", all(len(p["copy"].get(f["clave"], "")) <= f["max"] for p in d["piezas"] for f in p["campos"] if f.get("limite")))
+    con_boceto = [p for p in d["piezas"] if p["wireframe"]]
+    paso("Cada formato de Easy tiene su boceto, menos la radio", {p["tipo"] for p in con_boceto} == {"cm_video", "cm_coleccion", "cm_imagen", "cm_ooh", "cm_mail"}
+         and not any(p["wireframe"] for p in d["piezas"] if p["tipo"] == "cm_radio"), str(sorted({p["tipo"] for p in con_boceto})))
+    pngs = [c.pedir("GET", f"/api/plan/{eid}/piezas/{p['id']}/wireframe.png", crudo=True) for p in con_boceto]
+    paso("Los bocetos de Easy se dibujan (video, carrusel, Google, valla y mailing)", all(st == 200 and png[:8] == b"\x89PNG\r\n\x1a\n" for st, png in pngs),
+         ", ".join(f"{len(png) // 1024} KB" for _, png in pngs))
+    radio = next(p for p in d["piezas"] if p["tipo"] == "cm_radio")
+    paso("La radio no tiene boceto: 404", c.pedir("GET", f"/api/plan/{eid}/piezas/{radio['id']}/wireframe.png", crudo=True)[0] == 404)
+    video = next(p for p in d["piezas"] if p["tipo"] == "cm_video")
+    st, z = c.pedir("PUT", f"/api/plan/{eid}/piezas/{video['id']}", {"campos": {"v1": "Renueva tu hogar esta Navidad"}})
+    paso("«Hogar» queda marcado: la guía de Easy lo prohíbe", st == 200 and any("hogar" in a for a in z["avisos"]), str(z.get("avisos")))
+    st, x = c.pedir("GET", f"/api/plan/{eid}/excel", crudo=True)
+    wb = openpyxl.load_workbook(io.BytesIO(x)) if st == 200 else None
+    paso("Excel de los copys de Easy, con los llamados", bool(wb) and wb.sheetnames == ["Copys", "Otras opciones", "Llamados"] and wb["Llamados"]["B2"].value == "FREIDORA AIRE 8L",
+         ", ".join(wb.sheetnames) if wb else str(st))
+    paso("Da el check en el cuadro de Easy", c.pedir("POST", f"/api/plan/{eid}/aprobar", {})[0] == 200)
+    st, datos = c.pedir("GET", f"/api/plan/{eid}/ppt", crudo=True)
+    from pptx import Presentation
+    prs = Presentation(io.BytesIO(datos)) if st == 200 else None
+    textos = [" ".join(sh.text_frame.text for sh in sl.shapes if sh.has_text_frame) for sl in prs.slides] if prs else []
+    separadores = [t.strip() for t in textos if t.strip() in ("RADIO", "OOH", "DIGITAL", "MAILING", "TV")]
+    paso("PPT de Easy: portada, llamados, un separador por medio, una lámina por formato y gracias",
+         len(textos) == 1 + 1 + 4 + 9 + 1 and textos[0].startswith("CM") and "LLAMADOS" in textos[1] and separadores == ["RADIO", "OOH", "DIGITAL", "MAILING"] and "GRACIAS" in textos[-1],
+         f"{len(textos)} láminas, separadores {separadores}")
+    paso("Cada lámina lleva su título en el formato del equipo", any("META | VIDEO POST AWARENESS" in t for t in textos) and any("VALLA | SOMOS" in t for t in textos)
+         and any("GUION:" in t for t in textos) and any("FRAME 1:" in t for t in textos))
+    # permisos: el cuadro de Easy no se cruza con el de Jumbo
+    clave = secrets.token_urlsafe(12) + "Aa1"
+    c.pedir("POST", "/api/usuarios", {"usuario": "solo.easy", "nombre": "solo.easy", "correo": "solo.easy@example.com", "clave": clave, "rol": "usuario", "acceso": {"easy": ["cuadro_easy"]}})
+    u = Cliente(c.base)
+    u.token = u.pedir("POST", "/api/login", {"usuario": "solo.easy", "clave": clave})[1]["token"]
+    u.token = u.pedir("POST", "/api/cambiar-clave", {"actual": clave, "nueva": secrets.token_urlsafe(12) + "Bb2"})[1]["token"]
+    paso("solo.easy entra al cuadro de Easy", u.pedir("GET", "/api/plan?cliente=easy&modulo=cuadro")[0] == 200 and u.pedir("GET", f"/api/plan/{eid}")[0] == 200)
+    paso("solo.easy no entra al cuadro de Jumbo", u.pedir("GET", "/api/plan?cliente=jumbo&modulo=cuadro")[0] == 403 and u.pedir("GET", f"/api/plan/{cid_jumbo}")[0] == 403)
 
 
 def main():
@@ -341,7 +519,8 @@ def main():
         paso("La lista de PPT de Tarjeta responde y no mezcla los planes de Jumbo", st == 200 and lista == [], f"{st}")
         paso("Armar una PPT de Tarjeta con una generación que no existe: 404", c.pedir("POST", "/api/plan/tarjeta", {"campana_id": 99999})[0] == 404)
         paso("Backup: nada que mover en un plan nuevo", c.pedir("POST", "/api/plan-backup/ejecutar", {})[1].get("planes") == 0)
-        cuadro(c, pid)
+        easy(c, cuadro(c, pid))
+        compaginada(c)
         metro(c, pid)
         print("\nTodo bien.")
     finally:

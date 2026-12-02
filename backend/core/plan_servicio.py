@@ -16,6 +16,7 @@ from pathlib import Path
 
 from .. import config
 from ..db.conexion import db
+from . import plan_wire_easy as WE
 from . import (plan_aprendizaje as AP, plan_branding as B, plan_cm as CM, plan_excel as X, plan_export as XE, plan_ia as IA, plan_marca as PM, plan_ppt as PPT, plan_look as LK, plan_ppt_cliente as PPTC, plan_ppt_tarjeta as PPTT,
                plan_referencias as RF, plan_tarjeta as PT, plan_wire as W, plan_wire_tarjeta as WT, plan_word as WD)
 
@@ -183,7 +184,12 @@ def _diag_de(r, defectos: dict) -> int:
     return d % n if n else 0
 
 
-def pieza_json(r, defectos: dict | None = None) -> dict:
+def _con_wireframe(tipo: str, cliente: str = "") -> bool:
+    """Las piezas que tienen boceto: las del plan de medios, las de Tarjeta y los formatos del cuadro de Easy (menos la radio)."""
+    return tipo in ("digital", "social", "whatsapp", "mail", "tarjeta", "tarjeta_portada") or (cliente == "easy" and WE.tiene(tipo))
+
+
+def pieza_json(r, defectos: dict | None = None, cliente: str = "") -> dict:
     din = json.loads(r["filas"])
     tipo = r["tipo"]
     n_bl = len(din) if tipo == "mail" else 0
@@ -192,7 +198,7 @@ def pieza_json(r, defectos: dict | None = None) -> dict:
     out = {"id": r["id"], "orden": r["orden"], "hoja": r["hoja"], "tipo": tipo, "tipo_nombre": X.TIPOS.get(tipo, tipo),
            "con_copy": tipo in X.CON_COPY, "titulo": _titulo(din, tipo, r["hoja"]), "estado": r["estado"], "mensaje": r["mensaje"],
            "origen": r["origen"], "avisos": json.loads(r["avisos"] or "[]"), "copy": copy,
-           "campos": CM.campos_pieza(tipo, din[0][0]) if tipo in CM.TIPOS else IA.campos_de(tipo, n_bl), "wireframe": tipo in ("digital", "social", "whatsapp", "mail", "tarjeta", "tarjeta_portada"), "ia": tipo not in PT.TIPOS,
+           "campos": CM.campos_pieza(tipo, din[0][0]) if tipo in CM.TIPOS else IA.campos_de(tipo, n_bl), "wireframe": _con_wireframe(tipo, cliente), "ia": tipo not in PT.TIPOS,
            "formatos": ["historia", "post"] if tipo in ("tarjeta", "tarjeta_portada") else [], "version": int((r["actualizado"] or 0) * 1000),
            "slot": min(r["slot"] or 0, max(len(alts) - 1, 0)),
            "alternativas": [{"slot": i, "origen": a["origen"], "resumen": _resumen_copy(tipo, a["copy"])} for i, a in enumerate(alts)] if len(alts) > 1 else [],
@@ -206,14 +212,15 @@ def pieza_json(r, defectos: dict | None = None) -> dict:
 
 
 def _pieza(c, pid: int, zid: int) -> dict:
-    return pieza_json(c.execute("SELECT * FROM plan_pieza WHERE id=?", (zid,)).fetchone(), _defectos(c, pid))
+    cliente = (c.execute("SELECT cliente FROM plan WHERE id=?", (pid,)).fetchone() or {"cliente": ""})["cliente"]
+    return pieza_json(c.execute("SELECT * FROM plan_pieza WHERE id=?", (zid,)).fetchone(), _defectos(c, pid), cliente)
 
 
 def detalle(pid: int) -> dict:
     with db() as c:
         p = _plan_row(c, pid)
         defectos = _defectos(c, pid)
-        piezas = [pieza_json(r, defectos) for r in c.execute("SELECT * FROM plan_pieza WHERE plan_id=? ORDER BY orden", (pid,))]
+        piezas = [pieza_json(r, defectos, p["cliente"]) for r in c.execute("SELECT * FROM plan_pieza WHERE plan_id=? ORDER BY orden", (pid,))]
         aprobado = _aprobacion(c, p)
     m = _meta(p)
     return {"id": p["id"], "nombre": p["nombre"], "autor": p["autor"], "creado_en": p["creado_en"], "estado": p["estado"],
@@ -224,7 +231,9 @@ def detalle(pid: int) -> dict:
             "descartadas_despues": sum(1 for d in m.get("descartadas", []) if str(d.get("agrupado", "")).startswith("Después del")), "descartadas_detalle": m.get("descartadas", [])[:60],
             "avisos": m.get("avisos", []), "ignoradas": m.get("ignoradas", []), "opciones": {**OPCIONES_DEFECTO, **m.get("opciones", {})},
             "marca": PM.de(p["cliente"])["nombre"] if p["cliente"] in PM.MARCAS else "", "tonos": IA.tonos(p["cliente"]), "max_copys": MAX_COPYS, "branding": _branding_publico(m), "referencias": _referencias_publicas(m), "referencias_max": RF.MAX_ARCHIVOS, "ia_activa": bool(IA.clave()),
-            "tipos": {k: v for k, v in X.TIPOS.items() if k not in PT.TIPOS and k not in CM.TIPOS}, "campana_excel": m.get("campana_excel", ""), "piezas": piezas}
+            "tipos": {k: v for k, v in X.TIPOS.items() if k not in PT.TIPOS and k not in CM.TIPOS}, "campana_excel": m.get("campana_excel", ""),
+            "compaginada": {k: v for k, v in (m.get("compaginada") or {}).items() if k != "ruta"} or None,
+            "con_compaginada": m.get("biblia") == CM.BIBLIA and p["cliente"] in CM.CON_COMPAGINADA, "piezas": piezas}
 
 
 def listar(cliente: str = "jumbo", cuadro: bool = False) -> list[dict]:
@@ -292,7 +301,7 @@ def _meta_de(r: dict, tipos: dict, opciones: dict, biblia: str = "electro") -> d
 
 
 def crear(nombre: str, contenido: bytes, usuario_id: int, biblia: str = "electro", cliente: str = PM.DEFECTO, desde: str = "", hasta: str = "") -> int:
-    if cliente not in PM.MARCAS:
+    if cliente not in PM.MARCAS or (biblia != CM.BIBLIA and cliente not in PM.CON_PLAN):
         raise ErrorPlan("Ese cliente no tiene plan de medios.")
     if biblia == CM.BIBLIA and cliente not in CM.MODULO:
         raise ErrorPlan("Esa marca no tiene cuadro de materiales.")
@@ -306,23 +315,7 @@ def crear(nombre: str, contenido: bytes, usuario_id: int, biblia: str = "electro
         hasta_d = date.fromisoformat(hasta) if hasta else None       # sin día, toma hasta el final del calendario
     except ValueError:
         raise ErrorPlan("El día hasta el que se toma el calendario no es una fecha válida.")
-    if not contenido[:4] == b"PK\x03\x04":
-        raise ErrorPlan("Ese archivo no es un Excel .xlsx. Si es un .xls antiguo, ábrelo en Excel y guárdalo como .xlsx.")
-    if len(contenido) > LIMITE_MB * 1024 * 1024:
-        raise ErrorPlan(f"El archivo pesa más de {LIMITE_MB} MB. Un plan de medios no debería pesar tanto.")
-    # Un .xlsx es un zip: se mira cuánto ocupa descomprimido antes de abrirlo (una «bomba zip» pesa poco y se expande a gigas).
-    try:
-        with zipfile.ZipFile(io.BytesIO(contenido)) as z:
-            piezas = z.infolist()
-            if len(piezas) > 2000 or sum(i.file_size for i in piezas) > LIMITE_DESCOMPRIMIDO_MB * 1024 * 1024:
-                raise ErrorPlan("Ese Excel es demasiado grande por dentro para un plan de medios. Revisa que sea el archivo correcto.")
-    except zipfile.BadZipFile:
-        raise ErrorPlan("Ese archivo no es un Excel .xlsx válido. Si es un .xls antiguo, ábrelo en Excel y guárdalo como .xlsx.")
-    carpeta = config.UPLOADS / "plan"
-    carpeta.mkdir(parents=True, exist_ok=True)
-    seguro = re.sub(r"[^\w\-. ]+", "", Path(nombre).name, flags=re.U).strip() or "plan.xlsx"
-    ruta = carpeta / f"{int(time.time())}-{seguro}"
-    ruta.write_bytes(contenido)
+    ruta = _guardar_xlsx(nombre, contenido)
     try:
         if biblia == CM.BIBLIA:
             r = CM.leer(ruta, PM.de(cliente)["nombre"])
@@ -344,6 +337,76 @@ def crear(nombre: str, contenido: bytes, usuario_id: int, biblia: str = "electro
         pid = cur.lastrowid
         _guardar_piezas(c, pid, piezas)
     return pid
+
+
+def _guardar_xlsx(nombre: str, contenido: bytes) -> Path:
+    """Revisa que sea un .xlsx sano (tamaño y «bomba zip») y lo guarda en uploads/plan con la hora delante."""
+    if not contenido[:4] == b"PK\x03\x04":
+        raise ErrorPlan("Ese archivo no es un Excel .xlsx. Si es un .xls antiguo, ábrelo en Excel y guárdalo como .xlsx.")
+    if len(contenido) > LIMITE_MB * 1024 * 1024:
+        raise ErrorPlan(f"El archivo pesa más de {LIMITE_MB} MB. Un plan de medios no debería pesar tanto.")
+    # Un .xlsx es un zip: se mira cuánto ocupa descomprimido antes de abrirlo (una «bomba zip» pesa poco y se expande a gigas).
+    try:
+        with zipfile.ZipFile(io.BytesIO(contenido)) as z:
+            piezas = z.infolist()
+            if len(piezas) > 2000 or sum(i.file_size for i in piezas) > LIMITE_DESCOMPRIMIDO_MB * 1024 * 1024:
+                raise ErrorPlan("Ese Excel es demasiado grande por dentro para un plan de medios. Revisa que sea el archivo correcto.")
+    except zipfile.BadZipFile:
+        raise ErrorPlan("Ese archivo no es un Excel .xlsx válido. Si es un .xls antiguo, ábrelo en Excel y guárdalo como .xlsx.")
+    carpeta = config.UPLOADS / "plan"
+    carpeta.mkdir(parents=True, exist_ok=True)
+    seguro = re.sub(r"[^\w\-. ]+", "", Path(nombre).name, flags=re.U).strip() or "plan.xlsx"
+    ruta = carpeta / f"{int(time.time())}-{seguro}"
+    ruta.write_bytes(contenido)
+    return ruta
+
+
+def _cuadro_sin_textos(c, pid: int):
+    """La compaginada rearma las piezas del cuadro: solo se puede antes de escribir textos."""
+    p = _plan_row(c, pid)
+    m = _meta(p)
+    if m.get("biblia") != CM.BIBLIA or p["cliente"] not in CM.CON_COMPAGINADA:
+        raise ErrorPlan("La compaginada se sube en el cuadro de materiales de Jumbo.", 404)
+    if p["estado"] == "generando" or c.execute("SELECT 1 FROM plan_pieza WHERE plan_id=? AND copy IS NOT NULL LIMIT 1", (pid,)).fetchone():
+        raise ErrorPlan("Este cuadro ya tiene textos escritos. La compaginada se sube antes de generar: sube el cuadro de nuevo para usarla.", 409)
+    return p, m
+
+
+def cargar_compaginada(pid: int, nombre: str, contenido: bytes) -> dict:
+    """Lee la compaginada del folleto y rearma el cuadro: cada dinámica por cada formato del Excel del cuadro."""
+    ruta = _guardar_xlsx(nombre, contenido)
+    try:
+        r = CM.leer_compaginada(ruta)
+    except ValueError as e:
+        ruta.unlink(missing_ok=True)
+        raise ErrorPlan(str(e))
+    with db() as c:
+        p, m = _cuadro_sin_textos(c, pid)
+        base = m.get("formatos_base") or [{"orden": x["orden"], "hoja": x["hoja"], "tipo": x["tipo"], "dinamicas": json.loads(x["filas"])}
+                                          for x in c.execute("SELECT orden, hoja, tipo, filas FROM plan_pieza WHERE plan_id=? ORDER BY orden", (pid,))]
+        piezas = CM.cruzar(base, r["grupos"])
+        if len(piezas) > CM.MAX_PIEZAS:
+            ruta.unlink(missing_ok=True)
+            raise ErrorPlan(f"La compaginada da {len(r['grupos'])} dinámicas por {len(base)} formatos: {len(piezas)} piezas. El máximo es {CM.MAX_PIEZAS}: "
+                            "divide la compaginada o el cuadro.")
+        _guardar_piezas(c, pid, piezas)
+        m["formatos_base"] = base
+        m["compaginada"] = {"nombre": Path(nombre).name, "ruta": str(ruta), "paginas": r["paginas"], "avisos": r["avisos"], "formatos": len(base),
+                            "grupos": [{"id": g["id"], "pagina": g["pagina"], "texto": g["texto"], "productos": len(g["productos"])} for g in r["grupos"]]}
+        c.execute("UPDATE plan SET meta=? WHERE id=?", (json.dumps(m, ensure_ascii=False, default=str), pid))
+    return detalle(pid)
+
+
+def quitar_compaginada(pid: int) -> dict:
+    """Vuelve al cuadro tal como vino: un formato por fila del Excel."""
+    with db() as c:
+        p, m = _cuadro_sin_textos(c, pid)
+        if m.get("formatos_base"):
+            _guardar_piezas(c, pid, m["formatos_base"])
+        m.pop("formatos_base", None)
+        m.pop("compaginada", None)
+        c.execute("UPDATE plan SET meta=? WHERE id=?", (json.dumps(m, ensure_ascii=False, default=str), pid))
+    return detalle(pid)
 
 
 def crear_tarjeta(campana_id: int, otra_id: int | None, usuario_id: int) -> int:
@@ -723,6 +786,33 @@ def _redactar(pid: int, zid: int, indicacion: str = "", todas: bool = False, por
         raise IA.ErrorIA(msg)
 
 
+def agregar_mailing(pid: int, por: str = "") -> dict:
+    """Suma un mailing al cuadro de materiales: el Excel no siempre lo trae. Lleva los llamados del cuadro (sus productos van en el mail tal cual).
+    Si el cuadro ya tiene textos, el del mailing se escribe de una vez."""
+    with db() as c:
+        p = _plan_row(c, pid)
+        m = _meta(p)
+        if m.get("biblia") != CM.BIBLIA or p["cliente"] not in CM.CON_MAILING:
+            raise ErrorPlan("El mailing se suma al cuadro de materiales de Easy.", 404)
+        if p["estado"] == "generando":
+            raise ErrorPlan("Espera a que terminen de escribirse las propuestas.", 409)
+        filas = c.execute("SELECT orden, filas FROM plan_pieza WHERE plan_id=? ORDER BY orden", (pid,)).fetchall()
+        dins = [json.loads(f["filas"])[0][0] for f in filas]
+        if sum(1 for d in dins if d.get("manual")) >= 3:
+            raise ErrorPlan("Este cuadro ya tiene tres mailings sumados.")
+        fila = CM.fila_mailing(dins[0] if dins else None, m.get("campana_excel") or "")
+        zid = c.execute("INSERT INTO plan_pieza(plan_id,orden,hoja,tipo,filas,estado,actualizado) VALUES(?,?,?,?,?,?,?)",
+                        (pid, max([f["orden"] for f in filas], default=-1) + 1, "MAILING", "cm_mail", json.dumps([[fila]], ensure_ascii=False),
+                         "pendiente", time.time())).lastrowid
+        escribir = p["estado"] in ("listo", "error")
+    if escribir:
+        try:
+            _redactar(pid, zid, todas=True, por=por)
+        except IA.ErrorIA:
+            pass       # queda con su error en la pieza y se reintenta desde ella
+    return detalle(pid)
+
+
 def regenerar(pid: int, zid: int, indicacion: str = "", por: str = "") -> dict:
     """Otra versión de la opción elegida (sola, o a partir de lo que pide la persona). Las otras opciones de la pieza no se tocan."""
     indicacion = (indicacion or "").strip()
@@ -940,12 +1030,16 @@ def wireframe(pid: int, zid: int, formato: str = "historia", con_look: bool = Fa
     """El boceto de una pieza. Las cajas de Tarjeta (historia y post) salen de la caché; con `ancho` van chicas y en JPEG (para las cuadrículas),
     y sin él, a tamaño completo y en PNG (para verlas grandes)."""
     with db() as c:
-        _plan_row(c, pid)
+        p = _plan_row(c, pid)
         r = c.execute("SELECT * FROM plan_pieza WHERE id=? AND plan_id=?", (zid, pid)).fetchone()
         defectos = _defectos(c, pid)
-    if not r or r["tipo"] not in ("digital", "social", "whatsapp", "mail", "tarjeta", "tarjeta_portada"):
+        opciones = _opciones(c, pid) if r and r["tipo"] in CM.TIPOS else {}
+    if not r or not _con_wireframe(r["tipo"], p["cliente"]):
         raise ErrorPlan("Esta pieza no tiene wireframe.", 404)
     din = json.loads(r["filas"])
+    if r["tipo"] in CM.TIPOS:            # el cuadro de Easy: la estructura de sus piezas finales, con los productos de los llamados
+        with _DIBUJO:
+            return WE.png(r["tipo"], din[0][0], json.loads(r["copy"]) if r["copy"] else {}, opciones)
     if r["tipo"] in ("tarjeta", "tarjeta_portada"):
         formato = formato if formato in WT.FORMATOS else "historia"
         pieza = _pieza_de_caja(r)
@@ -1147,13 +1241,14 @@ def exportar(pid: int, por: str = "") -> Path:
         defectos = _defectos(c, pid)
     if _meta(p).get("biblia") == "tarjeta":
         raise ErrorPlan("El Excel de las dinámicas de Tarjeta se descarga desde su generación. Aquí se arma la PPT.", 404)
-    if _meta(p).get("biblia") == CM.BIBLIA:
-        raise ErrorPlan("El cuadro de materiales se entrega en PPT.", 404)
     if not any(r["copy"] for r in filas if r["tipo"] in X.CON_COPY) and any(r["tipo"] in X.CON_COPY for r in filas):
         raise ErrorPlan("Primero genera las propuestas de copy.")
     piezas = _piezas_de_salida(filas, defectos)
     destino = config.EXPORTS / f"plan-{pid}.xlsx"   # un solo archivo por plan: volver a armar lo reemplaza
-    XE.construir({"meta": _meta(p), "nombre": p["nombre"], "marca": p["cliente"]}, piezas, destino)
+    if _meta(p).get("biblia") == CM.BIBLIA:         # el cuadro: una fila por texto de cada formato, para pasarlos a la pauta
+        CM.excel({**OPCIONES_DEFECTO, **_meta(p).get("opciones", {}), "marca": p["cliente"]}, piezas, destino)
+    else:
+        XE.construir({"meta": _meta(p), "nombre": p["nombre"], "marca": p["cliente"]}, piezas, destino)
     with db() as c:
         c.execute("UPDATE plan SET archivo_export=?, exportado_en=? WHERE id=?", (destino.name, time.time(), pid))
     _aprender(pid, piezas, por)
@@ -1220,6 +1315,11 @@ def ppt(pid: int, formatos: list[str] | None = None, con_look: bool = False) -> 
         return datos, PPTT.nombre_descarga(p["nombre"], con_look)
     if con_look:
         raise ErrorPlan("El look solo aplica a la PPT de ofertas de Tarjeta.", 404)
+    if m.get("biblia") == CM.BIBLIA and p["cliente"] == "easy":       # Easy: su formato de PPT, sobre la plantilla del equipo
+        from . import plan_ppt_cm_easy as PPTE
+        datos = PPTE.construir({"nombre": p["nombre"], "campana": opc["campana"], "campana_excel": m.get("campana_excel", ""), "instrucciones": opc["instrucciones"],
+                                "duracion_spot": opc["duracion_spot"], "duracion_cuna": opc["duracion_cuna"]}, _piezas_de_salida(filas, defectos))
+        return datos, PPTE.nombre_descarga(opc["campana"] or m.get("campana_excel") or Path(p["nombre"]).stem)
     if m.get("biblia") == CM.BIBLIA:
         from . import plan_ppt_cm as PPTCM
         datos = PPTCM.construir({"nombre": p["nombre"], "marca": p["cliente"], "campana": opc["campana"], "campana_excel": m.get("campana_excel", ""),
@@ -1609,6 +1709,8 @@ def ruta_excel(pid: int, por: str = "") -> tuple[Path, str]:
         p = _plan_row(c, pid)
     if _meta(p).get("biblia") == "tarjeta":
         raise ErrorPlan("El Excel de las dinámicas de Tarjeta se descarga desde su generación. Aquí se arma la PPT.", 404)
+    if _meta(p).get("biblia") == CM.BIBLIA:      # el de los copys del cuadro se arma siempre con lo último
+        return exportar(pid, por), CM.nombre_excel(_meta(p).get("opciones", {}).get("campana") or _meta(p).get("campana_excel") or Path(p["nombre"]).stem, p["cliente"])
     with db() as c:
         viejo = bool(p["archivo_export"]) and _excel_desactualizado(c, p)
     if not p["archivo_export"]:

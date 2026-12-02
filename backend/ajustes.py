@@ -42,6 +42,7 @@ DEFAULTS = {
     "openai_modelo": "gpt-4.1",  # modelo con el que se redactan los copys del plan de medios (editable)
     "plan_guia": "",            # guía de voz de Jumbo para la IA. Vacío = la que trae la plataforma
     "plan_guia_metro": "",      # la de Metro, igual
+    "plan_guia_easy": "",       # la de Easy, igual
     "plan_backup_dias": 30,     # a los cuántos días los Excel de un plan pasan a la carpeta de backup. 0 = no mover
 }
 LIMITES = {
@@ -88,7 +89,7 @@ def guardar(cambios: dict) -> dict:
                 if not isinstance(v, str) or not re.fullmatch(r"[A-Za-z0-9._:-]{2,60}", v.strip()):
                     raise ValueError("El nombre del modelo no es válido (letras, números, punto, guion o dos puntos).")
                 v = v.strip()
-            elif k in ("plan_guia", "plan_guia_metro"):
+            elif k in ("plan_guia", "plan_guia_metro", "plan_guia_easy"):
                 if not isinstance(v, str) or len(v) > 4000:
                     raise ValueError("La guía de voz puede tener hasta 4000 caracteres.")
                 v = v.strip()

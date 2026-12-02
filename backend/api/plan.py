@@ -16,7 +16,7 @@ from ..core import plan_cm as CM, plan_ia as IA, plan_marca as PM, plan_plantill
 router = APIRouter()
 # Cada plan es de un cliente: el plan de medios es de Jumbo o de Metro y la PPT de ofertas es de Tarjeta Cencosud. Quien entra a un plan necesita
 # el módulo de ese cliente (plan de medios en Jumbo o en Metro, generar en Tarjeta). Administración siempre pasa.
-MODULO_DE_CLIENTE = {**{m: "plan_medios" for m in PM.MARCAS}, "tarjeta": "generar"}
+MODULO_DE_CLIENTE = {**{m: "plan_medios" for m in PM.CON_PLAN}, "tarjeta": "generar"}
 
 
 def PLAN(request: Request, u: dict = Depends(seg.operador)) -> dict:
@@ -221,6 +221,37 @@ def generar(pid: int, d: Generar | None = None, u: dict = Depends(PLAN)):
         _err(e)
     seg.auditar(u, "plan_generar", str(pid), "con IA" if IA.clave() else "copy de muestra")
     return {"ok": True}
+
+
+@router.post("/api/plan/{pid}/compaginada", dependencies=CSRF)
+async def subir_compaginada(pid: int, archivo: UploadFile = File(...), u: dict = Depends(PLAN)):
+    datos = await archivo.read(S.LIMITE_MB * 1024 * 1024 + 1)
+    try:
+        r = await run_in_threadpool(S.cargar_compaginada, pid, archivo.filename or "compaginada.xlsx", datos)
+    except S.ErrorPlan as e:
+        _err(e)
+    seg.auditar(u, "plan_compaginada", str(pid), (archivo.filename or "")[:120])
+    return r
+
+
+@router.delete("/api/plan/{pid}/compaginada", dependencies=CSRF)
+def quitar_compaginada(pid: int, u: dict = Depends(PLAN)):
+    try:
+        r = S.quitar_compaginada(pid)
+    except S.ErrorPlan as e:
+        _err(e)
+    seg.auditar(u, "plan_compaginada_quitada", str(pid))
+    return r
+
+
+@router.post("/api/plan/{pid}/mailing", dependencies=CSRF)
+def agregar_mailing(pid: int, u: dict = Depends(PLAN)):
+    try:
+        r = S.agregar_mailing(pid, _quien(u))
+    except S.ErrorPlan as e:
+        _err(e)
+    seg.auditar(u, "plan_mailing", str(pid))
+    return r
 
 
 @router.get("/api/plan/{pid}/estado")

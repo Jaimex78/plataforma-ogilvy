@@ -13,7 +13,12 @@ MARCAS = {
               "opciones": {"duracion_cuna": 10},
               # el personaje de sus redes: protagoniza los storyboards de Story/Reel e In feed
               "mascota": "Metrito"},
+    # Easy solo tiene cuadro de materiales (no plan de medios): «otra» no se usa. Rojo E30613 y amarillo FFED00 de su PPT y su logo.
+    "easy": {"nombre": "Easy", "otra": "jumbo", "url": "easy.com.co", "ajuste_guia": "plan_guia_easy",
+             "color": "E30613", "color_osc": "B1040F", "color_suave": "FFED00", "plan_medios": False},
 }
+# Las marcas que tienen plan de medios (las demás solo usan el motor para su cuadro de materiales).
+CON_PLAN = tuple(k for k, v in MARCAS.items() if v.get("plan_medios", True))
 DEFECTO = "jumbo"   # los planes creados antes de que hubiera más de una marca son de Jumbo
 
 
