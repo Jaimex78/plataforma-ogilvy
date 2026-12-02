@@ -24,15 +24,17 @@ async function copiar(texto) {
 }
 
 // Texto listo para pegar en un correo: la clave y cómo activarla. Una licencia o varias (una línea por correo).
+// El correo solo dice cómo instalar y la clave (pedido de Jaime, 2026-12-02).
 const PASOS = app => app === 'InDesign'
-  ? ['Instala el plugin Catálogo (versión 1.3.3 o superior) desde la carpeta de Box «Plugins Illustrator & InDesign».', 'Abre InDesign → Plugins → Catálogo → Panel de datos.', 'Pega la clave cuando el plugin la pida y pulsa Activar.']
-  : [`Abre el plugin de ${app}.`, 'Pega la clave cuando el plugin la pida.'];
+  ? ['Instala el plugin Catálogo desde Box (carpeta «Plugins Illustrator & InDesign»).', 'En InDesign: Plugins → Catálogo → Panel de datos.', 'Pega la clave y pulsa Activar.']
+  : [`Abre el plugin de ${app}.`, 'Pega la clave y pulsa Activar.'];
 function textoCorreo(lista) {
   const app = lista[0].application;
+  const nombre = l => (l.user.name && l.user.name !== l.email ? ' ' + l.user.name.split(' ')[0] : '');
   const cabeza = lista.length === 1
-    ? `Hola${lista[0].user.name && lista[0].user.name !== lista[0].email ? ' ' + lista[0].user.name.split(' ')[0] : ''}:\n\nEsta es tu licencia del plugin de ${app}:\n\n${lista[0].key}\n`
-    : `Hola:\n\nEstas son las licencias del plugin de ${app}, una por persona:\n\n${lista.map(l => `${l.email}: ${l.key}`).join('\n')}\n`;
-  return `${cabeza}\nCómo activarla:\n${PASOS(app).map((p, i) => `${i + 1}. ${p}`).join('\n')}\n\nLa clave queda amarrada al primer computador donde la actives. Si cambias de equipo, pide que la liberen en la Plataforma Ogilvy (Administración → Licencias).\n`;
+    ? `Hola${nombre(lista[0])}:\n\nTu clave del plugin de ${app}:\n\n${lista[0].key}\n`
+    : `Hola:\n\nClaves del plugin de ${app}, una por persona:\n\n${lista.map(l => `${l.email}: ${l.key}`).join('\n')}\n`;
+  return `${cabeza}\n${PASOS(app).map((p, i) => `${i + 1}. ${p}`).join('\n')}\n`;
 }
 
 function visibles() {

@@ -151,6 +151,13 @@ def test_liberar_y_correos_solo_para_la_administracion(admin):
     assert anon.post("/api/licenses", headers=H, json={"emails": "x@ogilvy.com", "application": "InDesign"}).status_code in (401, 403)
     lid = admin.get("/api/licenses").json()["licenses"][0]["id"]
     assert anon.post(f"/api/licenses/{lid}/release-device", headers=H).status_code in (401, 403)
+    # una persona que no es admin tampoco ve ni toca las licencias
+    r = admin.post("/api/usuarios", headers=H, json={"usuario": "diseno1", "nombre": "Diseño Uno", "clave": "Temporal-2026a"})
+    assert r.status_code == 200, r.text
+    normal = entrar("diseno1", "Temporal-2026a")
+    assert normal.get("/api/licenses").status_code == 403
+    assert normal.post("/api/licenses", headers=H, json={"emails": "x@ogilvy.com", "application": "InDesign"}).status_code == 403
+    assert normal.post(f"/api/licenses/{lid}/release-device", headers=H).status_code == 403
 
 
 def test_la_tabla_de_la_primera_version_se_migra_sin_perder_nada(tmp_path):
