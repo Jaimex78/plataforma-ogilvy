@@ -28,6 +28,13 @@ AUTOR="${ARGS[2]:-desconocido}"
 [[ "$AUTOR" =~ ^[A-Za-z0-9_.-]{1,40}$ ]] || AUTOR=desconocido
 CORTO=${SHA:0:7}
 
+# Commits que no se deben publicar (p. ej. una corrida vieja que se quedó en cola y saldría encima de algo más nuevo).
+if [ -f "$BASE/no-desplegar.txt" ] && grep -qx "$SHA" "$BASE/no-desplegar.txt"; then
+  echo "El commit $CORTO está en no-desplegar.txt: no se publica."
+  echo "$(date -u +%FT%TZ) $CORTO $AUTOR omitido:no-desplegar" >> "$REG"
+  exit 0
+fi
+
 exec 9>"$BASE/.despliegue.lock"
 flock -n 9 || { echo "Ya hay un despliegue en curso. Vuelve a lanzarlo cuando termine."; exit 3; }
 

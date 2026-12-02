@@ -63,9 +63,17 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
+      - name: "Solo el último commit de main (una corrida vieja en cola no publica encima de otra más nueva)"
+        run: |
+          git fetch -q origin main
+          if [ "$(git rev-parse origin/main)" != "$GITHUB_SHA" ]; then
+            echo "Este commit ya no es el último de main: no se publica."; echo "OBSOLETO=1" >> "$GITHUB_ENV"
+          fi
       - name: Paquete del commit
+        if: env.OBSOLETO != '1'
         run: git archive --format=tar -o paquete.tar HEAD backend frontend config requirements.txt tools
       - name: Llave de despliegue
+        if: env.OBSOLETO != '1'
         run: |
           install -m 700 -d ~/.ssh
           printf '%s\n' "$LLAVE" > ~/.ssh/despliegue
@@ -75,6 +83,7 @@ jobs:
           LLAVE: ${{ secrets.SSH_LLAVE_DESPLIEGUE }}
           HUELLA: ${{ secrets.SSH_KNOWN_HOSTS }}
       - name: Publicar
+        if: env.OBSOLETO != '1'
         run: |
           ssh -i ~/.ssh/despliegue -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=20 \
             "$USUARIO@$SERVIDOR" "desplegar $GITHUB_SHA $GITHUB_ACTOR" < paquete.tar
@@ -82,6 +91,7 @@ jobs:
           USUARIO: ${{ secrets.SERVIDOR_USUARIO }}
           SERVIDOR: ${{ secrets.SERVIDOR_HOST }}
       - name: Comprobar el sitio público
+        if: env.OBSOLETO != '1'
         run: curl -fsS -o /dev/null -w "plataformas.colombiaogilvy.com respondió %{http_code}\n" https://plataformas.colombiaogilvy.com/
       - name: Limpiar la llave
         if: always()
