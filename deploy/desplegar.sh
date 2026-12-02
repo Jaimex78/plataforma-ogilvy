@@ -128,7 +128,7 @@ mv "$BASE/app" "$ANTES"
 mv "$NUEVA" "$BASE/app"
 pkill -u "$(id -un)" -f "[b]ackend.main" || true
 sleep 1
-"$BASE/vigilante.sh"
+"$BASE/vigilante.sh" 9>&-   # sin el candado: si no, producción lo hereda y bloquea el próximo despliegue
 ok=0
 for _ in $(seq 1 45); do
   sleep 1
@@ -141,7 +141,7 @@ if [ "$ok" != 1 ]; then
   mv "$ANTES" "$BASE/app"
   pkill -u "$(id -un)" -f "[b]ackend.main" || true
   sleep 1
-  "$BASE/vigilante.sh"
+  "$BASE/vigilante.sh" 9>&-   # sin el candado: si no, producción lo hereda y bloquea el próximo despliegue
   anotar "fallo:arranque-revertido"
   exit 7
 fi
