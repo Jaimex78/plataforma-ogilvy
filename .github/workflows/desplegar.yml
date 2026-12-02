@@ -49,6 +49,8 @@ jobs:
             tests/test_interfaz.py
             tests/test_invitaciones.py
             tests/test_libros.py
+            tests/test_licencias.py
+            tests/test_licencias_correo_equipo.py
             tests/test_plantillas.py
             tests/test_ppt_tarjeta.py
             tests/test_puntos.py
