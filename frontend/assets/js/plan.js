@@ -83,23 +83,26 @@ const ORIGEN_V = { ia: 'IA', muestra: 'Ejemplo', editado: 'Editada por ti', dato
 let M = { slug: 'jumbo', nombre: 'Jumbo' };
 const otra = () => M.slug === 'metro' ? 'Jumbo' : 'Metro';
 // Cómo se llama este módulo en la marca que se ve: lo define el servidor (Jumbo: «Dinámicas FDS»; Metro: «Plan de medios»).
-// El módulo del cuadro de materiales de la marca que se ve (cuadro_jumbo, cuadro_easy): es el que abre #/cm.
-const idCuadro = () => { const c = (X.yo().clientes || []).find(k => k.slug === M.slug), m = c && c.modulos.find(x => x.vista === '#/cm'); return m ? m.id : 'cuadro_jumbo'; };
+// El módulo del cuadro de materiales de la marca que se ve (cuadro_jumbo, cuadro_easy): es el que abre #/cm. El de los mailings (mailing_easy), #/ml.
+const idCuadro = () => { const c = (X.yo().clientes || []).find(k => k.slug === M.slug), m = c && c.modulos.find(x => x.vista === (MAIL ? '#/ml' : '#/cm')); return m ? m.id : 'cuadro_jumbo'; };
 const nomPlan = () => { const c = (X.yo().clientes || []).find(k => k.slug === M.slug), m = c && c.modulos.find(x => x.id === (CUADRO ? idCuadro() : 'plan_medios')); return m ? m.nombre : CUADRO ? 'Cuadro de materiales' : 'Plan de medios'; };
-const tituloPlan = () => CUADRO ? 'Cuadro de <b>materiales</b>' : nomPlan() === 'Plan de medios' ? 'Plan de <b>medios</b>' : `<b>${X.esc(nomPlan())}</b>`;
+const tituloPlan = () => MAIL ? '<b>Mailings</b>' : CUADRO ? 'Cuadro de <b>materiales</b>' : nomPlan() === 'Plan de medios' ? 'Plan de <b>medios</b>' : `<b>${X.esc(nomPlan())}</b>`;
 // El cuadro de materiales (#/cm) usa este mismo motor: un Excel con un formato por fila, sin bocetos y con la PPT armada con formas de PowerPoint.
 let CUADRO = false;
-const RUTA = () => CUADRO ? '#/cm' : '#/plan';
+// Los mailings de Easy (#/ml) son un cuadro de una sola pieza, el mail, que sale del Word de la solicitud: MAIL va con CUADRO.
+let MAIL = false;
+const RUTA = () => MAIL ? '#/ml' : CUADRO ? '#/cm' : '#/plan';
 const NAV = () => CUADRO ? 'm-' + idCuadro() : 'm-plan_medios';
 const conBitacora = () => !CUADRO || (X.yo().clientes || []).some(k => k.slug === M.slug && k.modulos.some(m => m.id === 'plan_medios'));
 
 export function montar(ctx, h) {
   X = ctx;
-  CUADRO = h.startsWith('#/cm');
+  MAIL = h.startsWith('#/ml');
+  CUADRO = h.startsWith('#/cm') || MAIL;
   const c = X.cliente();
   if (c && c.slug !== 'tarjeta') M = { slug: c.slug, nombre: c.nombre };
   if (h.startsWith('#/plan/bitacora')) return vistaBitacora();
-  const m = h.match(/^#\/(?:plan|ppt|cm)\/(\d+)/);
+  const m = h.match(/^#\/(?:plan|ppt|cm|ml)\/(\d+)/);
   if (m) return vistaDetalle(+m[1]);
   return h.startsWith('#/ppt') ? vistaListaTarjeta() : vistaLista();
 }
@@ -116,6 +119,8 @@ const BIBLIAS = {
 };
 const textoCuadro = 'Arrastra aquí el Excel del cuadro de materiales';
 BIBLIAS.cuadro = { nombre: 'Cuadro de materiales', desc: '', zona: 'El que manda el cliente: una hoja por medio y una fila por formato. O haz clic para buscarlo.', soloCuadro: true };
+const textoMail = 'Arrastra aquí el Word de la solicitud del mailing';
+BIBLIAS.mailing = { nombre: 'Mailing', desc: '', zona: 'El que manda el cliente: nombre del mail, vigencia, información y los productos con su foto y sus precios. O haz clic para buscarlo.', soloCuadro: true };
 const deQue = k => k === 'mes' ? 'del calendario del mes' : `de la biblia de ${BIBLIAS[k].nombre}`;
 const diaLargo = iso => new Date(iso + 'T12:00:00').toLocaleDateString('es-CO', { day: 'numeric', month: 'long' });
 // Qué se quitó del Excel: las filas de la otra marca y, en el calendario del mes, las que salen antes o después de las fechas elegidas.
@@ -171,31 +176,32 @@ const biblias = () => Object.entries(BIBLIAS).filter(([, b]) => !b.soloCuadro &&
 // Cómo se llama lo que se redacta: en Food y en las dinámicas del calendario es un descuento; en un llamado, varias marcas.
 const esDescuento = d => d.biblia === 'food' || (d.biblia === 'mes' && d.llamado);
 async function vistaLista() {
-  const q = '/plan?cliente=' + M.slug + (CUADRO ? '&modulo=cuadro' : '');
+  const q = '/plan?cliente=' + M.slug + (MAIL ? '&modulo=mailing' : CUADRO ? '&modulo=cuadro' : '');
   const items = await X.api(q);
   const EST = { limpio: 'Por generar', generando: 'Escribiendo', listo: 'Con propuestas', error: 'Con error' };
   const conPlantillas = (X.yo().clientes || []).some(k => k.slug === M.slug && k.modulos.some(m => m.id === 'plantillas'));
   X.shell(`${X.tit(X.esc(M.nombre), tituloPlan())}
     ${conBitacora() ? '<div class="bit-acceso"><a class="btn sm ghost" href="#/plan/bitacora">Bitácora de aprendizaje</a></div>' : ''}
-    <ol class="pasos"><li>Sube ${CUADRO ? 'el cuadro de materiales' : 'el Excel de ' + X.esc(M.nombre)}</li><li>Revisa y ajusta los textos</li><li>Da el check y baja la PPT</li></ol>
+    <ol class="pasos"><li>Sube ${MAIL ? 'el Word de la solicitud' : CUADRO ? 'el cuadro de materiales' : 'el Excel de ' + X.esc(M.nombre)}</li><li>Revisa y ajusta los textos</li><li>Da el check y baja la PPT</li></ol>
     <div class="biblias" ${CUADRO ? 'hidden' : ''} role="radiogroup" aria-label="¿Qué Excel vas a subir?"><div class="cap">1. ¿Qué Excel vas a subir?</div>
       <div class="biblias-fila">${biblias().map(([k, b]) => `<button type="button" class="biblia" role="radio" aria-checked="false" data-biblia="${k}"><b>${b.nombre}</b><span>${b.desc}</span></button>`).join('')}</div>
       ${conPlantillas ? '<p class="sm muted" style="margin-top:10px">¿El Excel del cliente viene con otra estructura? <a href="#/plantillas">Baja la plantilla</a> y pasa ahí sus filas.</p>' : ''}</div>
     <div class="fechas" id="lDesde" hidden><div class="cap">¿Qué fechas quieres armar?</div>${fechasHtml('fechasSubida', hoyISO(), '')}</div>
-    ${CUADRO ? `<label class="zona" id="zPlan"><strong>${textoCuadro}</strong><span class="sm muted" id="zAyuda">${BIBLIAS.cuadro.zona}</span><input type="file" accept=".xlsx"></label>`
+    ${CUADRO ? `<label class="zona" id="zPlan"><strong>${MAIL ? textoMail : textoCuadro}</strong><span class="sm muted" id="zAyuda">${BIBLIAS[MAIL ? 'mailing' : 'cuadro'].zona}</span><input type="file" accept="${MAIL ? '.docx' : '.xlsx'}"></label>`
       : `<label class="zona bloqueada" id="zPlan"><strong>2. Elige qué Excel es</strong><span class="sm muted" id="zAyuda">${biblias().map(([, b]) => b.nombre).join(', ').replace(/, ([^,]*)$/, ' o $1')}, y aquí subes el Excel.</span><input type="file" accept=".xlsx" disabled></label>`}
     <div class="continuar" id="cCont" hidden><div class="arch"><b id="cNombre"></b><span class="sm muted" id="cInfo"></span></div>
       <div class="botones"><button type="button" class="btn p" id="continuar">Continuar</button><button type="button" class="btn ghost" id="cambiarArch">Cambiar archivo</button></div></div>
-    <div style="display:flex;justify-content:space-between;align-items:baseline;margin:40px 0 12px"><h2 class="s" style="margin:0">${CUADRO ? 'Cuadros anteriores' : 'Planes anteriores'}</h2></div>
+    <div style="display:flex;justify-content:space-between;align-items:baseline;margin:40px 0 12px"><h2 class="s" style="margin:0">${MAIL ? 'Mailings anteriores' : CUADRO ? 'Cuadros anteriores' : 'Planes anteriores'}</h2></div>
     ${items.length ? `<div class="t-scroll"><table class="t apila"><tr><th>Cuándo</th><th>Archivo</th><th>Quién</th><th>Piezas</th><th>Estado</th><th></th></tr>
       ${items.map(p => `<tr><td class="xs">${X.fecha(p.creado_en, true)}</td><td><b>${X.esc(p.nombre)}</b>${CUADRO ? '' : ` <span class="tag gris">${X.esc((BIBLIAS[p.biblia] || BIBLIAS.electro).nombre)}</span>`}</td><td data-l="Quién">${X.esc(p.autor || '')}</td><td data-l="Piezas">${p.piezas}</td>
         <td data-l="Estado">${X.esc(EST[p.estado] || p.estado)}</td><td class="der" style="white-space:nowrap">${p.aprobado ? `<a class="btn sm ghost" href="/api/plan/${p.id}/ppt">Descargar PPT</a> ` : ''}<a class="btn sm ghost" href="${RUTA()}/${p.id}">Abrir</a></td></tr>`).join('')}</table></div>`
+      : MAIL ? X.vacio({ icono: 'subir', titulo: 'Todavía no has subido ningún mailing', texto: 'Sube el Word de la solicitud y la plataforma arma los textos y la estructura del mail con sus productos.', chico: true })
       : CUADRO ? X.vacio({ icono: 'subir', titulo: 'Todavía no has subido ningún cuadro', texto: 'Sube el Excel del cuadro de materiales y la plataforma propone los textos de cada formato para que los revises.', chico: true })
       : X.vacio({ icono: 'subir', titulo: 'Todavía no has subido ningún plan', texto: 'Elige qué Excel vas a subir y la plataforma arma el texto de cada pieza para que lo revises.', accion: { texto: 'Elegir el Excel', ir: '.biblias .biblia' }, chico: true })}`, NAV());
   const z = X.$('zPlan'), inp = z.querySelector('input');
-  let biblia = CUADRO ? 'cuadro' : '', archivo = null, leyendo = false;
+  let biblia = MAIL ? 'mailing' : CUADRO ? 'cuadro' : '', archivo = null, leyendo = false;
   const tam = n => n >= 1048576 ? (n / 1048576).toFixed(1).replace('.', ',') + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB';
-  const textoZona = () => CUADRO ? textoCuadro : `2. Arrastra aquí el Excel ${deQue(biblia)}`;
+  const textoZona = () => MAIL ? textoMail : CUADRO ? textoCuadro : `2. Arrastra aquí el Excel ${deQue(biblia)}`;
   // el archivo elegido espera: no se lee nada hasta pulsar «Continuar» (leer un Excel pesado tarda y gasta memoria del servidor)
   const pintarArchivo = () => {
     X.$('cCont').hidden = !archivo;
@@ -217,7 +223,8 @@ async function vistaLista() {
   const elegir = f => {
     if (!f || leyendo) return;
     if (!biblia) { inp.value = ''; return X.toast('Primero elige qué Excel vas a subir.', true); }
-    if (!/\.xlsx$/i.test(f.name)) { inp.value = ''; return X.toast('Sube un archivo .xlsx. Si es un .xls antiguo, ábrelo en Excel y guárdalo como .xlsx.', true); }
+    if (MAIL && !/\.docx$/i.test(f.name)) { inp.value = ''; return X.toast('Sube el Word .docx de la solicitud. Si es un .doc antiguo, ábrelo en Word y guárdalo como .docx.', true); }
+    if (!MAIL && !/\.xlsx$/i.test(f.name)) { inp.value = ''; return X.toast('Sube un archivo .xlsx. Si es un .xls antiguo, ábrelo en Excel y guárdalo como .xlsx.', true); }
     archivo = f;
     z.querySelector('strong').textContent = 'Archivo listo';
     X.$('zAyuda').textContent = 'Revisa lo de arriba y pulsa «Continuar». Hasta entonces no se lee nada.';
@@ -232,7 +239,7 @@ async function vistaLista() {
       fd.append('desde', d); if (h) fd.append('hasta', h);
     }
     leyendo = true; inp.disabled = true; z.classList.add('sobre');
-    const b = X.$('continuar'); b.disabled = true; b.textContent = 'Leyendo el Excel…'; X.$('cambiarArch').disabled = true;
+    const b = X.$('continuar'); b.disabled = true; b.textContent = MAIL ? 'Leyendo el Word…' : 'Leyendo el Excel…'; X.$('cambiarArch').disabled = true;
     try {
       const r = await X.api(q, { method: 'POST', form: fd });
       X.go(RUTA() + '/' + r.id);
@@ -258,7 +265,8 @@ async function vistaLista() {
 async function vistaDetalle(id) {
   P = await X.api('/plan/' + id);
   abierto = {};
-  CUADRO = P.biblia === 'cuadro';
+  MAIL = P.biblia === 'mailing';
+  CUADRO = P.biblia === 'cuadro' || MAIL;
   if (!esTarjeta()) {
     M = { slug: P.cliente, nombre: P.marca };
     if (X.cliente()?.slug !== P.cliente) X.elegirCliente(P.cliente);   // un enlace directo a un plan de la otra marca: el menú y los colores pasan a esa
@@ -281,9 +289,9 @@ function vigilar() {
 
 function pintar() {
   const t = esTarjeta();
-  X.shell(`<a class="sm volver" href="${BASE()}">← ${t ? 'Todas las PPT de ofertas' : CUADRO ? 'Todos los cuadros' : 'Todos los planes'}</a>
-    <div style="margin-top:12px">${X.tit(t ? 'Tarjeta Cencosud · PPT de ofertas' : `${X.esc(M.nombre)} · ${X.esc(CUADRO ? 'cuadro de materiales' : nomPlan() === 'Plan de medios' ? 'plan de medios' : nomPlan())}`, X.esc(P.nombre))}</div>
-    ${pasos()}${t ? guiaTarjeta() : guia()}${t || P.estado === 'limpio' || P.estado === 'generando' ? '' : estiloDetalle()}${t ? resumenTarjeta() : CUADRO ? resumenCuadro() : resumen()}${listaPiezas()}`, t ? 'ppt' : NAV());
+  X.shell(`<a class="sm volver" href="${BASE()}">← ${t ? 'Todas las PPT de ofertas' : MAIL ? 'Todos los mailings' : CUADRO ? 'Todos los cuadros' : 'Todos los planes'}</a>
+    <div style="margin-top:12px">${X.tit(t ? 'Tarjeta Cencosud · PPT de ofertas' : `${X.esc(M.nombre)} · ${X.esc(MAIL ? 'mailing' : CUADRO ? 'cuadro de materiales' : nomPlan() === 'Plan de medios' ? 'plan de medios' : nomPlan())}`, X.esc(P.nombre))}</div>
+    ${pasos()}${t ? guiaTarjeta() : guia()}${t || P.estado === 'limpio' || P.estado === 'generando' ? '' : estiloDetalle()}${t ? resumenTarjeta() : MAIL ? resumenMailing() : CUADRO ? resumenCuadro() : resumen()}${listaPiezas()}`, t ? 'ppt' : NAV());
   enlazar();
 }
 
@@ -332,7 +340,8 @@ function guia() {
     return `<div class="guia"><h2>Paso 5 de 5 · El plan está aprobado: descarga la PPT</h2>
       <p>${X.esc(ap.por || 'Alguien')} le dio el check (${X.fecha(ap.en, true)}). La PPT se arma con lo último que ves aquí: los textos elegidos${CUADRO ? ' y los ajustes' : ', los ajustes y las diagramaciones'}. Si cambias algo, el check se quita y hay que volver a darlo.</p>
       <div class="guia-bot"><a class="btn p" href="/api/plan/${P.id}/ppt">Descargar PPT</a><a class="btn" href="/api/plan/${P.id}/excel">${CUADRO ? 'Excel de los copys' : 'Excel de apoyo'}</a><button class="btn ghost" id="quitarCheck">Quitar el check para seguir editando</button></div>
-      <p class="xs muted" style="margin-top:10px">${CUADRO && P.cliente === 'easy' ? 'La PPT sale en el formato del equipo de Easy: portada, llamados, un separador por medio y una lámina por formato con sus textos (GUION, EN PANTALLA, FRAME, COPY y los de la plataforma) y el wireframe del formato (el mismo boceto que ves en cada pieza). El Excel de los copys trae cada texto con sus caracteres, listo para pasarlo a la pauta. Las otras opciones de copy van en las notas de cada lámina y en el Excel.'
+      <p class="xs muted" style="margin-top:10px">${MAIL ? 'La PPT sale en el formato del equipo de Easy: la portada del mailing, los productos del Word y el mail con su boceto, con las fotos de los productos en su lugar. El Excel trae cada texto con sus caracteres y los productos. Las otras opciones de copy van en las notas de la lámina y en el Excel.'
+        : CUADRO && P.cliente === 'easy' ? 'La PPT sale en el formato del equipo de Easy: portada, llamados, un separador por medio y una lámina por formato con sus textos (GUION, EN PANTALLA, FRAME, COPY y los de la plataforma) y el wireframe del formato (el mismo boceto que ves en cada pieza). El Excel de los copys trae cada texto con sus caracteres, listo para pasarlo a la pauta. Las otras opciones de copy van en las notas de cada lámina y en el Excel.'
         : CUADRO ? 'La PPT trae una tabla por plataforma y una lámina por formato: su nomenclatura, el marco del formato con los textos puestos y el espacio de la imagen, armado con formas de PowerPoint para que se pueda editar. Las otras opciones de copy y las especificaciones del cliente van en las notas de cada lámina. El Excel de los copys trae cada texto con sus caracteres.'
         : 'El Excel de apoyo trae los datos limpios y todas las opciones de copy. La PPT lleva solo la opción elegida de cada pieza; las otras van en las notas de la lámina.'}</p>${err}${avisoMuestra}</div>`;
   }
@@ -536,6 +545,22 @@ const pideCm = d => [d.tipo === 'cm_spot' ? `Locución de ${d.duracion || P.opci
   ...Object.values(d.limites || {}).map(l => `${l.etiqueta}: ${l.max}`)].filter(Boolean).join(' · ') || 'Textos en la pieza';
 // Los llamados del Excel (Easy): los productos y precios que la IA usa como material de la campaña
 const llamadosDe = () => (P.piezas.find(z => (z.dinamicas[0] || {}).llamados) || { dinamicas: [{}] }).dinamicas[0].llamados;
+// --- Mailing (Easy): lo que leyó del Word de la solicitud
+function resumenMailing() {
+  const d = (P.piezas[0] || { dinamicas: [{}] }).dinamicas[0] || {}, s = d.solicitud || {}, prods = ((d.llamados || {}).productos) || [];
+  const dato = (et, v) => v ? `<div><span class="cap">${et}</span><div class="sm">${X.esc(v)}</div></div>` : '';
+  const abre = abierto.resumen ?? P.estado === 'limpio';
+  return `<details class="panel resumen" data-d="resumen" ${abre ? 'open' : ''}><summary><h2>La solicitud del mailing</h2>
+      <span class="xs muted">${prods.length} producto${prods.length === 1 ? '' : 's'}${s.vigencia ? ' · vigencia ' + X.esc(s.vigencia) : ''}</span></summary>
+    <div class="resumen-cuerpo"><div class="grid2" style="gap:14px">${dato('Nombre del mail', s.nombre)}${dato('Fecha de entrega', s.entrega)}${dato('Vigencia de la pieza', s.vigencia)}${dato('Look', s.look)}</div>
+      ${s.informacion ? `<div style="margin-top:12px">${dato('Información', s.informacion)}</div>` : ''}
+      ${(s.notas || []).map(n => `<div class="aviso" style="margin-top:10px">Nota del cliente, antes del producto ${n.antes + 1}: ${X.esc(n.texto)}</div>`).join('')}
+      ${s.mandatorios ? `<div style="margin-top:12px">${dato('Mandatorios (van tal cual)', s.mandatorios)}</div>` : ''}
+      ${prods.length ? `<div class="t-scroll" style="margin-top:14px"><table class="t"><tr><th>#</th><th>Producto</th><th>SKU</th><th>Antes</th><th>Ahora</th><th>Foto</th></tr>
+        ${prods.map((p, i) => `<tr><td>${i + 1}</td><td><b>${p.url ? `<a href="${X.esc(p.url)}" target="_blank" rel="noopener noreferrer">${X.esc(p.nombre)}</a>` : X.esc(p.nombre)}</b></td><td>${X.esc(p.sku || '')}</td><td>${p.antes ? pesos(p.antes) : ''}</td><td>${p.ahora_omp ? pesos(p.ahora_omp) : ''}</td><td>${p.imagen ? 'Sí' : '<span class="tag rev">Sin foto</span>'}</td></tr>`).join('')}</table></div>` : ''}
+      ${P.avisos.length ? `<div class="aviso warn" style="margin-top:12px"><ul>${P.avisos.map(a => `<li>${X.esc(a)}</li>`).join('')}</ul></div>` : ''}
+      <p class="xs muted" style="margin-top:8px">Los productos y precios van tal cual en el mail y en el boceto, con su foto. La IA escribe el asunto, el preheader, el titular, la línea de apoyo, la vigencia, el cierre y el botón.</p></div></details>`;
+}
 function resumenCuadro() {
   const avisos = [...P.avisos, ...(P.ignoradas.length ? [`Hay hojas sin la tabla de formatos que no pude leer: ${P.ignoradas.join(', ')}.`] : [])];
   const primera = ((P.piezas[0] || {}).dinamicas || [{}])[0].dinamica;
@@ -544,15 +569,11 @@ function resumenCuadro() {
     return `<tr><td>${X.esc(d.hoja_excel || z.hoja)}</td><td><b>${X.esc(d.medio || '')}</b></td><td>${X.esc(d.formato || '')}${d.objetivo ? ` <span class="tag gris">${X.esc(d.objetivo.toLowerCase())}</span>` : ''}</td><td>${X.esc(d.ratio || '')}</td><td class="xs">${X.esc(pideCm(d))}</td></tr>`; }).join('');
   const ll = llamadosDe();
   const llHtml = ll ? `<div class="aviso" style="margin-top:12px"><b>Llamados del Excel:</b> ${ll.productos.length} producto${ll.productos.length === 1 ? '' : 's'} con sus precios${ll.general ? ' · llamado general: «' + X.esc(ll.general) + '»' : ''}. La IA los usa como material de la campaña y el mailing pone sus productos tal cual.</div>` : '';
-  const conMail = (P.cliente === 'easy') && P.estado !== 'generando';
-  const compHtml = P.estado !== 'limpio' ? resumenCompaginada() : '';
-  const mailHtml = conMail ? `<div style="margin-top:12px;display:flex;gap:12px;align-items:center;flex-wrap:wrap"><button class="btn sm" id="sumarMail" type="button">Sumar un mailing</button>
-      <span class="xs muted">${P.piezas.some(z => z.tipo === 'cm_mail') ? 'Ya hay un mailing en el cuadro. Puedes sumar otro.' : 'El Excel no trae mailing. Si el cliente lo pide, súmalo: la plataforma propone sus textos y lo arma en la PPT con la estructura de los mails de Easy.'}</span></div>` : '';
   const abre = abierto.resumen ?? P.estado === 'limpio';
   return `<details class="panel resumen" data-d="resumen" ${abre ? 'open' : ''}><summary><h2>Los formatos del Excel</h2>
       <span class="xs muted">${formatos.length} formato${formatos.length === 1 ? '' : 's'}${P.compaginada ? ` × ${P.compaginada.grupos.length} dinámicas = ${P.piezas.length} piezas` : ''}${P.campana_excel ? ' · ' + X.esc(P.campana_excel) : ''}</span></summary>
     <div class="resumen-cuerpo"><div class="t-scroll"><table class="t"><tr><th>Hoja</th><th>Plataforma</th><th>Formato</th><th>Proporción</th><th>Textos y caracteres que pide</th></tr>${filas}</table></div>
-      ${avisos.length ? `<div class="aviso warn" style="margin-top:12px"><ul>${avisos.map(a => `<li>${X.esc(a)}</li>`).join('')}</ul></div>` : ''}${llHtml}${compHtml}${mailHtml}
+      ${avisos.length ? `<div class="aviso warn" style="margin-top:12px"><ul>${avisos.map(a => `<li>${X.esc(a)}</li>`).join('')}</ul></div>` : ''}${llHtml}${compHtml}
       <p class="xs muted" style="margin-top:8px">Los límites de caracteres salen de las especificaciones de cada fila del Excel.</p>
       ${P.estado === 'limpio' && formatos.some(z => z.tipo === 'cm_spot' && !(z.dinamicas[0] || {}).duracion) ? `<div style="margin-top:12px"><label class="cap">El Excel no dice cuánto dura ${formatos.filter(z => z.tipo === 'cm_spot' && !(z.dinamicas[0] || {}).duracion).map(z => z.dinamicas[0].formato).join(', ')}. ¿Cuántos segundos?</label><input type="text" class="num-in" id="dSpot" value="${P.opciones.duracion_spot}" style="width:110px"><input type="hidden" id="dCuna" value="${P.opciones.duracion_cuna}"></div>` : ''}</div></details>`;
 }
@@ -1020,11 +1041,6 @@ function enlazar() {
   if (X.$('quitarComp')) X.$('quitarComp').onclick = async () => {
     try { P = await X.api(`/plan/${P.id}/compaginada`, { method: 'DELETE' }); pintar(); X.toast('Compaginada quitada: el cuadro vuelve a sus formatos.'); }
     catch (x) { X.toast(x.message, true); }
-  };
-  if (X.$('sumarMail')) X.$('sumarMail').onclick = async e => {
-    const b = e.currentTarget; b.disabled = true; b.textContent = P.estado === 'limpio' ? 'Sumando…' : 'Sumando y escribiendo sus textos…';
-    try { P = await X.api(`/plan/${P.id}/mailing`, { method: 'POST' }); pintar(); X.toast('Mailing sumado al cuadro.'); }
-    catch (x) { X.toast(x.message, true); b.disabled = false; b.textContent = 'Sumar un mailing'; }
   };
   if (X.$('quitarCheck')) X.$('quitarCheck').onclick = async () => {
     try { P = await X.api(`/plan/${P.id}/aprobar`, { method: 'DELETE' }); pintar(); scrollTo(0, 0); X.toast('Check quitado: puedes seguir editando.'); }

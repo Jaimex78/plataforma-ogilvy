@@ -16,7 +16,7 @@ from pathlib import Path
 
 from .. import config
 from ..db.conexion import db
-from . import plan_wire_easy as WE
+from . import plan_mailing as ML, plan_wire_easy as WE
 from . import (plan_aprendizaje as AP, plan_branding as B, plan_cm as CM, plan_excel as X, plan_export as XE, plan_ia as IA, plan_marca as PM, plan_ppt as PPT, plan_look as LK, plan_ppt_cliente as PPTC, plan_ppt_tarjeta as PPTT,
                plan_referencias as RF, plan_tarjeta as PT, plan_wire as W, plan_wire_tarjeta as WT, plan_word as WD)
 
@@ -236,12 +236,15 @@ def detalle(pid: int) -> dict:
             "con_compaginada": m.get("biblia") == CM.BIBLIA and p["cliente"] in CM.CON_COMPAGINADA, "piezas": piezas}
 
 
-def listar(cliente: str = "jumbo", cuadro: bool = False) -> list[dict]:
-    """Los planes de la marca. Los cuadros de materiales tienen su propia lista (su módulo es otro)."""
+def listar(cliente: str = "jumbo", biblia: str = "") -> list[dict]:
+    """Los planes de la marca. Los cuadros de materiales y los mailings tienen cada uno su propia lista (su módulo es otro): `biblia` es la suya;
+    vacía, la del plan de medios (todo lo que no es cuadro ni mailing)."""
+    filtro = ("COALESCE(json_extract(p.meta, '$.biblia'), '') = ?", (biblia,)) if biblia in CM.BIBLIAS_CM else \
+        (f"COALESCE(json_extract(p.meta, '$.biblia'), '') NOT IN ({','.join('?' * len(CM.BIBLIAS_CM))})", CM.BIBLIAS_CM)
     with db() as c:
         out = []
         for p in c.execute("SELECT p.*, u.nombre AS autor FROM plan p LEFT JOIN usuario u ON u.id=p.creado_por WHERE p.cliente=? AND p.oculto_en IS NULL "
-                           "AND (COALESCE(json_extract(p.meta, '$.biblia'), '') = ?) = ? ORDER BY p.creado_en DESC LIMIT 100", (cliente, CM.BIBLIA, int(cuadro))):
+                           f"AND {filtro[0]} ORDER BY p.creado_en DESC LIMIT 100", (cliente, *filtro[1])):
             n = c.execute("SELECT COUNT(*) FROM plan_pieza WHERE plan_id=?", (p["id"],)).fetchone()[0]
             out.append({"id": p["id"], "nombre": p["nombre"], "autor": p["autor"], "creado_en": p["creado_en"], "estado": p["estado"],
                         "piezas": n, "exportado_en": p["exportado_en"], "biblia": _meta(p).get("biblia", "electro"),
@@ -301,11 +304,11 @@ def _meta_de(r: dict, tipos: dict, opciones: dict, biblia: str = "electro") -> d
 
 
 def crear(nombre: str, contenido: bytes, usuario_id: int, biblia: str = "electro", cliente: str = PM.DEFECTO, desde: str = "", hasta: str = "") -> int:
-    if cliente not in PM.MARCAS or (biblia != CM.BIBLIA and cliente not in PM.CON_PLAN):
+    if cliente not in PM.MARCAS or (biblia not in CM.BIBLIAS_CM and cliente not in PM.CON_PLAN):
         raise ErrorPlan("Ese cliente no tiene plan de medios.")
-    if biblia == CM.BIBLIA and cliente not in CM.MODULO:
-        raise ErrorPlan("Esa marca no tiene cuadro de materiales.")
-    if biblia not in X.BIBLIAS and biblia != CM.BIBLIA:
+    if biblia in CM.BIBLIAS_CM and not CM.modulo_de(biblia, cliente):
+        raise ErrorPlan("Esa marca no tiene cuadro de materiales." if biblia == CM.BIBLIA else "Esa marca no tiene mailings.")
+    if biblia not in X.BIBLIAS and biblia not in CM.BIBLIAS_CM:
         raise ErrorPlan("Elige primero si el Excel es de Electro, de Food o el calendario del mes.")
     try:
         desde_d = date.fromisoformat(desde) if desde else None       # sin día, un calendario del mes toma desde hoy
@@ -315,9 +318,13 @@ def crear(nombre: str, contenido: bytes, usuario_id: int, biblia: str = "electro
         hasta_d = date.fromisoformat(hasta) if hasta else None       # sin día, toma hasta el final del calendario
     except ValueError:
         raise ErrorPlan("El día hasta el que se toma el calendario no es una fecha válida.")
-    ruta = _guardar_xlsx(nombre, contenido)
+    ruta = _guardar_xlsx(nombre, contenido, "Word .docx" if biblia == ML.BIBLIA else "Excel .xlsx")
     try:
-        if biblia == CM.BIBLIA:
+        if biblia == ML.BIBLIA:        # el mailing de Easy: el Word de la solicitud, una sola pieza (sus fotos quedan en uploads/plan-mail)
+            r = ML.leer(ruta, config.UPLOADS / "plan-mail" / ruta.stem)
+            r.update({"hojas": [], "descartadas": [], "ignoradas": [], "campana": r.get("nombre", "")})
+            piezas = [ML.pieza(r, nombre)]
+        elif biblia == CM.BIBLIA:
             r = CM.leer(ruta, PM.de(cliente)["nombre"])
             piezas = r["piezas"]
         else:
@@ -329,7 +336,7 @@ def crear(nombre: str, contenido: bytes, usuario_id: int, biblia: str = "electro
     opciones = {**OPCIONES_DEFECTO, **PM.de(cliente).get("opciones", {}), **{f"duracion_{k}": v for k, v in (r.get("duraciones") or {}).items()}}
     with db() as c:
         meta = _meta_de(r, {}, opciones, biblia)
-        if biblia == CM.BIBLIA:
+        if biblia in CM.BIBLIAS_CM:
             meta["campana_excel"] = r.get("campana", "")
         cur = c.execute("INSERT INTO plan(cliente,nombre,ruta,creado_por,creado_en,meta) VALUES(?,?,?,?,?,?)",
                         (cliente, Path(nombre).name, str(ruta), usuario_id, time.time(),
@@ -339,10 +346,11 @@ def crear(nombre: str, contenido: bytes, usuario_id: int, biblia: str = "electro
     return pid
 
 
-def _guardar_xlsx(nombre: str, contenido: bytes) -> Path:
-    """Revisa que sea un .xlsx sano (tamaño y «bomba zip») y lo guarda en uploads/plan con la hora delante."""
+def _guardar_xlsx(nombre: str, contenido: bytes, que: str = "Excel .xlsx") -> Path:
+    """Revisa que sea un .xlsx (o un .docx: también es un zip) sano, por tamaño y «bomba zip», y lo guarda en uploads/plan con la hora delante."""
     if not contenido[:4] == b"PK\x03\x04":
-        raise ErrorPlan("Ese archivo no es un Excel .xlsx. Si es un .xls antiguo, ábrelo en Excel y guárdalo como .xlsx.")
+        raise ErrorPlan(f"Ese archivo no es un {que}." + (" Si es un .xls antiguo, ábrelo en Excel y guárdalo como .xlsx." if "xlsx" in que else
+                                                         " Si es un .doc antiguo, ábrelo en Word y guárdalo como .docx."))
     if len(contenido) > LIMITE_MB * 1024 * 1024:
         raise ErrorPlan(f"El archivo pesa más de {LIMITE_MB} MB. Un plan de medios no debería pesar tanto.")
     # Un .xlsx es un zip: se mira cuánto ocupa descomprimido antes de abrirlo (una «bomba zip» pesa poco y se expande a gigas).
@@ -483,7 +491,7 @@ def cambiar_tipo(pid: int, hoja: str, tipo: str):
         if p["estado"] != "limpio":
             raise ErrorPlan("El tipo de hoja solo se cambia antes de generar. Sube el archivo de nuevo si necesitas otro.", 409)
         m = _meta(p)
-        if m.get("biblia") == CM.BIBLIA:
+        if m.get("biblia") in CM.BIBLIAS_CM:
             raise ErrorPlan("En el cuadro de materiales cada formato ya sabe qué es: no hay tipo de hoja que cambiar.", 409)
         tipos = {**m.get("tipos", {}), hoja: tipo}
         r, piezas = _leer_con_tipos(Path(p["ruta"]), tipos, m.get("biblia", "electro"), p["cliente"], _desde_de(m), _hasta_de(m))
@@ -784,33 +792,6 @@ def _redactar(pid: int, zid: int, indicacion: str = "", todas: bool = False, por
             c.execute("UPDATE plan_pieza SET estado='error', mensaje=?, actualizado=? WHERE id=?", (msg, time.time(), zid))
     if estado == "error":
         raise IA.ErrorIA(msg)
-
-
-def agregar_mailing(pid: int, por: str = "") -> dict:
-    """Suma un mailing al cuadro de materiales: el Excel no siempre lo trae. Lleva los llamados del cuadro (sus productos van en el mail tal cual).
-    Si el cuadro ya tiene textos, el del mailing se escribe de una vez."""
-    with db() as c:
-        p = _plan_row(c, pid)
-        m = _meta(p)
-        if m.get("biblia") != CM.BIBLIA or p["cliente"] not in CM.CON_MAILING:
-            raise ErrorPlan("El mailing se suma al cuadro de materiales de Easy.", 404)
-        if p["estado"] == "generando":
-            raise ErrorPlan("Espera a que terminen de escribirse las propuestas.", 409)
-        filas = c.execute("SELECT orden, filas FROM plan_pieza WHERE plan_id=? ORDER BY orden", (pid,)).fetchall()
-        dins = [json.loads(f["filas"])[0][0] for f in filas]
-        if sum(1 for d in dins if d.get("manual")) >= 3:
-            raise ErrorPlan("Este cuadro ya tiene tres mailings sumados.")
-        fila = CM.fila_mailing(dins[0] if dins else None, m.get("campana_excel") or "")
-        zid = c.execute("INSERT INTO plan_pieza(plan_id,orden,hoja,tipo,filas,estado,actualizado) VALUES(?,?,?,?,?,?,?)",
-                        (pid, max([f["orden"] for f in filas], default=-1) + 1, "MAILING", "cm_mail", json.dumps([[fila]], ensure_ascii=False),
-                         "pendiente", time.time())).lastrowid
-        escribir = p["estado"] in ("listo", "error")
-    if escribir:
-        try:
-            _redactar(pid, zid, todas=True, por=por)
-        except IA.ErrorIA:
-            pass       # queda con su error en la pieza y se reintenta desde ella
-    return detalle(pid)
 
 
 def regenerar(pid: int, zid: int, indicacion: str = "", por: str = "") -> dict:
@@ -1245,7 +1226,7 @@ def exportar(pid: int, por: str = "") -> Path:
         raise ErrorPlan("Primero genera las propuestas de copy.")
     piezas = _piezas_de_salida(filas, defectos)
     destino = config.EXPORTS / f"plan-{pid}.xlsx"   # un solo archivo por plan: volver a armar lo reemplaza
-    if _meta(p).get("biblia") == CM.BIBLIA:         # el cuadro: una fila por texto de cada formato, para pasarlos a la pauta
+    if _meta(p).get("biblia") in CM.BIBLIAS_CM:     # el cuadro y el mailing: una fila por texto de cada formato, para pasarlos a la pauta
         CM.excel({**OPCIONES_DEFECTO, **_meta(p).get("opciones", {}), "marca": p["cliente"]}, piezas, destino)
     else:
         XE.construir({"meta": _meta(p), "nombre": p["nombre"], "marca": p["cliente"]}, piezas, destino)
@@ -1315,11 +1296,12 @@ def ppt(pid: int, formatos: list[str] | None = None, con_look: bool = False) -> 
         return datos, PPTT.nombre_descarga(p["nombre"], con_look)
     if con_look:
         raise ErrorPlan("El look solo aplica a la PPT de ofertas de Tarjeta.", 404)
-    if m.get("biblia") == CM.BIBLIA and p["cliente"] == "easy":       # Easy: su formato de PPT, sobre la plantilla del equipo
+    if m.get("biblia") in CM.BIBLIAS_CM and p["cliente"] == "easy":     # Easy: su formato de PPT, sobre la plantilla del equipo
         from . import plan_ppt_cm_easy as PPTE
+        mail = m.get("biblia") == ML.BIBLIA
         datos = PPTE.construir({"nombre": p["nombre"], "campana": opc["campana"], "campana_excel": m.get("campana_excel", ""), "instrucciones": opc["instrucciones"],
-                                "duracion_spot": opc["duracion_spot"], "duracion_cuna": opc["duracion_cuna"]}, _piezas_de_salida(filas, defectos))
-        return datos, PPTE.nombre_descarga(opc["campana"] or m.get("campana_excel") or Path(p["nombre"]).stem)
+                                "duracion_spot": opc["duracion_spot"], "duracion_cuna": opc["duracion_cuna"], "mailing": mail}, _piezas_de_salida(filas, defectos))
+        return datos, PPTE.nombre_descarga(opc["campana"] or m.get("campana_excel") or Path(p["nombre"]).stem, mail)
     if m.get("biblia") == CM.BIBLIA:
         from . import plan_ppt_cm as PPTCM
         datos = PPTCM.construir({"nombre": p["nombre"], "marca": p["cliente"], "campana": opc["campana"], "campana_excel": m.get("campana_excel", ""),
@@ -1709,7 +1691,7 @@ def ruta_excel(pid: int, por: str = "") -> tuple[Path, str]:
         p = _plan_row(c, pid)
     if _meta(p).get("biblia") == "tarjeta":
         raise ErrorPlan("El Excel de las dinámicas de Tarjeta se descarga desde su generación. Aquí se arma la PPT.", 404)
-    if _meta(p).get("biblia") == CM.BIBLIA:      # el de los copys del cuadro se arma siempre con lo último
+    if _meta(p).get("biblia") in CM.BIBLIAS_CM:   # el de los copys del cuadro y del mailing se arma siempre con lo último
         return exportar(pid, por), CM.nombre_excel(_meta(p).get("opciones", {}).get("campana") or _meta(p).get("campana_excel") or Path(p["nombre"]).stem, p["cliente"])
     with db() as c:
         viejo = bool(p["archivo_export"]) and _excel_desactualizado(c, p)

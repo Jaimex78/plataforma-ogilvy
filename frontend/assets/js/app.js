@@ -1325,6 +1325,13 @@ async function rutear() {
       return (await import('./plantillas.js' + V)).montar(ctxModulo());
     }
     if (h.startsWith('#/ppt')) { if (!tengo('generar')) return go('#/'); enTarjeta(); return (await import('./plan.js' + V)).montar(ctxModulo(), h); }
+    if (h.startsWith('#/ml')) {
+      // los mailings de Easy: el motor del cuadro de materiales, solo la pieza del mail, desde el Word de la solicitud
+      const conMail = (yo.clientes || []).filter(c => c.modulos.some(x => x.vista === '#/ml'));
+      if (!conMail.length) return go('#/');
+      if (!conMail.some(c => c.slug === clienteSlug)) elegirCliente(conMail[0].slug);
+      return (await import('./plan.js' + V)).montar(ctxModulo(), h);
+    }
     if (h.startsWith('#/cm') || h.startsWith('#/m/cuadro_jumbo')) {
       // el cuadro de materiales de Jumbo y de Easy: el motor del plan de medios con su propio módulo (el enlace viejo «En proceso» lleva aquí)
       const conCuadro = (yo.clientes || []).filter(c => c.modulos.some(x => x.vista === '#/cm'));

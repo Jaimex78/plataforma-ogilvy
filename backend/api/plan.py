@@ -19,18 +19,22 @@ router = APIRouter()
 MODULO_DE_CLIENTE = {**{m: "plan_medios" for m in PM.CON_PLAN}, "tarjeta": "generar"}
 
 
+# ?modulo=cuadro o ?modulo=mailing en la lista y la subida: el cuadro de materiales y los mailings tienen su propio módulo
+BIBLIA_DE_MODULO = {"cuadro": CM.BIBLIA, "mailing": "mailing"}
+
+
 def PLAN(request: Request, u: dict = Depends(seg.operador)) -> dict:
     """El cuadro de materiales usa el mismo motor, pero su módulo es otro: un plan cuya biblia es el cuadro (o la lista y la subida con
     ?modulo=cuadro) pide el módulo del cuadro de esa marca, no el del plan de medios."""
     pid = request.path_params.get("pid")
     cliente = request.query_params.get("cliente", "jumbo")
-    cuadro = request.query_params.get("modulo") == "cuadro"
+    biblia = BIBLIA_DE_MODULO.get(request.query_params.get("modulo", ""), "")
     if pid is not None:
         with db() as c:
             r = c.execute("SELECT cliente, meta FROM plan WHERE id=?", (pid,)).fetchone()
         cliente = r["cliente"] if r else "jumbo"
-        cuadro = bool(r) and json.loads(r["meta"] or "{}").get("biblia") == CM.BIBLIA
-    modulo = CM.MODULO.get(cliente) if cuadro else MODULO_DE_CLIENTE.get(cliente)
+        biblia = json.loads(r["meta"] or "{}").get("biblia", "") if r else ""
+    modulo = CM.modulo_de(biblia, cliente) if biblia in CM.BIBLIAS_CM else MODULO_DE_CLIENTE.get(cliente)
     if not modulo:
         raise HTTPException(422, "Cliente no válido.")
     if u["admin"] or clientes.puede(u["acceso"], modulo, cliente):
@@ -86,7 +90,7 @@ class Generar(BaseModel):
 
 @router.get("/api/plan")
 def lista(cliente: str = "jumbo", modulo: str = "", u: dict = Depends(PLAN)):
-    return S.listar(cliente, cuadro=modulo == "cuadro")
+    return S.listar(cliente, BIBLIA_DE_MODULO.get(modulo, ""))
 
 
 class PlanTarjeta(BaseModel):
@@ -108,8 +112,8 @@ def crear_tarjeta(d: PlanTarjeta, u: dict = Depends(TARJETA)):
 async def subir(archivo: UploadFile = File(...), biblia: str = Form("electro"), desde: str = Form(""), hasta: str = Form(""), cliente: str = "jumbo",
                 modulo: str = "", u: dict = Depends(PLAN)):
     # `cliente` y `modulo` van en la URL (?cliente=metro, ?modulo=cuadro): son los valores con los que PLAN revisó el permiso
-    if (biblia == CM.BIBLIA) != (modulo == "cuadro"):
-        raise HTTPException(422, "El cuadro de materiales se sube desde su módulo.")
+    if biblia != BIBLIA_DE_MODULO.get(modulo, biblia) or (biblia in CM.BIBLIAS_CM and modulo not in BIBLIA_DE_MODULO):
+        raise HTTPException(422, "El cuadro de materiales y los mailings se suben desde su módulo.")
     datos = await archivo.read()
     try:
         pid = await run_in_threadpool(S.crear, archivo.filename or "plan.xlsx", datos, u["id"], biblia, cliente, desde, hasta)
@@ -241,16 +245,6 @@ def quitar_compaginada(pid: int, u: dict = Depends(PLAN)):
     except S.ErrorPlan as e:
         _err(e)
     seg.auditar(u, "plan_compaginada_quitada", str(pid))
-    return r
-
-
-@router.post("/api/plan/{pid}/mailing", dependencies=CSRF)
-def agregar_mailing(pid: int, u: dict = Depends(PLAN)):
-    try:
-        r = S.agregar_mailing(pid, _quien(u))
-    except S.ErrorPlan as e:
-        _err(e)
-    seg.auditar(u, "plan_mailing", str(pid))
     return r
 
 

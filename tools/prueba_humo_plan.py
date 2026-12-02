@@ -256,7 +256,7 @@ def cuadro(c, pid_plan: int) -> int:
          and wb["Copys"].max_row - 1 == sum(len(p["campos"]) for p in d["piezas"]), ", ".join(wb.sheetnames) if wb else str(st))
     paso("Sin llamados, el Excel del cuadro de Jumbo no trae esa hoja", bool(wb) and "Llamados" not in wb.sheetnames)
     paso("El cuadro de Jumbo sigue sin bocetos en pantalla", not any(p["wireframe"] for p in d["piezas"]))
-    paso("El mailing se suma solo al cuadro de Easy: 404 en Jumbo", c.pedir("POST", f"/api/plan/{cid}/mailing", {})[0] == 404)
+    paso("El cuadro ya no suma mailings: los de Easy tienen su módulo", c.pedir("POST", f"/api/plan/{cid}/mailing", {})[0] in (404, 405))
     paso("Da el check en el cuadro", c.pedir("POST", f"/api/plan/{cid}/aprobar", {})[0] == 200)
     st, datos = c.pedir("GET", f"/api/plan/{cid}/ppt", crudo=True)
     from pptx import Presentation
@@ -340,6 +340,88 @@ def compaginada(c):
     paso("Compaginada a un plan que no existe: no entra", c.pedir("POST", "/api/plan/999999/compaginada", archivo=("x.xlsx", libro_compaginada()))[0] in (404, 422))
 
 
+def word_mailing() -> bytes:
+    """Un Word como la solicitud de mailing de Easy: los datos, la información, una nota y dos productos (uno con foto y enlace)."""
+    from PIL import Image
+    foto = io.BytesIO()
+    Image.new("RGB", (120, 90), (200, 30, 30)).save(foto, "PNG")
+    def p(*lineas):
+        return "<w:p>" + "<w:r><w:br/></w:r>".join(f"<w:r><w:t xml:space=\"preserve\">{l}</w:t></w:r>" for l in lineas) + "</w:p>"
+    cuerpo = (p("Nombre del Mail/WhatsApp: Mail Navidad") + p("Fecha de entrega: 3 de dic") + p("Vigencia de la pieza: 7 de dic") + p("Look: Navidad")
+              + p("Información:") + p("La idea es generar urgencia porque ya casi se acaban las promos")
+              + '<w:p><w:hyperlink r:id="rId9"><w:r><w:t>https://www.easy.com.co/arbol-navidad/p</w:t></w:r></w:hyperlink></w:p>'
+              + '<w:p><w:r><w:drawing><a:blip r:embed="rId8"/></w:drawing></w:r></w:p>'
+              + p("Árbol de navidad 230 cm", "1336734", "Precio Antes: $919.990", "Ahora: $299.900")
+              + p("Hacer una minisección de esferas navideñas")
+              + p("Esfera Navidad 6 cm Dorado x 50 Und", "1279480", "Precio Antes: $59.990", "Ahora: $29.900") + p("Gracias.") + p("Mandatorios:"))
+    doc = ('<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" '
+           'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
+           f"<w:body>{cuerpo}</w:body></w:document>")
+    rels = ('<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+            '<Relationship Id="rId8" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/image1.png"/>'
+            '<Relationship Id="rId9" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://www.easy.com.co/arbol-navidad/p" TargetMode="External"/>'
+            "</Relationships>")
+    b = io.BytesIO()
+    with zipfile.ZipFile(b, "w") as z:
+        z.writestr("[Content_Types].xml", '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>')
+        z.writestr("word/document.xml", doc)
+        z.writestr("word/_rels/document.xml.rels", rels)
+        z.writestr("word/media/image1.png", foto.getvalue())
+    return b.getvalue()
+
+
+def mailing(c):
+    """Los mailings de Easy: su módulo aparte, el Word de la solicitud, una sola pieza con los productos y su foto, el boceto, la PPT y el Excel."""
+    print("Mailings de Easy")
+    easy_ = next(k for k in c.pedir("GET", "/api/yo")[1]["clientes"] if k["slug"] == "easy")
+    paso("Easy tiene Mailings debajo del cuadro de materiales", [m["id"] for m in easy_["modulos"]] == ["cuadro_easy", "mailing_easy"]
+         and easy_["modulos"][1]["vista"] == "#/ml" and easy_["modulos"][1]["nombre"] == "Mailings")
+    paso("El Word no se sube por el cuadro: 422", c.pedir("POST", "/api/plan?cliente=easy&modulo=cuadro", archivo=("Solicitud.docx", word_mailing()), campos={"biblia": "mailing"})[0] == 422)
+    paso("Jumbo no tiene mailings", c.pedir("POST", "/api/plan?cliente=jumbo&modulo=mailing", archivo=("Solicitud.docx", word_mailing()), campos={"biblia": "mailing"})[0] in (403, 422))
+    paso("Un Excel no es una solicitud de mailing: 422", c.pedir("POST", "/api/plan?cliente=easy&modulo=mailing", archivo=("x.xlsx", libro_easy()), campos={"biblia": "mailing"})[0] == 422)
+    st, r = c.pedir("POST", "/api/plan?cliente=easy&modulo=mailing", archivo=("Solicitud.docx", word_mailing()), campos={"biblia": "mailing"})
+    z = (r.get("piezas") or [{}])[0]
+    d0 = (z.get("dinamicas") or [{}])[0]
+    prods = (d0.get("llamados") or {}).get("productos", [])
+    paso("Lee el Word: una sola pieza, el mailing, con sus productos, precios, foto y enlace", st == 200 and len(r["piezas"]) == 1 and z["tipo"] == "cm_mail"
+         and [(x["sku"], x["antes"], x["ahora_omp"]) for x in prods] == [("1336734", 919990, 299900), ("1279480", 59990, 29900)]
+         and bool(prods[0].get("imagen")) and not prods[1].get("imagen") and prods[0]["url"].startswith("https://www.easy.com.co/"), json.dumps(prods)[:300])
+    s = d0.get("solicitud", {})
+    paso("La solicitud: nombre, vigencia, información y la nota en su lugar", s.get("nombre") == "Mail Navidad" and s.get("vigencia") == "7 de dic"
+         and "urgencia" in s.get("informacion", "") and s.get("notas") == [{"texto": "Hacer una minisección de esferas navideñas", "antes": 1}], json.dumps(s)[:300])
+    mid = r["id"]
+    paso("Los mailings tienen su lista, aparte del cuadro", [p["id"] for p in c.pedir("GET", "/api/plan?cliente=easy&modulo=mailing")[1]] == [mid]
+         and mid not in [p["id"] for p in c.pedir("GET", "/api/plan?cliente=easy&modulo=cuadro")[1]])
+    c.pedir("POST", f"/api/plan/{mid}/generar", {})
+    for _ in range(60):
+        e = c.pedir("GET", f"/api/plan/{mid}/estado")[1]
+        if e["estado"] in ("listo", "error"):
+            break
+        time.sleep(0.5)
+    z = c.pedir("GET", f"/api/plan/{mid}")[1]["piezas"][0]
+    paso("Escribe los textos del mail (sin bloques: los productos van tal cual)", e["estado"] == "listo" and z["copy"] and "m_asunto" in z["copy"]
+         and not any(k.startswith("m_b") for k in z["copy"]) and z["wireframe"], e["estado"])
+    st, png = c.pedir("GET", f"/api/plan/{mid}/piezas/{z['id']}/wireframe.png", crudo=True)
+    paso("El boceto del mail se dibuja con la foto del producto", st == 200 and png[:8] == b"\x89PNG\r\n\x1a\n", f"{len(png) // 1024} KB")
+    st, x = c.pedir("GET", f"/api/plan/{mid}/excel", crudo=True)
+    wb = openpyxl.load_workbook(io.BytesIO(x)) if st == 200 else None
+    paso("Excel de los copys del mailing, con sus productos", bool(wb) and "Llamados" in wb.sheetnames and wb["Llamados"]["B2"].value == "Árbol de navidad 230 cm")
+    paso("Da el check en el mailing", c.pedir("POST", f"/api/plan/{mid}/aprobar", {})[0] == 200)
+    st, datos = c.pedir("GET", f"/api/plan/{mid}/ppt", crudo=True)
+    from pptx import Presentation
+    textos = [" ".join(sh.text_frame.text for sh in sl.shapes if sh.has_text_frame) for sl in Presentation(io.BytesIO(datos)).slides] if st == 200 else []
+    paso("PPT del mailing: portada MAILING, productos, separador, el mail y gracias", len(textos) == 5 and textos[0].startswith("MAILING")
+         and "PRODUCTOS DEL MAILING" in textos[1] and textos[2].strip() == "MAILING" and "GRACIAS" in textos[-1], f"{len(textos)} láminas")
+    clave = secrets.token_urlsafe(12) + "Aa1"
+    c.pedir("POST", "/api/usuarios", {"usuario": "solo.cuadro.easy", "nombre": "solo.cuadro.easy", "correo": "solo.cuadro.easy@example.com", "clave": clave,
+                                      "rol": "usuario", "acceso": {"easy": ["cuadro_easy"]}})
+    u = Cliente(c.base)
+    u.token = u.pedir("POST", "/api/login", {"usuario": "solo.cuadro.easy", "clave": clave})[1]["token"]
+    u.token = u.pedir("POST", "/api/cambiar-clave", {"actual": clave, "nueva": secrets.token_urlsafe(12) + "Bb2"})[1]["token"]
+    paso("Quien solo tiene el cuadro de Easy no entra a los mailings", u.pedir("GET", "/api/plan?cliente=easy&modulo=mailing")[0] == 403
+         and u.pedir("GET", f"/api/plan/{mid}")[0] == 403)
+
+
 def libro_easy() -> bytes:
     """Un cuadro de materiales como el que manda Easy: PROVEEDOR es la plataforma, el objetivo va dentro del formato, la radio va en
     hojas aparte (señales horarias por palabras, cuña por segundos), una valla y la hoja LLAMADOS con los productos y precios."""
@@ -382,10 +464,10 @@ def libro_easy() -> bytes:
 
 
 def easy(c, cid_jumbo: int):
-    """El cuadro de materiales de Easy: sus columnas, radio, vallas, Google, llamados, el mailing, su PPT y su Excel."""
+    """El cuadro de materiales de Easy: sus columnas, radio, vallas, Google, llamados, su PPT y su Excel (el mailing tiene su propio módulo)."""
     print("Cuadro de materiales de Easy")
     easy_ = next((k for k in c.pedir("GET", "/api/yo")[1]["clientes"] if k["slug"] == "easy"), None)
-    paso("Easy existe con su cuadro de materiales", bool(easy_) and [m["id"] for m in easy_["modulos"]] == ["cuadro_easy"] and easy_["modulos"][0]["vista"] == "#/cm")
+    paso("Easy existe con su cuadro de materiales y sus mailings", bool(easy_) and [m["id"] for m in easy_["modulos"]] == ["cuadro_easy", "mailing_easy"] and easy_["modulos"][0]["vista"] == "#/cm")
     paso("La guía de voz de Easy es la suya", "hogar" in c.pedir("GET", "/api/ia?consultar=false&cliente=easy")[1]["guia_defecto"])
     st, r = c.pedir("POST", "/api/plan?cliente=easy&modulo=cuadro", archivo=("01. CM EASY - Navidad.xlsx", libro_easy()), campos={"biblia": "cuadro"})
     tipos = [p["tipo"] for p in r.get("piezas", [])]
@@ -413,16 +495,13 @@ def easy(c, cid_jumbo: int):
         if e["estado"] in ("listo", "error"):
             break
         time.sleep(0.5)
-    st, d = c.pedir("POST", f"/api/plan/{eid}/mailing", {})
-    mail = d["piezas"][-1] if st == 200 else {}
-    paso("Suma un mailing: con los productos de los llamados y sus textos escritos", st == 200 and mail["tipo"] == "cm_mail" and mail["dinamicas"][0]["con_productos"]
-         and mail["copy"] and "m_asunto" in mail["copy"] and not any(k.startswith("m_b") for k in mail["copy"]), f"{st}")
+    d = c.pedir("GET", f"/api/plan/{eid}")[1]
     paso("Todos los textos de muestra caben en sus límites", all(len(p["copy"].get(f["clave"], "")) <= f["max"] for p in d["piezas"] for f in p["campos"] if f.get("limite")))
     con_boceto = [p for p in d["piezas"] if p["wireframe"]]
-    paso("Cada formato de Easy tiene su boceto, menos la radio", {p["tipo"] for p in con_boceto} == {"cm_video", "cm_coleccion", "cm_imagen", "cm_ooh", "cm_mail"}
+    paso("Cada formato de Easy tiene su boceto, menos la radio", {p["tipo"] for p in con_boceto} == {"cm_video", "cm_coleccion", "cm_imagen", "cm_ooh"}
          and not any(p["wireframe"] for p in d["piezas"] if p["tipo"] == "cm_radio"), str(sorted({p["tipo"] for p in con_boceto})))
     pngs = [c.pedir("GET", f"/api/plan/{eid}/piezas/{p['id']}/wireframe.png", crudo=True) for p in con_boceto]
-    paso("Los bocetos de Easy se dibujan (video, carrusel, Google, valla y mailing)", all(st == 200 and png[:8] == b"\x89PNG\r\n\x1a\n" for st, png in pngs),
+    paso("Los bocetos de Easy se dibujan (video, carrusel, Google y valla)", all(st == 200 and png[:8] == b"\x89PNG\r\n\x1a\n" for st, png in pngs),
          ", ".join(f"{len(png) // 1024} KB" for _, png in pngs))
     radio = next(p for p in d["piezas"] if p["tipo"] == "cm_radio")
     paso("La radio no tiene boceto: 404", c.pedir("GET", f"/api/plan/{eid}/piezas/{radio['id']}/wireframe.png", crudo=True)[0] == 404)
@@ -440,7 +519,7 @@ def easy(c, cid_jumbo: int):
     textos = [" ".join(sh.text_frame.text for sh in sl.shapes if sh.has_text_frame) for sl in prs.slides] if prs else []
     separadores = [t.strip() for t in textos if t.strip() in ("RADIO", "OOH", "DIGITAL", "MAILING", "TV")]
     paso("PPT de Easy: portada, llamados, un separador por medio, una lámina por formato y gracias",
-         len(textos) == 1 + 1 + 4 + 9 + 1 and textos[0].startswith("CM") and "LLAMADOS" in textos[1] and separadores == ["RADIO", "OOH", "DIGITAL", "MAILING"] and "GRACIAS" in textos[-1],
+         len(textos) == 1 + 1 + 3 + 8 + 1 and textos[0].startswith("CM") and "LLAMADOS" in textos[1] and separadores == ["RADIO", "OOH", "DIGITAL"] and "GRACIAS" in textos[-1],
          f"{len(textos)} láminas, separadores {separadores}")
     paso("Cada lámina lleva su título en el formato del equipo", any("META | VIDEO POST AWARENESS" in t for t in textos) and any("VALLA | SOMOS" in t for t in textos)
          and any("GUION:" in t for t in textos) and any("FRAME 1:" in t for t in textos))
@@ -521,6 +600,7 @@ def main():
         paso("Backup: nada que mover en un plan nuevo", c.pedir("POST", "/api/plan-backup/ejecutar", {})[1].get("planes") == 0)
         easy(c, cuadro(c, pid))
         compaginada(c)
+        mailing(c)
         metro(c, pid)
         print("\nTodo bien.")
     finally:

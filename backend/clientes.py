@@ -24,6 +24,8 @@ MODULOS = {
     "cuadro_jumbo":    {"nombre": "Cuadro de materiales", "grupo": "Generar", "icono": "plan",     "vista": "#/cm", "listo": True},
     # El de Easy: el mismo motor, con radio, vallas, mailing, los llamados del Excel y la PPT en el formato del equipo de Easy.
     "cuadro_easy":     {"nombre": "Cuadro de materiales", "grupo": "Generar", "icono": "plan",     "vista": "#/cm", "listo": True},
+    # Los mailings de Easy: llegan en un Word por mailing (no por el cuadro). El mismo motor, solo la pieza del mail (ver plan_mailing).
+    "mailing_easy":    {"nombre": "Mailings", "grupo": "Generar", "icono": "plan",     "vista": "#/ml", "listo": True},
 }
 
 # Nombre propio de un módulo dentro de un cliente: el menú, las tarjetas y los accesos lo muestran así. El mismo módulo
@@ -53,7 +55,7 @@ CLIENTES_INICIALES = [
      "primario": "#873894", "secundario": "#0E7C8C", "modulos": ["cuadro_materiales"], "orden": 4},
     # Rojo E30613 de la PPT del equipo de Easy (el del logo es FF010B). El secundario es un rojo más oscuro: la interfaz pone texto blanco encima.
     {"slug": "easy", "nombre": "Easy", "logo": "/assets/tc/logo-easy.png",
-     "primario": "#E30613", "secundario": "#B1040F", "modulos": ["cuadro_easy"], "orden": 5},
+     "primario": "#E30613", "secundario": "#B1040F", "modulos": ["cuadro_easy", "mailing_easy"], "orden": 5},
 ]
 
 ESQUEMA = """
@@ -96,6 +98,9 @@ def sembrar(c):
         # Easy llegó con su cuadro de materiales: igual, una sola vez.
         if not c.execute("SELECT 1 FROM cliente WHERE slug='easy'").fetchone():
             _insertar(c, next(k for k in CLIENTES_INICIALES if k["slug"] == "easy"))
+        # Los mailings de Easy llegaron después: se suman una sola vez a Easy y a quien ya tiene su cuadro de materiales.
+        if not c.execute("SELECT 1 FROM ajuste WHERE clave='easy_mailing_sembrado'").fetchone():
+            _sembrar_modulo(c, "easy", "mailing_easy", "cuadro_easy", "easy_mailing_sembrado")
         # Las plantillas de Excel llegaron después a Metro: se agregan una sola vez a sus módulos y a quienes ya tenían su plan de medios
         # (después, quien administra decide a quién se las da o se las quita).
         if not c.execute("SELECT 1 FROM ajuste WHERE clave='metro_plantillas_sembrado'").fetchone():
@@ -104,6 +109,7 @@ def sembrar(c):
     for k in CLIENTES_INICIALES:
         _insertar(c, k)
     c.execute("INSERT OR IGNORE INTO ajuste(clave,valor) VALUES('metro_plantillas_sembrado','1')")      # una base nueva ya nace con ellas
+    c.execute("INSERT OR IGNORE INTO ajuste(clave,valor) VALUES('easy_mailing_sembrado','1')")
 
 
 def _sembrar_plantillas_metro(c):
@@ -121,6 +127,24 @@ def _sembrar_plantillas_metro(c):
                 acceso["metro"] = acceso["metro"] + ["plantillas"]
                 c.execute("UPDATE usuario SET acceso=? WHERE id=?", (json.dumps(acceso), u["id"]))
     c.execute("INSERT OR IGNORE INTO ajuste(clave,valor) VALUES('metro_plantillas_sembrado','1')")
+
+
+def _sembrar_modulo(c, cliente: str, modulo: str, si_tiene: str, marca: str):
+    """Suma un módulo nuevo a un cliente y a las personas que ya tienen otro módulo suyo (`si_tiene`). Una sola vez: después manda administración."""
+    r = c.execute("SELECT modulos FROM cliente WHERE slug=?", (cliente,)).fetchone()
+    if r:
+        mods = json.loads(r["modulos"] or "[]")
+        if modulo not in mods:
+            c.execute("UPDATE cliente SET modulos=? WHERE slug=?", (json.dumps(mods + [modulo]), cliente))
+        for u in c.execute("SELECT id, acceso FROM usuario WHERE acceso IS NOT NULL AND rol!='admin'").fetchall():
+            try:
+                acceso = json.loads(u["acceso"])
+            except ValueError:
+                continue
+            if si_tiene in acceso.get(cliente, []) and modulo not in acceso[cliente]:
+                acceso[cliente] = acceso[cliente] + [modulo]
+                c.execute("UPDATE usuario SET acceso=? WHERE id=?", (json.dumps(acceso), u["id"]))
+    c.execute("INSERT OR IGNORE INTO ajuste(clave,valor) VALUES(?, '1')", (marca,))
 
 
 def _insertar(c, k: dict):

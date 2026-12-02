@@ -19,7 +19,14 @@ from .texto import norm
 BIBLIA = "cuadro"
 # El módulo que da acceso al cuadro de cada marca (clientes.MODULOS).
 MODULO = {"jumbo": "cuadro_jumbo", "easy": "cuadro_easy"}
-CON_MAILING = {"easy"}       # las marcas cuyo cuadro arma el mailing (su PPT sabe dibujarlo)
+# Los mailings de Easy (plan_mailing) usan este mismo motor con otra biblia y otro módulo: su pieza es el mailing del cuadro.
+BIBLIAS_CM = (BIBLIA, "mailing")
+
+
+def modulo_de(biblia: str, cliente: str) -> str | None:
+    """El módulo que da acceso a un plan del cuadro o de los mailings de una marca."""
+    from . import plan_mailing as ML
+    return (MODULO if biblia == BIBLIA else ML.MODULO if biblia == ML.BIBLIA else {}).get(cliente)
 
 TIPOS = {"cm_spot": "Spot con locución", "cm_video": "Video", "cm_imagen": "Pieza fija", "cm_coleccion": "Colección",
          "cm_radio": "Radio", "cm_ooh": "Exterior (OOH)", "cm_mail": "Mailing"}
@@ -287,7 +294,7 @@ def texto_llamados(ll: dict | None) -> str:
         return ""
     lineas = [f"Llamado general de la campaña: {ll['general']}"] if ll.get("general") else []
     for i, p in enumerate(ll.get("productos") or [], 1):
-        precios = [f"antes {pesos(p['antes'])}" if p.get("antes") else "", f"ahora {pesos(p['ahora_omp'])} con cualquier medio de pago" if p.get("ahora_omp") else "",
+        precios = [f"antes {pesos(p['antes'])}" if p.get("antes") else "", f"ahora {pesos(p['ahora_omp'])} {p.get('medio_omp', 'con cualquier medio de pago')}".strip() if p.get("ahora_omp") else "",
                    f"{pesos(p['ahora_tcm'])} con Tarjeta Cencosud" if p.get("ahora_tcm") else ""]
         lineas.append(f"{i}. {p['nombre']}" + (f" (SKU {p['sku']})" if p.get("sku") else "") + (f": {p['llamado']}" if p.get("llamado") else "")
                       + (". " + ", ".join(x for x in precios if x) if any(precios) else "") + ".")
@@ -547,7 +554,8 @@ GUIA_TIPO = {
     "cm_ooh": ("{ooh}Una valla se lee en un par de segundos desde la calle: pocas palabras, una sola idea. Nada de párrafos."),
     "cm_mail": ("m_asunto: el asunto del correo, que den ganas de abrirlo. m_preheader: el texto que acompaña al asunto en la bandeja, sin repetirlo. "
                 "m_titular: el título grande de la portada, máximo 8 palabras. m_apoyo: el beneficio principal (el descuento y el medio de pago, como vienen). "
-                "m_vigencia: la vigencia como la trae el material, vacía si no la trae. {bloques}m_cierre: la frase que cierra el mail, máximo 14 palabras. "
+                "m_vigencia: la vigencia como la trae el material («Válido hasta el 7 de diciembre de 2026»), sin agregar condiciones como «hasta agotar existencias»; "
+                "vacía si no la trae. {bloques}m_cierre: la frase que cierra el mail, máximo 14 palabras. "
                 "m_cta: el texto del botón final, como «Visítanos o compra en {url}»."),
 }
 # Lo que pide cada objetivo de campaña (Easy lo escribe en el formato). El cliente pide que consideración no repita lo de awareness.
@@ -577,7 +585,7 @@ def _guia_tipo(tipo: str, f: dict, seg: int, pal: int, M: dict) -> str:
                         "o_titular: el copy de la valla, máximo 8 palabras. o_cierre: la invitación corta («¡Visítanos hoy!»), máximo 4 palabras. ")
         extra["ooh"] += "o_vigencia: la vigencia como la trae el material, vacía si no la trae. "
     if tipo == "cm_mail":
-        extra["bloques"] = ("Los productos del mail (foto, nombre, SKU y precios) salen tal cual del Excel: no los escribas. " if f.get("con_productos") else
+        extra["bloques"] = ("Los productos del mail (foto, nombre, SKU y precios) salen tal cual de la solicitud: no los escribas. " if f.get("con_productos") else
                             "m_b1, m_b2 y m_b3: el texto de cada bloque del mail: una colección, categoría o producto del material con su dato clave "
                             "(dónde está disponible, el descuento); vacíos si el material no los trae. ")
     return GUIA_TIPO[tipo].format(seg=seg, pal=pal, tope=round(pal * 1.2), marca=M["nombre"], url=M["url"], **extra)
@@ -614,9 +622,15 @@ def _material(opciones: dict, fila: dict | None = None) -> str:
         partes.append(f"Documento de la campaña o de branding que subió quien arma el cuadro:\n{br}")
     for r in opciones.get("referencias") or []:
         partes.append(f"Material de la campaña [{r['nombre']}]:\n{r['texto']}")
+    if (fila or {}).get("solicitud"):
+        from . import plan_mailing as ML
+        partes.append("Solicitud del mailing (el Word del cliente). La información es la idea del mail; las notas dicen cómo arma el diseñador los "
+                      "bloques; los mandatorios van tal cual:\n" + ML.texto_solicitud(fila))
     ll = texto_llamados((fila or {}).get("llamados"))
     if ll:
-        partes.append("Llamados del Excel del cliente (los productos, descuentos y precios de la campaña, con sus medios de pago):\n" + ll)
+        partes.append(("Productos del mailing, en el orden en que van (precios tal cual; el Word no dice con qué medio de pago, no lo inventes):\n"
+                       if (fila or {}).get("solicitud") else
+                       "Llamados del Excel del cliente (los productos, descuentos y precios de la campaña, con sus medios de pago):\n") + ll)
     if not partes:
         return ("\n\nNo hay material de la campaña: escribe con la voz de siempre de la marca. Sin material no hay fechas, precios, porcentajes, "
                 "colecciones ni productos: no los inventes; escribe un copy de campaña que funcione sin ellos.")
@@ -695,6 +709,13 @@ def limpiar(copy: dict) -> dict:
     return {k: (v if k.startswith("p_") else re.sub(r"\s{2,}", " ", _EMOJI.sub("", v)).strip()) for k, v in copy.items()}
 
 
+def _texto_solicitud(f: dict) -> str:
+    if not f.get("solicitud"):
+        return ""
+    from . import plan_mailing as ML
+    return ML.texto_solicitud(f)
+
+
 # Palabras que la guía de tono de una marca prohíbe: Easy no dice «hogar» (es de Homecenter).
 M_PROHIBIDAS = {"easy": ["hogar", "hogares"]}
 
@@ -704,7 +725,7 @@ def validar(tipo: str, copy: dict, dinamicas: list[list[dict]], opciones: dict, 
     from . import plan_ia as IA
     f = dinamicas[0][0]
     fuente = " ".join([opciones.get("instrucciones") or "", opciones.get("branding") or "", opciones.get("campana") or "", f.get("campana", ""), indicacion,
-                       texto_llamados(f.get("llamados")), texto_dinamica(f)] + [r.get("texto", "") for r in opciones.get("referencias") or []])
+                       texto_llamados(f.get("llamados")), texto_dinamica(f), _texto_solicitud(f)] + [r.get("texto", "") for r in opciones.get("referencias") or []])
     permitidas = IA._cifras(fuente)
     avisos = largos(tipo, copy, f)
     for c in campos_pieza(tipo, f):

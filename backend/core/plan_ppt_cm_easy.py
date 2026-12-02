@@ -82,12 +82,12 @@ def _forma(s, x, y, w, h, relleno=None, borde=None, forma=MSO_SHAPE.RECTANGLE, r
 
 
 # ---------------------------------------------------------------------------- láminas fijas
-def _portada(prs, titulo: str, fecha: str, cierre: bool = False):
+def _portada(prs, titulo: str, fecha: str, cierre: bool = False, prefijo: str = "CM"):
     s = _lamina(prs, L_PORTADA)
     ln = s.shapes.add_connector(MSO_CONNECTOR.STRAIGHT, Inches(6.0), Inches(2.7), Inches(6.0), Inches(4.8))
     ln.line.color.rgb = BLANCO
     ln.line.width = Pt(1.5)
-    lineas = [("GRACIAS", {})] if cierre else [("CM", {}), (titulo.upper(), {}), (fecha, {})]
+    lineas = [("GRACIAS", {})] if cierre else [(prefijo, {}), (titulo.upper(), {}), (fecha, {})]
     pt = _tamano([t for t, _ in lineas], 6.3 * 0.8, 2.1, 34, 18)
     _texto(s, 6.5, 2.7, 6.5, 2.1, [(t, {"pt": pt, "negrita": True, "color": BLANCO}) for t, _ in lineas], MSO_ANCHOR.MIDDLE)
 
@@ -104,12 +104,12 @@ def _titulo(s, texto: str, sub: str = ""):
         _texto(s, 0.3, 0.8, 11.0, 0.3, [(sub, {"pt": 9, "color": GRIS})])
 
 
-def _llamados(prs, ll: dict):
+def _llamados(prs, ll: dict, titulo: str = "LLAMADOS"):
     """Lo que el cliente pide comunicar: el llamado general y cada producto con su llamado y sus precios (el SKU en rojo, como lo marca el equipo)."""
     productos = ll.get("productos") or []
     for desde in range(0, max(len(productos), 1), 12):
         s = _lamina(prs, L_CONTENIDO)
-        _titulo(s, "LLAMADOS")
+        _titulo(s, titulo)
         pars = []
         if ll.get("general") and desde == 0:
             pars.append([("Llamado general: ", {"pt": 13, "negrita": True}), (ll["general"], {"pt": 13, "despues": 10})])
@@ -270,11 +270,12 @@ def construir(plan: dict, piezas: list[dict]) -> bytes:
                 "campana": plan.get("campana") or "", "instrucciones": plan.get("instrucciones") or ""}      # el boceto toma de ahí la campaña y la vigencia
     titulo = (plan.get("campana") or "").strip() or (plan.get("campana_excel") or "").strip() or Path(plan.get("nombre", "")).stem
     hoy = time.localtime()
-    _portada(prs, titulo, f"{MESES[hoy.tm_mon - 1]} {hoy.tm_year}")
+    mail = bool(plan.get("mailing"))          # el mailing de Easy (plan_mailing) sale con su propia portada
+    _portada(prs, titulo, f"{MESES[hoy.tm_mon - 1]} {hoy.tm_year}", prefijo="MAILING" if mail else "CM")
     piezas = [p for p in piezas if p["tipo"] in CM.TIPOS]
     ll = next((p["dinamicas"][0][0].get("llamados") for p in piezas if p["dinamicas"][0][0].get("llamados")), None)
     if ll:
-        _llamados(prs, ll)
+        _llamados(prs, ll, "PRODUCTOS DEL MAILING" if mail else "LLAMADOS")
     # un separador por medio, en el orden en que el equipo los presenta; dentro de cada medio, el orden del Excel
     orden = {"RADIO": 0, "TV": 1, "OOH": 2, "DIGITAL": 3, "MAILING": 5}
     grupos: dict[str, list[dict]] = {}
@@ -292,6 +293,6 @@ def construir(plan: dict, piezas: list[dict]) -> bytes:
     return buf.getvalue()
 
 
-def nombre_descarga(campana: str) -> str:
-    base = re.sub(r"\s+", " ", re.sub(r"[^\w\- ]+", "", f"EASY - CM {campana}".upper(), flags=re.U)).strip()
+def nombre_descarga(campana: str, mailing: bool = False) -> str:
+    base = re.sub(r"\s+", " ", re.sub(r"[^\w\- ]+", "", f"EASY - {'MAILING' if mailing else 'CM'} {campana}".upper(), flags=re.U)).strip()
     return f"{base}.pptx"

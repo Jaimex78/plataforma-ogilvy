@@ -13,8 +13,9 @@ import re
 from functools import lru_cache
 from pathlib import Path
 
-from PIL import Image
+from PIL import Image, ImageOps
 
+from .. import config
 from . import plan_cm as CM
 from .plan_wire import C, Lienzo, S
 from .texto import norm
@@ -382,21 +383,37 @@ def _tipo_mail(L: Lienzo, y, fila, copy, opciones) -> int:
     y += 62
     prods = _productos(fila) if fila.get("con_productos") else []
     if prods:
+        # El mailing de la solicitud (Word): el primer producto destacado a todo el ancho, como en los mails de Easy, y cada nota del cliente
+        # («Hacer una minisección de esferas…») en su lugar, para el diseñador. Los demás, de a dos.
+        solicitud = fila.get("solicitud") or {}
+        notas = {}
+        for n in solicitud.get("notas") or []:
+            notas.setdefault(n["antes"], []).append(n["texto"])
         lado = (W - 16) / 2
-        for i in range(0, len(prods), 2):
-            for j, p in enumerate(prods[i:i + 2]):
-                px = x + j * (lado + 16)
-                L.foto(px, y, lado, lado * 0.82, "", fill=C["caja"])
-                L.rect(px + 12, y + 12, lado * 0.72, 54, fill=C["blanco"], line=C["linea"], r=10)
-                L.texto(px + 22, y + 16, CM.pesos(p.get("ahora_omp") or p.get("ahora_tcm")), 20, 800, C["texto"], ancho=lado * 0.4)
-                L.texto(px + 22, y + 42, f"ANTES: {CM.pesos(p['antes'])}" if p.get("antes") else "", 10, 600, C["suave"], ancho=lado * 0.4)
-                L.texto(px + 22 + lado * 0.4, y + 18, (p.get("nombre") or "").upper(), 9, 800, C["texto"], ancho=lado * 0.3, max_lineas=3)
-                L.texto(px + 22 + lado * 0.4, y + 50, p.get("sku") or "", 9, 500, C["suave"], ancho=lado * 0.3)
-                if p.get("ahora_tcm") and p.get("ahora_omp"):
-                    L.texto(px + 12, y + 72, f"Con Tarjeta Cencosud {CM.pesos(p['ahora_tcm'])}", 10, 700, C["oscuro"], ancho=lado - 24)
-                L.rect(px, y + lado * 0.82, lado, 30, fill=ROJO)
-                L.texto(px, y + lado * 0.82 + 8, "¡LO QUIERO!", 12, 800, C["blanco"], ancho=lado, align="center")
-            y += lado * 0.82 + 46
+        fila_par: list[dict] = []
+
+        def vaciar(yy):
+            for j, p in enumerate(fila_par):
+                _tarjeta_producto(L, x + j * (lado + 16), yy, lado, lado * 0.82, p)
+            alto = (lado * 0.82 + 46) if fila_par else 0
+            fila_par.clear()
+            return yy + alto
+        for i, p in enumerate(prods):
+            if notas.get(i):
+                y = vaciar(y)
+                for nota in notas[i]:
+                    alto = L.alto_texto("Nota del cliente: " + nota, 11, 600, W - 30) + 16
+                    L.rect(x, y, W, alto, fill="#FFF6D6", line="#E5C766", r=6)
+                    L.texto(x + 15, y + 8, "Nota del cliente: " + nota, 11, 600, C["oscuro"], ancho=W - 30)
+                    y += alto + 10
+            if i == 0 and solicitud:
+                _tarjeta_producto(L, x, y, W, W * 0.5, p, grande=True)
+                y += W * 0.5 + 46
+                continue
+            fila_par.append(p)
+            if len(fila_par) == 2:
+                y = vaciar(y)
+        y = vaciar(y)
     else:
         for i in (1, 2, 3):
             L.foto(x, y, W, 260, "", fill=C["caja"])
@@ -414,6 +431,35 @@ def _tipo_mail(L: Lienzo, y, fila, copy, opciones) -> int:
         L.rect(x + 40, y + k * 10, (W - 80) * (1 if k < 2 else 0.6), 5, fill=C["caja"], r=2)
     L.texto(x, y + 34, "Legales", 10, 600, C["suave"], ancho=W, align="center")
     return y + 60
+
+
+def _foto_producto(L: Lienzo, x, y, w, h, rel: str):
+    """La foto del producto que vino en el Word (uploads/plan-mail), entera y centrada; si no hay, el espacio de la foto con su equis."""
+    base = (config.UPLOADS / "plan-mail").resolve()
+    ruta = (base / rel).resolve() if rel else None
+    if L.seco or not ruta or not ruta.is_file() or base not in ruta.parents:
+        L.foto(x, y, w, h, "", fill=C["caja"])
+        return
+    with Image.open(ruta) as im:
+        im = ImageOps.pad(im.convert("RGB"), (int(w * S), int(h * S)), color="white")
+    L.im.paste(im, (int(x * S), int(y * S)))
+    L.rect(x, y, w, h, line=C["trazo"])
+
+
+def _tarjeta_producto(L: Lienzo, px, y, w, alto_foto, p: dict, grande: bool = False):
+    """Un producto del mail: su foto, la etiqueta del precio (ahora, antes), el nombre y el SKU, y la barra «¡LO QUIERO!»."""
+    _foto_producto(L, px, y, w, alto_foto, p.get("imagen", ""))
+    k = 1.25 if grande else 1.0
+    ancho = min(w * 0.72, 300 * k)
+    L.rect(px + 12, y + 12, ancho, 54 * k, fill=C["blanco"], line=C["linea"], r=10)
+    L.texto(px + 22, y + 16, CM.pesos(p.get("ahora_omp") or p.get("ahora_tcm")), 20 * k, 800, C["texto"], ancho=ancho * 0.55)
+    L.texto(px + 22, y + 16 + 26 * k, f"ANTES: {CM.pesos(p['antes'])}" if p.get("antes") else "", 10 * k, 600, C["suave"], ancho=ancho * 0.55, tachado=True)
+    L.texto(px + 22 + ancho * 0.55, y + 18, (p.get("nombre") or "").upper(), 9 * k, 800, C["texto"], ancho=ancho * 0.42, max_lineas=3)
+    L.texto(px + 22 + ancho * 0.55, y + 16 + 34 * k, p.get("sku") or "", 9 * k, 500, C["suave"], ancho=ancho * 0.42)
+    if p.get("ahora_tcm") and p.get("ahora_omp"):
+        L.texto(px + 12, y + 18 + 56 * k, f"Con Tarjeta Cencosud {CM.pesos(p['ahora_tcm'])}", 10, 700, C["oscuro"], ancho=w - 24)
+    L.rect(px, y + alto_foto, w, 30, fill=ROJO)
+    L.texto(px, y + alto_foto + 8, "¡LO QUIERO!", 12, 800, C["blanco"], ancho=w, align="center")
 
 
 def _tipo_valla(L: Lienzo, y, fila, copy, opciones) -> int:
