@@ -159,6 +159,7 @@ const IC = {
   plantillas: '<path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/><path d="M12 11v6M9 14.5l3 3 3-3"/>',
   dashboard: '<rect x="3" y="3" width="8" height="10" rx="2"/><rect x="13" y="3" width="8" height="6" rx="2"/><rect x="13" y="11" width="8" height="10" rx="2"/><rect x="3" y="15" width="8" height="6" rx="2"/>',
   clientes: '<path d="M4 21V8l8-5 8 5v13"/><path d="M9 21v-6h6v6M8 11h.01M12 11h.01M16 11h.01"/>',
+  licencias: '<circle cx="8" cy="15" r="4.5"/><path d="M11.2 11.8L20 3M16 7l3 3M13.5 9.5l2.5 2.5"/>',
   // iconos de los estados vacíos
   vacio: '<path d="M3 13l3-8h12l3 8v6H3z"/><path d="M3 13h5l1 3h6l1-3h5"/>',
   buscar: '<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/>',
@@ -197,7 +198,7 @@ function shell(contenido, activo = '') {
   // módulos del cliente, agrupados
   let nav = '';
   if (admin) {
-    nav += `<div class="grupo">Administración</div>${it('#/', 'Dashboard', 'dashboard')}${it('#/usuarios', 'Usuarios', 'usuarios')}${it('#/clientes', 'Clientes', 'clientes')}${it('#/actividad', 'Actividad', 'actividad')}`
+    nav += `<div class="grupo">Administración</div>${it('#/', 'Dashboard', 'dashboard')}${it('#/usuarios', 'Usuarios', 'usuarios')}${it('#/clientes', 'Clientes', 'clientes')}${it('#/licencias', 'Licencias', 'licencias')}${it('#/actividad', 'Actividad', 'actividad')}`
       + `<div class="grupo">Ajustes</div>${it('#/configuracion', 'Configuración general', 'config')}`;
   } else if (cli) {
     nav += `<div class="grupo">${esc(cli.nombre)}</div>${it('#/', 'Inicio', 'inicio')}`;
@@ -1233,12 +1234,13 @@ const ACC = { respaldo_manual: 'Hizo un respaldo', respaldo_descargado: 'Descarg
   subir_capturas: 'Subió capturas', subir_zip: 'Subió el .zip de PDF', elegir_matriz: 'Eligió una matriz', generar: 'Generó la matriz', verificar_dinamica: 'Verificó una dinámica',
   generar_excel: 'Armó el Excel', descargar: 'Descargó', biblioteca_subir: 'Subió una matriz a la biblioteca', biblioteca_editar: 'Editó una matriz', biblioteca_reemplazar: 'Reemplazó una matriz',
   biblioteca_quitar: 'Quitó una matriz', crear_usuario: 'Creó un usuario', invitacion_creada: 'Creó un enlace para crear una contraseña', invitacion_aceptada: 'Creó su contraseña con un enlace', restablecer_clave: 'Restableció una contraseña', activar_usuario: 'Activó un usuario', desactivar_usuario: 'Desactivó un usuario',
+  licencia_crear: 'Creó una licencia', licencia_editar: 'Editó una licencia', licencia_regenerar: 'Generó una clave nueva para una licencia', licencia_eliminar: 'Eliminó una licencia',
   configuracion: 'Cambió la configuración', retencion_manual: 'Borró archivos antiguos', retencion_automatica: 'Borrado automático de archivos', exportar_actividad: 'Exportó la actividad',
   plan_subir: 'Subió un plan de medios', plan_tipo_hoja: 'Cambió el tipo de una hoja del plan', plan_fechas: 'Cambió las fechas del calendario del plan', plan_generar: 'Generó los copys del plan', plan_editar: 'Editó un copy del plan', plan_regenerar: 'Pidió otra propuesta de un copy', plan_mailing: 'Sumó un mailing a un cuadro de materiales', plan_compaginada: 'Subió la compaginada a un cuadro de materiales', plan_compaginada_quitada: 'Quitó la compaginada de un cuadro de materiales', plan_restaurar: 'Volvió a una versión anterior de un copy', plan_excel: 'Armó el Excel del plan', plan_opciones_copy: 'Definió cuántas opciones de copy por categoría', plan_opcion: 'Eligió una opción de copy', plan_ajustar: 'Ajustó un texto con IA', plan_diagramacion: 'Cambió la diagramación de un boceto', plan_aprobar: 'Dio el check a un plan', plan_tarjeta_crear: 'Armó una PPT de ofertas de Tarjeta', iniciar_campana: 'Inició una campaña de Jumbo y Metro', creativo_look: 'Subió el look de una PPT', creativo_look_quitado: 'Quitó el look de una PPT', creativo_arte: 'Subió PNG finales de una PPT', creativo_arte_quitado: 'Quitó un PNG final', creativo_armado: 'Ajustó cómo se arma la PPT del cliente', enlace_json_creado: 'Creó un enlace .json para Illustrator', enlace_json_renovado: 'Renovó un enlace .json', enlace_json_quitado: 'Quitó un enlace .json', plan_aprobar_quitado: 'Quitó el check de un plan', plan_referencia: 'Adjuntó material de referencia a un plan', plan_referencia_quitada: 'Quitó material de referencia de un plan',
   plan_bitacora_quitar: 'Quitó algo de la bitácora de aprendizaje', plan_bitacora_poner: 'Volvió a poner algo en la bitácora de aprendizaje',
   plan_estilo: 'Cambió el tono o las instrucciones de un plan', plan_ocultar: 'Ocultó una pieza de un plan', biblioteca_libro: 'Subió un libro de matrices', cuadro_subir: 'Subió una pauta para el cuadro de materiales', puntos_kv: 'Eligió el KV (o «Sin KV») de un cuadro de materiales',
   plan_backup_manual: 'Pasó Excel del plan al backup', plan_backup_automatico: 'Pasó Excel del plan al backup (automático)' };
-const GRUPOS = [['', 'Todas'], ['login', 'Ingresos'], ['subir', 'Subidas'], ['generar', 'Generaciones'], ['descargar', 'Descargas'], ['biblioteca', 'Biblioteca'], ['verificar', 'Verificaciones'], ['configuracion', 'Configuración']];
+const GRUPOS = [['', 'Todas'], ['login', 'Ingresos'], ['subir', 'Subidas'], ['generar', 'Generaciones'], ['descargar', 'Descargas'], ['biblioteca', 'Biblioteca'], ['verificar', 'Verificaciones'], ['licencia', 'Licencias'], ['configuracion', 'Configuración']];
 async function vistaActividad() {
   const us = await api('/usuarios'); let fu = '', fa = '';
   const pintar = async () => {
@@ -1289,6 +1291,7 @@ async function rutear() {
     if (h.startsWith('#/dashboard')) { if (!yo.admin) return go('#/'); enAdministracion(); return (await import('./dashboard.js' + V)).montar(ctxModulo()); }
     if (h.startsWith('#/usuarios')) { if (!yo.admin) return go('#/'); enAdministracion(); return vistaUsuarios(); }
     if (h.startsWith('#/clientes')) { if (!yo.admin) return go('#/'); enAdministracion(); return vistaClientes(); }
+    if (h.startsWith('#/licencias')) { if (!yo.admin) return go('#/'); enAdministracion(); return (await import('./licencias.js' + V)).montar(ctxModulo()); }
     if (h.startsWith('#/actividad')) { if (!yo.admin) return go('#/'); enAdministracion(); return vistaActividad(); }
     if (h.startsWith('#/configuracion')) { if (!yo.admin) return go('#/'); enAdministracion(); return (await import('./config.js' + V)).montarGeneral(ctxModulo(), h); }
     // ajustes propios de un cliente, dentro de su espacio

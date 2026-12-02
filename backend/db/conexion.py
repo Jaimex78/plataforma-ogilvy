@@ -99,7 +99,7 @@ def _migrar_usuario(c):
 
 def iniciar():
     from .. import clientes   # aquí y no arriba: clientes usa esta misma conexión
-    from ..core import plan_aprendizaje, plan_servicio, puntos_servicio
+    from ..core import licencias, plan_aprendizaje, plan_servicio, puntos_servicio
     with db() as c:
         c.executescript(ESQUEMA)
         _migrar_usuario(c)
@@ -108,6 +108,7 @@ def iniciar():
         _columna(c, "usuario", "correo", "TEXT")
         _columna(c, "usuario", "sesion_version", "INTEGER NOT NULL DEFAULT 0")   # sube al restablecer: las sesiones abiertas de antes dejan de servir
         c.executescript(ESQUEMA_INVITACION)       # después de migrar la tabla usuario: así su clave foránea nunca apunta a la tabla vieja
+        c.executescript(licencias.ESQUEMA)        # igual: sus claves foráneas apuntan a usuario
         c.executescript(clientes.ESQUEMA)
         c.executescript(plan_servicio.ESQUEMA)
         _columna(c, "plan", "archivado_en", "REAL")

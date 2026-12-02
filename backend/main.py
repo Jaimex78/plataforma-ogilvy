@@ -18,7 +18,7 @@ from .auth import seguridad as seg
 from .core import biblioteca as bib
 from .core import imagen, plan_servicio, servicio
 from .core.texto import norm
-from .api import campana as api_campana, dashboard as api_dashboard, plan as api_plan, puntos as api_puntos
+from .api import campana as api_campana, dashboard as api_dashboard, licencias as api_licencias, plan as api_plan, puntos as api_puntos
 from .db.conexion import db, iniciar
 
 app = FastAPI(title="Plataforma Tarjeta Cencosud", docs_url=None, redoc_url=None, openapi_url=None)
@@ -26,6 +26,7 @@ app.include_router(api_plan.router)
 app.include_router(api_campana.router)
 app.include_router(api_dashboard.router)
 app.include_router(api_puntos.router)
+app.include_router(api_licencias.router)
 
 
 def _ciclo_retencion():

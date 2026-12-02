@@ -930,3 +930,35 @@ table.t td.der{text-align:right}td.cuando{white-space:nowrap}
   #solo-pc h1{font-size:24px;line-height:1.2;font-weight:700;margin:0 0 10px;letter-spacing:-.01em}
   #solo-pc p{font-size:16px;line-height:1.5;margin:0;color:#48484A}
 }
+
+/* ---------- Licencias (Administración) ---------- */
+input[type=date]{width:100%;border:1px solid transparent;background:var(--g050);border-radius:12px;padding:12px 15px;font-size:15px}
+.lic-barra{display:flex;gap:16px;align-items:flex-end;justify-content:space-between;flex-wrap:wrap;margin-bottom:16px}
+.lic-barra .filtros{margin-bottom:0}
+.lic-barra>.btn{margin-left:auto}
+/* Cada licencia ocupa dos renglones (lo principal arriba; notas, quién la creó y acciones abajo): así cabe sin deslizar de lado. */
+.lic-caja{border:1px solid var(--g150);border-radius:var(--r);background:#fff;overflow-x:auto}
+.lic-caja table.lic-t{min-width:940px;border:0;border-radius:0;box-shadow:none}
+table.lic-t th,table.lic-t td{padding:12px 10px;vertical-align:middle}
+table.lic-t th:first-child,table.lic-t td:first-child{padding-left:18px}
+table.lic-t th:last-child,table.lic-t td:last-child{padding-right:18px}
+table.lic-t tr.lic-a td{border-bottom:0;padding-top:14px;padding-bottom:6px}
+table.lic-t tr.lic-b td{padding-top:2px;padding-bottom:14px}
+.lic-nw{white-space:nowrap}
+.lic-ava{width:32px;height:32px;border-radius:50%;background:var(--primario-claro);color:var(--primario-ink);display:flex;align-items:center;justify-content:center;font-weight:700;font-size:12px;flex:none}
+.lic-quien{display:flex;gap:10px;align-items:center}
+.lic-clave{display:flex;gap:8px;align-items:center}
+.lic-clave code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px;white-space:nowrap;background:var(--g050);padding:5px 8px;border-radius:8px}
+.lic-clave .btn,.lic-acc .btn{padding:6px 12px;font-size:12px;white-space:nowrap}
+.lic-pie{display:flex;gap:18px;align-items:center;justify-content:space-between}
+.lic-det{display:flex;flex-wrap:wrap;gap:4px 18px;min-width:0;overflow-wrap:anywhere}
+.lic-acc{display:flex;gap:6px;flex:none}
+.lic-dlg{max-width:500px}
+.lic-personas{max-height:188px;overflow:auto;margin-top:8px;border:1px solid var(--g150);border-radius:12px;background:#fff}
+.lic-per{display:flex;gap:10px;align-items:center;width:100%;padding:8px 12px;border:0;border-bottom:1px solid var(--g150);background:#fff;text-align:left;cursor:pointer}
+.lic-per:last-child{border-bottom:0}
+.lic-per:hover{background:var(--g050)}
+.lic-per.on{background:var(--primario-claro);box-shadow:inset 3px 0 0 var(--primario)}
+.lic-per .grow{display:flex;flex-direction:column;flex:1;min-width:0;overflow-wrap:anywhere}
+.lic-per .tag{margin:0}
+.lic-nadie{padding:14px;color:var(--g700)}
