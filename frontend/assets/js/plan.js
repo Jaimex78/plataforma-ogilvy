@@ -567,6 +567,7 @@ function resumenCuadro() {
   const formatos = primera ? P.piezas.filter(z => ((z.dinamicas[0] || {}).dinamica || {}).id === primera.id) : P.piezas;
   const filas = formatos.map(z => { const d = { ...(z.dinamicas[0] || {}), tipo: z.tipo };
     return `<tr><td>${X.esc(d.hoja_excel || z.hoja)}</td><td><b>${X.esc(d.medio || '')}</b></td><td>${X.esc(d.formato || '')}${d.objetivo ? ` <span class="tag gris">${X.esc(d.objetivo.toLowerCase())}</span>` : ''}</td><td>${X.esc(d.ratio || '')}</td><td class="xs">${X.esc(pideCm(d))}</td></tr>`; }).join('');
+  const compHtml = P.estado !== 'limpio' ? resumenCompaginada() : '';
   const ll = llamadosDe();
   const llHtml = ll ? `<div class="aviso" style="margin-top:12px"><b>Llamados del Excel:</b> ${ll.productos.length} producto${ll.productos.length === 1 ? '' : 's'} con sus precios${ll.general ? ' · llamado general: «' + X.esc(ll.general) + '»' : ''}. La IA los usa como material de la campaña y el mailing pone sus productos tal cual.</div>` : '';
   const abre = abierto.resumen ?? P.estado === 'limpio';

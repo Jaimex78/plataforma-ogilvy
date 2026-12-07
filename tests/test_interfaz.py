@@ -133,3 +133,21 @@ def test_los_dos_recuadros_de_subida_de_matrices_quedan_alineados():
     assert "@supports (grid-template-rows:subgrid)" in css
     assert ".subir-cuerpo .dos>.op{display:grid;grid-row:span 5;grid-template-rows:subgrid" in css
     assert ".subir-cuerpo .dos>.op>.zona{grid-row:4}" in css and '.subir-cuerpo .dos>.op>[id^="form-"]{grid-row:5}' in css
+
+
+def _plantillas_sin_declarar(js: str) -> list[str]:
+    """Las variables que una plantilla usa tal cual (${nombre}) y que no aparecen en ningún otro lugar del archivo: su declaración se borró."""
+    out = []
+    for n in sorted(set(re.findall(r"\$\{([A-Za-z_$][\w$]*)\}", js))):
+        resto = re.sub(r"\$\{" + re.escape(n) + r"\}", "", js)
+        if not re.search(rf"(?<![\w$.]){re.escape(n)}(?![\w$])", resto):
+            out.append(n)
+    return out
+
+
+def test_cada_variable_de_una_plantilla_esta_declarada():
+    """Pasó el 2026-12-07: se borró «const compHtml» y el resumen del cuadro seguía usando ${compHtml}; la pantalla se quedaba
+    en «Leyendo el Excel» sin decir nada."""
+    assert {f.name: _plantillas_sin_declarar(f.read_text(encoding="utf-8")) for f in sorted(JS.glob("*.js"))
+            if _plantillas_sin_declarar(f.read_text(encoding="utf-8"))} == {}
+    assert _plantillas_sin_declarar("const a = 1; const t = `${a} y ${b}`;") == ["b"]
